@@ -7,21 +7,24 @@ import contextlib
 import io
 import sys
 
-from villager import check_rules, run
+import villager
 
 
 def quiet_run(seed):
     with contextlib.redirect_stdout(io.StringIO()):
-        return run(seed)
+        return villager.run(seed)
 
 
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
     bad_seeds = 0
     for seed in range(count):
-        log = quiet_run(seed)
-        problems = check_rules(log)
-        if log != quiet_run(seed):
+        log, people = quiet_run(seed)
+        problems = villager.check_rules(log)
+        # This check switches itself on once villager.py has a rebuild function.
+        if hasattr(villager, "rebuild") and villager.rebuild(log) != people:
+            problems.insert(0, "the village rebuilt from the log doesn't match the real one")
+        if (log, people) != quiet_run(seed):
             problems.insert(0, "two runs gave different histories")
         if problems:
             bad_seeds += 1

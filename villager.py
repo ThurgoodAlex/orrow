@@ -21,6 +21,7 @@ class Event:
     who: str
     what: str
     caused_by: int | None = None
+    details: dict = field(default_factory=dict)
 
 class Random:
     def __init__(self, seed):
@@ -57,6 +58,8 @@ def run(seed):
         people.append(Person(name, rng.randint(18, 50), rng.randint(3, 10), kind=rng.choice([True, False])))
 
     log = []
+    for person in people:
+        log.append(Event(id = len(log), year = 0, place = "Low Tansy", who = person.name, what = "settled", details = {"age": person.age, "food": person.food, "kind": person.kind}))
     shake_years = [4]
 
     def show(event):
@@ -74,7 +77,7 @@ def run(seed):
         if weather == "good" and 0 < len(alive) < 20:
             baby = Person(f"{rng.choice(names)} of year {year}", 0, 5, kind=rng.choice([True, False]))
             people.append(baby)
-            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = baby.name, what = "was born", caused_by = weather_choice.id))
+            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = baby.name, what = "was born", caused_by = weather_choice.id, details = {"age": baby.age, "food": baby.food, "kind": baby.kind}))
         if year in shake_years:
             shake = Event(id = len(log), year = year, place = "Low Tansy", who = "the planet", what = "shook the ground")
             log.append(shake)
@@ -85,23 +88,30 @@ def run(seed):
 
             # gather
             if weather == "good":
-                person.food += 10
+                amount = 10
                 person.last_refusal = person.last_gift = person.last_shake = None
             else:
-                person.food += rng.randint(2, 6)
+                amount = rng.randint(2, 6)
+            person.food += amount
+            harvest = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "gathered food", caused_by = weather_choice.id, details = {"food": amount})
+            log.append(harvest)
 
             # shake
             if year in shake_years:
                 person.food -= 3
                 person.belief = "cruel"
-                loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = shake.id)
+                loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = shake.id, details = {"food": -3})
                 log.append(loss)
                 person.last_shake = loss.id
                 person.memories.append(loss.id)
 
             # eat
             person.food -= 5
-            person.food = min(person.food, 10)
+            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "ate", caused_by = harvest.id, details = {"food": -5}))
+            if person.food > 10:
+                spoiled = person.food - 10
+                person.food -= spoiled
+                log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food to rot", caused_by = harvest.id, details = {"food": -spoiled}))
             print(f"Year {year} ({weather}): {person.name} is {person.age}, food {person.food}, thinks you are {person.belief}, memories {[log[m].what for m in person.memories]}")
 
         # share
@@ -112,13 +122,13 @@ def run(seed):
                     if neighbor.food >= needed and neighbor.kind:
                         neighbor.food -= needed
                         person.food += needed
-                        gift = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"fed {person.name}", caused_by = weather_choice.id)
+                        gift = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"fed {person.name}", caused_by = weather_choice.id, details = {"food": -needed, "to": person.name})
                         log.append(gift)
                         neighbor.last_gift = gift.id
                         neighbor.memories.append(gift.id)
                         break
                     elif neighbor.food >= needed:
-                        refusal = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"refused to feed {person.name}", caused_by = weather_choice.id)
+                        refusal = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"refused to feed {person.name}", caused_by = weather_choice.id, details = {"to": person.name})
                         log.append(refusal)
                         person.last_refusal = refusal.id
                         person.memories.append(refusal.id)
@@ -155,6 +165,8 @@ def run(seed):
                 event_id = log[event_id].caused_by
 
     print(f"\nAlive at the end: {sum(1 for person in people if person.status == 'alive')}")
-    return log
+    return log, people
+
 if __name__ == "__main__":
-    print(check_rules(run(1)))
+    log, people = run(1)
+    print(check_rules(log))
