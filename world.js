@@ -7,8 +7,9 @@ import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 const $ = id => document.getElementById(id);
 const OPENING_SEED = 8042; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
 const YEAR_MS = 2300, ACT_YEAR_MS = 5200, RUB_LIFE = 13;
-const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], silence: ["Stay silent", "stayed silent"], lift: ["Lift the stone", "lifted the stone"] };
-const ACT_COLOR = { rain: "#8cc8e8", shake: "#f08aa0", silence: "#b7a9cc", lift: "#7fe8c6" };
+const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], silence: ["Stay silent", "stayed silent"], lift: ["Lift the stone", "lifted the stone"], storm: ["Send a storm", "sent a storm"], river: ["Melt the river", "melted the river"], mountain: ["Raise a mountain", "raised a mountain"] };
+const named = act => act.split(":")[0], targets = act => (act.split(":")[1] || "").split("/").filter(Boolean); // "storm:Low Tansy", "mountain:Cutter's Rest/Low Tansy"
+const ACT_COLOR = { rain: "#8cc8e8", shake: "#f08aa0", silence: "#b7a9cc", lift: "#7fe8c6", storm: "#6f86d6", river: "#4fb3bf", mountain: "#e0a0d8" };
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const canvas = $("paint");
@@ -21,7 +22,7 @@ let fx = { fade: 1 }, camMove = null, broken = false;
 function el(tag, text, attrs = {}) { const node = Object.assign(document.createElement(tag), attrs); if (text !== undefined && text !== null) node.textContent = text; return node; }
 const button = (text, onclick, className = "") => el("button", text, { type: "button", onclick: () => attempt(onclick), className });
 function say(text, small = "") { $("line").replaceChildren(text, ...(small ? [el("small", small)] : [])); }
-function choices(...nodes) { $("choices").replaceChildren(...nodes.filter(Boolean)); }
+function choices(...nodes) { if (choosing === null) $("strength").hidden = true; $("choices").replaceChildren(...nodes.filter(Boolean)); }
 function attempt(action) {
   try { return action(); } catch (error) { console.error(error); playing = false; say("Something broke in the simulation or the painting.", `${error.message}. The plain view may show more.`); }
 }
@@ -32,7 +33,7 @@ function place(at) {
   if (at.house || at.door) { const h = hist.houses.get(at.house || at.door), [x, y] = p.housePos(h.town, h.slot); return at.door ? [x - 27, y + 9] : [x, y]; }
   if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
   if (at.stones) return p.stones;
-  if (at.mine !== undefined) return p.minePos(at.mine);
+  if (at.mine !== undefined) { const [x, y] = p.minePos(at.mine); return [x + (at.beside ? 34 : 0), y + (at.beside ? 14 : 0)]; }
   if (at.graves !== undefined) { const [x, y] = p.graveyard[at.graves]; return [x + 18, y + 26]; }
   if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (east(at.bank) ? 50 : -50), y]; }
   if (at.green !== undefined) return p.greenPos(at.green, at.n);
@@ -52,9 +53,10 @@ function buildScene(at, extra = {}) {
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
   const village = town => { // the habit, and the mine if they have one
     const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
-    return { habit: v?.habit || null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
+    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
   };
   const towns = TOWNS.map(town => ({ settled: state.people.some(p => p.village === town) || hist.emptied(TOWNS.indexOf(town), at) !== null, ...village(town), left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
+  const washedOut = v => { const id = v?.cut_off?.[TOWNS[1]]; return id !== undefined && hist.log[id]?.what !== "raised a mountain"; }; // a flood took the crossing
   const buried = TOWNS.map(() => 0), graves = [];
   for (const p of hist.people.values()) if (p.died && p.died.year <= at) graves.push({ name: p.name, town: p.town, year: p.died.year, age: at - p.died.year, how: p.died.what });
   graves.sort((a, b) => a.year - b.year); // the yard holds 48, so the oldest stones wear away first
@@ -63,10 +65,14 @@ function buildScene(at, extra = {}) {
   // trust and fear were one number for each village at first, and are now kept for each neighbor
   const feels = (from, to) => { const v = state.villages.find(v => v.name === from); return v?.feelings ? v.feelings[to] || { trust: 0, fear: 0, met: null } : v; };
   const low = feels(TOWNS[0], TOWNS[1]), cut = feels(TOWNS[1], TOWNS[0]), now = hist.scenesOf(at);
+  [0, 1].forEach(t => { if (towns[t].shadow) dry[t] = Math.min(1, dry[t] + .35); }); // no rain gets past the mountain
   const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, sick: Boolean(p.sick), hears: Boolean(p.hears), seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
   const made = { year: at, state, houses, dry, towns, people, graves: kept, spots, now, stoneUp: now.act === "lifted the stone",
-    scars: houses.filter(h => h.fallen !== null && h.fallen < 45).map(h => ({ x: h.x, y: h.y, fresh: 1 - h.fallen / 45 })),
+    scars: houses.filter(h => h.fallen !== null && hist.broughtBy(h.fell) === "shake" && h.fallen < 45).map(h => ({ x: h.x, y: h.y, fresh: 1 - h.fallen / 45 })),
     marks: spots.filter(s => s.story.mark).map(s => ({ x: s.x, y: s.y, kind: s.story.mark })),
+    flood: hist.log.findLast(e => e.who === "the river" && e.year <= at)?.what === "flooded", // until it goes back down
+    ridges: hist.ridges.filter(r => r.year <= at).map(r => r.pair),
+    washed: washedOut(state.villages.find(v => v.name === TOWNS[0])),
     met: low.met !== null, trust: Math.min(low.trust, cut.trust), fear: [low.fear, cut.fear], ...extra };
   if (now.party) gather(made, now.party);
   return made;
@@ -96,6 +102,9 @@ function show(to, { animate = false } = {}) {
   if (animate) {
     const n = scene.now;
     Object.assign(lasting, { act: n.act, souls: n.died.map(spot).filter(Boolean), births: n.born.map(spot).filter(Boolean), dust: n.fell.map(spot).filter(Boolean) });
+    const on = hist.inYear(year).find(e => e.who === "the planet")?.details.targets || [];
+    if (n.act === "sent a storm") lasting.stormOn = on.map(name => TOWNS.indexOf(name));
+    if (n.act === "raised a mountain") { const [x, y] = paint.ridgePos(on.map(name => TOWNS.indexOf(name))); lasting.dust.push({ x, y }, { x: x - 40, y }, { x: x + 40, y }); }
     if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: TOWNS.indexOf(n.raid.what.slice(7)) }; }
   }
   fx = lasting; yearStart = clock;
@@ -115,7 +124,7 @@ function newHistory() {
   const ends = hist.empties;
   const emptied = ends.map(({ year: y, town }, i) => { const u = el("u", `${TOWNS[town]} died out`); u.style.left = at(y); u.classList.toggle("left", y > last / 2); u.classList.toggle("up", i % 2 === 1 && y - ends[i - 1].year < last * .4); return u; });
   $("strip").className = ends.length ? emptied.some(u => u.classList.contains("up")) ? "ends two" : "ends" : "";
-  $("marks").replaceChildren(...[...deadly].map(y => { const i = el("i"); i.style.left = at(y); return i; }), ...acts.map((act, i) => { const b = el("b"); b.style.left = at(i * 10 + 1); b.style.background = ACT_COLOR[act]; return b; }), ...emptied);
+  $("marks").replaceChildren(...[...deadly].map(y => { const i = el("i"); i.style.left = at(y); return i; }), ...acts.map((act, i) => { const b = el("b"); b.style.left = at(i * 10 + 1); b.style.background = ACT_COLOR[named(act)]; return b; }), ...emptied);
   try { localStorage.setItem("orrow", JSON.stringify({ seed, acts })); } catch { /* private window: nothing is saved */ }
 }
 
@@ -135,11 +144,40 @@ function choose(index) {
   stop(false);
   choosing = index;
   const back = index < acts.length, later = acts.length - index - 1, empty = !scene.people.length;
-  if (back) say(`Year ${index * 10 + 1} is about to begin. Last time you ${ACTS[acts[index]][1]}. What do you do instead?`, later ? `This erases ${later === 1 ? "the act" : `the ${later} acts`} after it.` : "");
+  if (back) say(`Year ${index * 10 + 1} is about to begin. Last time you ${ACTS[named(acts[index])][1]}. What do you do instead?`, later ? `This erases ${later === 1 ? "the act" : `the ${later} acts`} after it.` : "");
   else if (empty) return over();
   else say(hist.caption(year), taught ? "What do you do? Ten years pass after you act." : "What do you do? Ten years pass after you act. You can also swipe down for rain, or press and hold to shake.");
   $("play").textContent = "Play";
-  choices(...Object.entries(ACTS).map(([act, [label]]) => button(label, () => doAct(act))), back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"));
+  const left = sim.strength(index * 10), known = Object.keys(ACTS).filter(act => sim.costs ? act in sim.costs : act in sim.ACTS);
+  meter(left);
+  choices(...known.map(act => {
+    const b = button(ACTS[act][0], () => pickTarget(act)), cost = sim.costs?.[act];
+    if (cost) b.append(el("small", String(cost), { ariaLabel: `, takes ${cost} strength` }));
+    if (tired(act)) { b.disabled = true; b.title = `You need ${cost} strength. You have ${left}.`; }
+    return b;
+  }), back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"));
+}
+
+const tired = act => sim.costs ? sim.strength(choosing * 10) < (sim.costs[named(act)] || 0) : false;
+function meter(left) {
+  $("strength").hidden = left === null;
+  if (left === null) return;
+  $("strength").replaceChildren(`Strength ${left} of 10`, el("span"));
+  $("strength").lastChild.append(...Array.from({ length: 10 }, (_, i) => el("i", null, { className: i < left ? "full" : "" })));
+}
+
+// Storms and mountains need somewhere to go.
+function pickTarget(act) {
+  const alive = TOWNS.filter((_, t) => scene.towns[t].alive), back = button("Never mind", () => choose(choosing), "plain");
+  const dry = pair => { say("Which side goes dry?", "The rain won't get past the mountain. The other side keeps it."); choices(...pair.map((name, i) => button(name, () => doAct(`mountain:${name}/${pair[1 - i]}`))), back); };
+  if (act === "storm") { say("Which village?", "The storm stays over the one you pick."); return choices(...alive.map(name => button(name, () => doAct(`storm:${name}`))), back); }
+  if (act === "mountain") {
+    if (alive.length < 2) { say("There's only one village left.", "A mountain needs two, so it can stand between them."); return choices(back); }
+    if (alive.length === 2) return dry(alive);
+    say("Between which villages?");
+    return choices(...alive.flatMap((a, i) => alive.slice(i + 1).map(b => button(`${a} and ${b}`, () => dry([a, b])))), back);
+  }
+  doAct(act);
 }
 
 // Nobody is left anywhere, so there's nothing left to act on.
@@ -152,6 +190,7 @@ function over() {
 
 function doAct(act) {
   if (choosing === null) return;
+  if (tired(act)) return say("You're too tired for that.", "Do something smaller, or stay silent and rest.");
   taught = true;
   const from = choosing * 10;
   acts = [...acts.slice(0, choosing), act];
@@ -193,7 +232,7 @@ function lookBack(story, viewer = null) {
     if (!looking || looking.story !== story) return;
     const then = buildScene(Math.max(0, story.year), { spots: [], marks: [] });
     if (story.kind === "fall") then.houses = then.houses.map(h => h.fell === story.event || (story.custom && h.fallen === 0) ? { ...h, fallen: h.n === hist.houses.get(story.origin?.house ?? story.house)?.n ? 0 : h.fallen } : h);
-    looking.picture = paint.oldPainting(then, { ...seen, x, y, cast: story.who.length + 3 }, year - story.year);
+    looking.picture = paint.oldPainting(then, { ...seen, x, y, cast: story.who.length + 3, storm: story.storm }, year - story.year);
     looking.picture.work(calm ? 1e5 : 30);
   });
 }
@@ -285,7 +324,7 @@ function openMenu() {
   const form = el("form"), label = el("label", "Seed"), input = el("input", null, { id: "seed", type: "number", min: 0, max: 4294967295, step: 1, required: true, value: seed });
   label.append(input); form.append(label, el("button", "New world", { type: "submit" }));
   form.onsubmit = e => { e.preventDefault(); attempt(() => { closeBook(); beginWorld(input.valueAsNumber, []); }); };
-  const link = el("a", "Open this world in the plain view", { href: `index.html?seed=${seed}&acts=${acts.join(",")}` }), p = el("p"); p.append(link);
+  const link = el("a", "Open this world in the plain view", { href: `index.html?seed=${seed}&acts=${encodeURIComponent(acts.join(","))}` }), p = el("p"); p.append(link);
   openBook("Menu", el("h2", "Menu"), form, el("p", "The same seed and the same acts always give the same history.", { className: "soft" }), p, rows([button("Play the opening again", () => { closeBook(); startOpening(); })]), closer());
 }
 $("storiesButton").onclick = () => attempt(() => $("book").getAttribute("aria-label") === "Stories" && !$("book").hidden ? closeBook() : openStories());
@@ -409,8 +448,8 @@ function tick(dt) {
   if (!opening) {
     const u = clamp(since / 2, 0, 1); fx.u = u;
     const swell = clamp(since / .5, 0, 1) * clamp((3.8 - since) / 1, 0, 1);
-    fx.rain = fx.act === "sent rain" ? swell : 0; fx.silence = fx.act === "stayed silent" ? swell : 0;
-    fx.quake = fx.act === "shook the ground" && !calm ? clamp(1.6 - since, 0, 1) : 0;
+    fx.rain = fx.act === "sent rain" ? swell : 0; fx.silence = fx.act === "stayed silent" ? swell : 0; fx.storm = fx.act === "sent a storm" && fx.stormOn ? swell : 0;
+    fx.quake = (fx.act === "shook the ground" || fx.act === "raised a mountain") && !calm ? clamp(1.6 - since, 0, 1) : 0;
   }
   if (camMove) {
     camMove.u = Math.min(1, camMove.u + dt * 1000 / camMove.ms);
@@ -462,7 +501,7 @@ try {
   sim = await loadSim();
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("orrow")); } catch { /* nothing saved */ }
-  const wanted = new URLSearchParams(location.search), ok = list => list.every(a => a in ACTS);
+  const wanted = new URLSearchParams(location.search), ok = list => list.every(a => named(a) in (sim.costs || sim.ACTS) && targets(a).every(t => TOWNS.includes(t)));
   const asked = wanted.has("seed") ? { seed: Number(wanted.get("seed")), acts: (wanted.get("acts") || "").split(",").filter(Boolean) } : null;
   // a finished painting behind the title
   seed = OPENING_SEED; hist = null; acts = []; const keep = saved; const store = JSON.stringify(saved);
