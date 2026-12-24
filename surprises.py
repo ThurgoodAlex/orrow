@@ -36,12 +36,14 @@ def can_catch_it(person):
 
 
 def carry_sickness(villages, homes, year, rng, log, add):
-    """Sacks of food and raiders can carry it from one village to another."""
+    """Sacks of food, raiders and battles can carry it from one village to another."""
     for event in customs.events_in(log, year):
         if event.what.startswith("sent food to"):
             places = [event.place, next((name for name in homes if any(p.name == event.details["to"] for p in homes[name])), None)]
         elif event.what.startswith("raided "):
             places = [event.place, event.what[7:]]
+        elif event.what.startswith("fought "):
+            places = [event.place, log[event.caused_by].details["war"]]
         else:
             continue
         for here, there in [places, places[::-1]]:
@@ -152,6 +154,11 @@ def find_lovers(here, there, feeling, feeling_back, rng):
     """Two single people from villages that don't trust each other, or None."""
     if min(feeling.trust, feeling_back.trust) >= 0 or not one_in(rng, LOVE):
         return None
+    return pick_couple(here, there, rng)
+
+
+def pick_couple(here, there, rng):
+    """Two single people of about the same age, one from each village, or None."""
     everyone = [person.name for person in here + there]
     single = [[person for person in side if 18 <= person.age <= 45 and person.married_to not in everyone] for side in (here, there)]
     if not single[0]:

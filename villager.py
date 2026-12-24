@@ -7,6 +7,7 @@ import powers
 import settling
 import silver
 import surprises
+import war
 
 # what each act looks like in the log
 ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent", "lift": "lifted the stone",
@@ -16,7 +17,7 @@ ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed sil
 PLANET_LOSSES = ["lost food due to earthquake", "lost food in the storm"]
 
 # every way a life can end in the log
-DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine", "died of the sickness"]
+DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine", "died of the sickness", "died in battle"]
 
 # the two villages, one on each side of the river, and who lives there at the start
 VILLAGES = {
@@ -41,6 +42,7 @@ QUIET_TRUST = 1
 TRADE_GAIN = 2
 THEFT_LOSS = 6
 RAID_LOSS = 10
+ENVY = 6  # when your storm hits them and not their neighbors
 
 @dataclass
 class Person:
@@ -59,6 +61,7 @@ class Person:
     house: int = 0
     village: str = "Low Tansy"
     married_to: str | None = None
+    came_from: str | None = None  # the village they left to get married
     memories: list = field(default_factory=list)
     sick: int | None = None  # the event where they fell sick
     had_sickness: bool = False  # nobody catches it twice
@@ -87,6 +90,7 @@ class Village:
     soil: int | None = None  # the last flood here, which leaves rich soil behind
     shadow: int | None = None  # the mountain that keeps the rain away
     cut_off: dict = field(default_factory=dict)  # each village they can't reach, and the mountain or flood in the way
+    wars: dict = field(default_factory=dict)  # each village they're fighting, and a war.War
 
 @dataclass
 class Event:
@@ -163,6 +167,8 @@ def rebuild(log, until=None):
             if event.what.startswith("married"):
                 people[event.who].married_to = other
                 people[other].married_to = event.who
+                if " from " in event.what:
+                    people[event.who].came_from = event.place
             if "topic" in event.details:
                 customs.take(people[event.who], event)
             if event.what == "became sick":
@@ -208,6 +214,14 @@ def rebuild_villages(log, until=None):
                 village.cut_off[event.details["cut_off"]] = event.details["by"]
             else:
                 del village.cut_off[event.details["cut_off"]]
+        if "war" in event.details:
+            enemy = event.details["war"]
+            dead = village.wars[enemy].dead if enemy in village.wars else 0
+            village.wars[enemy] = war.War(event.details["since"], event.details["reason"], event.details["story"], dead)
+        if "fallen" in event.details:
+            village.wars[event.details["enemy"]].dead += event.details["fallen"]
+        if "peace_with" in event.details:
+            del village.wars[event.details["peace_with"]]
         village.soil = event.details.get("soil", village.soil)
         village.shadow = event.details.get("shadow", village.shadow)
         village.need += event.details.get("need", 0)
@@ -284,7 +298,15 @@ def raid(log, rng, year, village, other, here, there, caused_by):
             record(log, year, person.village, person.name, "died in a raid", attack.id)
             print(f"Year {year}: {person.name} died in a raid at {person.age}")
 
-    # the hungriest raiders' families eat first
+    loot(log, year, village, here, there, attack)
+
+    hurt = feel(log, year, other, village, f"lost trust in {village.name}", attack.id, trust=-RAID_LOSS, fear=3)
+    hurt.details["last_raid"] = attack.id
+    other.feelings[village.name].last_raid = attack.id
+
+
+# the winners take food home, and the hungriest families eat first
+def loot(log, year, village, here, there, attack):
     for person in sorted(living(here), key=lambda person: person.food):
         if not living(there):
             break
@@ -297,20 +319,23 @@ def raid(log, rng, year, village, other, here, there, caused_by):
         loss = record(log, year, victim.village, victim.name, "lost food to raiders", attack.id, {"food": -amount, "to": person.name})
         victim.last_robbed = loss.id
 
-    hurt = feel(log, year, other, village, f"lost trust in {village.name}", attack.id, trust=-RAID_LOSS, fear=3)
-    hurt.details["last_raid"] = attack.id
-    other.feelings[village.name].last_raid = attack.id
-
 
 # One village's turn to deal with the other. Returns True if it wasn't a quiet year.
-def visit(log, rng, year, village, other, here, there, hunger):
+def visit(log, rng, year, village, other, here, there, hunger, add):
     if not living(here) or not living(there):
         return False
     ours = village.feelings[other.name]
     theirs = other.feelings[village.name]
 
-    # raided before now? raid back, or decide not to
+    # raided before now? go to war, raid back, or decide not to
     if ours.last_raid is not None and log[ours.last_raid].year < year:
+        if ours.trust <= RAID_TRUST and war.is_enough(village, other, here, there, log, rng):
+            last = log[ours.last_raid]
+            start = war.declare(village, other, last.id, f"{last.who} {last.what} in year {last.year}", year, add)
+            start.details["about"] = other.name
+            start.details["last_raid"] = None
+            ours.last_raid = None
+            return True
         if ours.trust <= RAID_TRUST and ours.fear < HIGH_FEAR and adults(here):
             raid(log, rng, year, village, other, here, there, ours.last_raid)
             return True
@@ -408,15 +433,22 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         arrival = record(log, year, village.name, name, "settled", welcome.id, {"age": stranger.age, "food": stranger.food, "kind": stranger.kind, "house": stranger.house})
         surprises.bring_custom(stranger, arrival, year, custom_rng, add)
 
+    def wed_across(village, other, one, two, caused_by, year):
+        wedding = record(log, year, village.name, one.name, f"married {two.name} from {other.name}", caused_by, {"to": two.name})
+        one.married_to = two.name
+        two.married_to = one.name
+        one.came_from = village.name
+        return wedding
+
     # two people from villages that don't trust each other. It can end the feud, or make it worse
     def marry_across(village, other, one, two, year):
         love = record(log, year, village.name, one.name, f"began to love {two.name}", village.feelings[other.name].met)
-        wedding = record(log, year, village.name, one.name, f"married {two.name} from {other.name}", love.id, {"to": two.name})
-        one.married_to = two.name
-        two.married_to = one.name
+        wedding = wed_across(village, other, one, two, love.id, year)
         if rng.randint(1, 3) > 1:
             for side, neighbor in [(village, other), (other, village)]:
                 feel(log, year, side, neighbor, f"made peace with {neighbor.name}", wedding.id, trust=TRADE_TRUST, fear=-3)
+            if other.name in village.wars:
+                war.stop(villages, village.wars[other.name].since, wedding.id, year, add)
         else:
             feel(log, year, village, other, f"blamed {other.name} for taking {one.name}", wedding.id, trust=-RAID_LOSS)
         move(one, other.name, year, wedding.id)
@@ -481,6 +513,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
 
         # act
         if acting:
+            prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
             act, targets = powers.split_act(acts[year // 10])
             able, strength = powers.spend(act, strength_in(log, year))
             silent_before = year > 1 and acts[year // 10 - 1] == "silence"
@@ -496,6 +529,11 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                     for event in songs:
                         if event.details["occasion"] == "sing to the stone" and event.place == customs.STONE_VILLAGE:
                             act_event.caused_by = event.id
+            if act == "storm":
+                # a storm on the enemy answers the prayer
+                for prayer in prayers:
+                    if prayer.details["strike"] in targets:
+                        act_event.caused_by = prayer.id
             log.append(act_event)
 
         if acting and act == "silence":
@@ -674,10 +712,15 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         # the neighbors notice who the storm missed
         if acting and act == "storm":
             for village, other in permutations(villages, 2):
-                if village.name in targets and other.name not in targets and living(alive_in[village.name]) and living(alive_in[other.name]) and enemies(village, [other.name]):
-                    feel(log, year, village, other, f"resented {other.name}, where no storm came", act_event.id, trust=-3)
-                    if village.name in other.feelings:
-                        feel(log, year, other, village, f"was less afraid of {village.name} after the storm", act_event.id, fear=-3)
+                if village.name not in targets or other.name in targets or not living(alive_in[village.name]) or not living(alive_in[other.name]):
+                    continue
+                # friends don't mind, but anybody else wonders why it was only them
+                if other.name in village.feelings and village.feelings[other.name].trust < TRADE_TRUST:
+                    feel(log, year, village, other, f"resented {other.name}, where no storm came", act_event.id, trust=-ENVY)
+                if village.name in other.feelings and other.feelings[village.name].fear > 0:
+                    feel(log, year, other, village, f"was less afraid of {village.name} after the storm", act_event.id, fear=-3)
+                if war.sees_a_chance(other, village, alive_in, rng, RAID_TRUST):
+                    war.declare(other, village, act_event.id, f"the planet struck {village.name} first, in year {year}", year, add)
 
         # the neighbors: take turns to go first
         for pair in combinations(villages, 2):
@@ -688,6 +731,8 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             # a mountain or a flood in the way?
             if second.name in first.cut_off:
                 powers.find_a_way(first, second, adults(here), year, rng, log, add)
+                continue
+            if second.name in first.wars:
                 continue
             if second.name not in first.feelings or first.name not in second.feelings:
                 if rng.next() < MEET_CHANCE and adults(here):
@@ -700,7 +745,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 continue
             busy = False
             for village, other in [(first, second), (second, first)]:
-                if visit(log, rng, year, village, other, alive_in[village.name], alive_in[other.name], hunger.get(village.name)):
+                if visit(log, rng, year, village, other, alive_in[village.name], alive_in[other.name], hunger.get(village.name), add):
                     busy = True
             if busy:
                 continue
@@ -718,6 +763,13 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 feeling = village.feelings[other.name]
                 if feeling.trust < MOST_TRUST or feeling.fear > 0:
                     feel(log, year, village, other, f"had a quiet year with {other.name}", feeling.met, trust=QUIET_TRUST, fear=-1)
+
+        # the wars
+        def change(village, other, what, caused_by, trust=0, fear=0):
+            return feel(log, year, village, other, what, caused_by, trust, fear)
+        def take_food(village, here, there, attack):
+            loot(log, year, village, here, there, attack)
+        treaties = war.go_on(villages, alive_in, act_event if acting else None, year, rng, log, add, change, take_food)
 
         for village in villages:
             alive = living(alive_in[village.name])
@@ -784,11 +836,25 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 if lovers is not None:
                     marry_across(village, other, *lovers, year)
 
+        # some of this year's peace deals are sealed with a wedding
+        for village, other, treaty in treaties:
+            couple = surprises.pick_couple(living_in(village.name), living_in(other.name), rng) if rng.randint(1, 2) == 1 else None
+            if couple is not None:
+                wedding = wed_across(village, other, *couple, treaty.id, year)
+                move(couple[0], other.name, year, wedding.id)
+
         # silver, and leaving
         for village in villages:
             alive = living_in(village.name)
             if alive or village.mine:
                 silver.work_the_mine(village, alive, weathers[village.name], year, rng, add)
+
+        # grief for the ones who married away, and the wars that ran out of people
+        homes = {village.name: living_in(village.name) for village in villages}
+        by_name = {person.name: person for person in people if person.came_from is not None}
+        dead = [(by_name[event.who], event) for event in customs.events_in(log, year) if event.what in DEATHS and event.who in by_name]
+        war.grieve(villages, homes, dead, year, rng, add, change, RAID_TRUST)
+        war.end_empty(villages, homes, year, log, add)
         for village in list(villages):
             if settling.wants_to_leave(living_in(village.name), rng):
                 leave(village, year)

@@ -298,6 +298,64 @@ def check_land(log):
     return problems
 
 
+def check_wars(log):
+    """Villages only fight while they're at war and can reach each other, every war starts for a reason, and both sides stop together."""
+    problems = []
+    wars = {}  # (village, enemy): the event where the war began
+    cut_off = set()
+    homes = {}  # everyone alive, and their village
+    dead_in = {}  # each battle, and where its dead came from
+    lost = {}  # each battle, and how many people each village says it lost
+    for event in log:
+        details = event.details
+        place = event.place
+        wrong = None
+        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+            homes[event.who] = place
+        elif event.what in villager.DEATHS:
+            homes.pop(event.who)
+        if "cut_off" in details:
+            (cut_off.add if details["by"] is not None else cut_off.discard)((place, details["cut_off"]))
+        if "war" in details:
+            pair = (place, details["war"])
+            if event.what.startswith(("went to war", "took")) and pair in wars:
+                wrong = "went to war with someone it was already fighting"
+            if event.what.startswith("went to war") and (event.caused_by is None or details["since"] != event.id):
+                wrong = "went to war for no reason"
+            if event.what.startswith("went to war") and not all(place_name in homes.values() for place_name in pair):
+                wrong = "went to war with nobody there"
+            wars[pair] = details["since"]
+        elif "peace_with" in details:
+            if wars.pop((place, details["peace_with"]), None) is None:
+                wrong = "stopped a war it wasn't in"
+        elif event.what.startswith("fought "):
+            start = log[event.caused_by]
+            pair = (place, start.details["war"])
+            if wars.get(pair) != start.id or wars.get(pair[::-1]) != start.id or pair in cut_off:
+                wrong = "fought someone it wasn't at war with, or couldn't reach"
+            if details["winner"] not in pair:
+                wrong = "had a battle won by somebody who wasn't in the war"
+            dead_in[event.id] = []
+            lost[event.id] = {}
+        elif event.what == "died in battle":
+            dead_in[event.caused_by].append(place)
+        elif "fallen" in details:
+            lost[event.caused_by][place] = details["fallen"]
+            if (place, details["enemy"]) not in wars:
+                wrong = "lost people in a war it isn't in"
+        elif event.what.startswith(("raided ", "traded with ", "had a quiet year with ")) and (place, details["about"]) in wars:
+            wrong = f"{event.what} in the middle of a war"
+        if wrong:
+            problems.append(f"Year {event.year}: {place} {wrong}")
+    for battle, places in dead_in.items():
+        if not 2 <= len(places) or lost[battle] != {name: places.count(name) for name in places}:
+            problems.append(f"Year {log[battle].year}: a battle lost count of its dead")
+    for one, other in wars:
+        if (other, one) not in wars:
+            problems.append(f"{one} is at war with {other}, but {other} isn't at war with {one}")
+    return problems
+
+
 def check_customs(log):
     """Every custom has a real reason behind it, and people do things the way their customs say."""
     problems = []
@@ -376,7 +434,7 @@ def check_surprises(log):
 def check_seed(seed):
     acts = pick_acts(seed)
     log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log) + check_wars(log)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):
