@@ -696,7 +696,11 @@ try {
   // a finished painting behind the title
   seed = OPENING_SEED; hist = null; acts = []; const keep = saved; const store = JSON.stringify(saved);
   newHistory(); if (saved) localStorage.setItem("orrow", store); show(0);
-  if (asked && Number.isInteger(asked.seed) && asked.seed >= 0 && ok(asked.acts)) beginWorld(asked.seed, asked.acts, real(wanted.get("valley")));
+  if (asked && Number.isInteger(asked.seed) && asked.seed >= 0 && ok(asked.acts)) {
+    beginWorld(asked.seed, asked.acts, real(wanted.get("valley")));
+    const at = Number(wanted.get("year")); // &year=24 opens an earlier year
+    if (Number.isInteger(at) && at > 0 && at < acts.length * 10) { choosing = null; show(at); idle(); }
+  }
   else {
     $("loading").textContent = "Something is alive under this valley."; $("begin").hidden = false;
     $("start").onclick = () => attempt(startOpening);
