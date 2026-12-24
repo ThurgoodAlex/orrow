@@ -45,6 +45,8 @@ OCCASIONS = {
 # "marry" turns into "marrying", and so on
 DOING = {"marry": "marrying", "name a baby": "naming a baby", "bury the dead": "burying the dead", "feast": "feasting", "sing to the stone": "singing to the stone"}
 
+DOES = {"marry": "marries", "name a baby": "names a baby", "bury the dead": "buries the dead", "feast": "feasts", "sing to the stone": "sings to the stone"}
+
 # how a reason drifts, one step at a time
 STORIES = ["true", "mixed up", "luck", "sacred"]
 
@@ -198,6 +200,41 @@ def hold_occasions(alive, year, place, acting, rng, log, add):
     return held
 
 
+def who_is_outside(alive, held):
+    """Who is out of the house this year, and the occasion they're at. A wedding or a feast takes the whole household."""
+    outside = {}
+    for event in held:
+        if event.details["ways"].get("where", "at the stone") == "indoors":
+            continue
+        for person in alive:
+            household = event.details["occasion"] in ("marry", "feast") and person.house == event.details["house"]
+            if household or person.name in event.details["hosts"]:
+                outside[person.name] = event.id
+    return outside
+
+
+def watch_neighbors(alive, held, rng, log):
+    """Do these people mind how the other village did something this year?
+
+    Returns the occasion, their own custom about it, and how much trust moves. The further
+    their reason has drifted from the truth, the more it offends them to see it broken.
+    """
+    if not held or not one_in(rng, 3):
+        return None
+    event = rng.choice(held)
+    grown = [person for person in alive if person.status == "alive" and person.age >= 16]
+    for part, way in event.details["ways"].items():
+        mine = [person.customs[f"{event.details['occasion']} {part}"] for person in grown if f"{event.details['occasion']} {part}" in person.customs]
+        # it only matters if at least a third of them do it
+        if not mine or len(mine) < len(grown) / 3:
+            continue
+        custom = log[rng.choice(mine)]
+        if custom.details["way"] == way:
+            return event, custom, 2
+        return event, custom, -2 * (1 + STORIES.index(custom.details["story"]))
+    return None
+
+
 # ---- the end of the year: what people make of it ----
 
 def answer_song(alive, held, lift, year, place, rng, add):
@@ -220,6 +257,7 @@ def start_custom(alive, held, signs, year, place, rng, log, add):
     if not held or not signs or not alive:
         return
     sign = min(signs, key=sign_rank)
+    saved_by = [event.caused_by for event in events_in(log, year) if event.what.startswith("was outside when")]
     bad = sign_rank(sign) < len(BAD_SIGNS)
     occasion = rng.choice(held)
     sure = False
@@ -233,12 +271,18 @@ def start_custom(alive, held, signs, year, place, rng, log, add):
         if event.details["ways"].get("where") == "indoors" and sign.who == f"house {event.details['house']}":
             occasion = event
             sure = True
+    # being out at an occasion is what saved them, so they do it the same way from now on
+    saved = [event for event in held if event.id in saved_by and "where" in event.details["ways"]]
+    if saved:
+        occasion = saved[0]
+        bad = False
+        sure = True
     if not sure and one_in(rng, 2):
         return  # nobody sees a connection
 
     name = occasion.details["occasion"]
     part = rng.choice(list(OCCASIONS[name]))
-    if sure and bad:
+    if saved or (sure and bad):
         part = "where"
     way = occasion.details["ways"][part]
     instead_of = None
