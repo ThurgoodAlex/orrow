@@ -38,14 +38,15 @@ def pick_leavers(alive):
     return leavers
 
 
-def somewhere_to_go(villages, people):
-    """The name of an empty village, or of the new one if nobody has started it yet."""
+def somewhere_to_go(villages, people, plains):
+    """The name of an empty village, or of the new one if nobody has started it yet. plains is where that
+    would be, and it's None in a valley with no room for another village."""
     lived_in = {person.village for person in people if person.status == "alive"}
     for village in villages:
         if village.name not in lived_in:
             return village.name
-    if len(villages) < 3:
-        return NEW_VILLAGE
+    if plains not in [village.name for village in villages]:
+        return plains
     return None
 
 

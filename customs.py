@@ -58,11 +58,12 @@ STORIES = ["true", "mixed up", "luck", "sacred"]
 BAD_SIGNS = ["fell", "died of the sickness", "died in battle", "died in a raid", "starved"]
 GOOD_SIGNS = ["lifted the stone", "sent rain", "trusted"]  # they trust the other village more after it sends them food
 
+SIGNS = tuple(BAD_SIGNS + GOOD_SIGNS)
+
 SINGING = "sing"  # the topic for whether someone sings to the stone at all
 
 
 STONE_VILLAGE = "Low Tansy"  # the stone stands here, and these people already sing to it
-CUTTERS = "Cutter's Rest"  # the only village on the far side of the river
 
 
 def one_in(rng, n):
@@ -90,7 +91,9 @@ def events_in(log, year):
 
 def sign_rank(event):
     """How shocking an event is, with 0 the most. None if nobody takes it as a sign."""
-    for rank, sign in enumerate(BAD_SIGNS + GOOD_SIGNS):
+    if not event.what.startswith(SIGNS):
+        return None  # almost every event ends here
+    for rank, sign in enumerate(SIGNS):
         if event.what.startswith(sign):
             return rank
     return None

@@ -9,7 +9,14 @@ export const ROUTINE = ["gathered food", "ate", "lost food to rot"];
 // "buried Isolde and Joss and Kester and Lorna and Edric" is a mouthful, so long lists get cut short
 const trim = text => text.replace("lost food due to earthquake", "lost food when the ground shook").replace(/ of year \d+/g, "").replace(/[A-Z]\w*(?: and [A-Z]\w*){3,}/g, m => some(m.split(" and "), 3));
 const tidy = reason => { const t = cap(trim(reason)); return /[.!?]$/.test(t) ? t : `${t}.`; };
-const TOWNS = ["Low Tansy", "Cutter's Rest", "Ninefold"]; // the numbers paint.js uses
+// The villages of the valley you're looking at, in the order paint.js uses: the west bank, the east bank and
+// the plains. null where there isn't one. Call lookAt() before using a History of another valley.
+export let TOWNS = [], VALLEY = "";
+let FOE = /$^/;
+export function lookAt(valley) {
+  TOWNS = valley.towns; VALLEY = valley.name;
+  FOE = new RegExp(`^(?:went to war with|took up arms against|took .*'s? side against|fought|mixed up why it was fighting|forgot why it was fighting|laid down its weapons against|feared the planet more than|asked the planet to strike) (${TOWNS.filter(Boolean).join("|")})`);
+}
 const ORES = ["tin", "copper", null]; // what each village digs out of you for bronze
 const across = (a, b) => (a === 1) !== (b === 1); // only Cutter's Rest is on the far bank
 const list = new Intl.ListFormat("en");
@@ -25,13 +32,32 @@ const died = n => `${count(n)} ${people(n)} died`;
 
 const WAR_STARTS = /^(went to war with|took up arms against|took .*'s? side against) /;
 // The other village in a war event, or undefined if the event isn't about a war.
-const foeIn = e => TOWNS.includes(e.who) ? e.what.match(/^(?:went to war with|took up arms against|took .*'s? side against|fought|mixed up why it was fighting|forgot why it was fighting|laid down its weapons against|feared the planet more than|asked the planet to strike) (Low Tansy|Cutter's Rest|Ninefold)/)?.[1] : undefined;
+const foeIn = e => TOWNS.includes(e.who) ? e.what.match(FOE)?.[1] : undefined;
 const ours_ = (e, home) => e.who === TOWNS[home.town];
 const fieldOf = battle => /plains$/.test(battle.what) ? "on the plains" : "at the river";
 
+// What a letter says, told to the planet. A letter only has the sender's own words in it.
+export function retell(sender, words) {
+  const act = words.match(/^the planet (.*) in (.*)$/);
+  if (act) return { "shook the ground": `you shook ${act[2]}`, "sent rain": `you sent rain to ${act[2]}`, "sent a storm": `you sent a storm to ${act[2]}`, "lifted the stone": `you lifted a stone in ${act[2]}` }[act[1]] || `you ${act[1]} in ${act[2]}`;
+  return words.replace(/^it /, `${sender} `);
+}
+const yearsAgo = n => n === 1 ? "a year ago" : `${n} years ago`;
+// A letter or a traveler getting there, in one line. e is the event in the village that got it.
+export function letterLine(e, log) {
+  const d = e.details, sent = log[e.caused_by], late = e.year - d.sent;
+  if (d.unread) return `${sent.details.to_village ? "A traveler" : "A letter"} from ${d.sender} reached ${e.who}, but nobody lives there now. ${d.sender} doesn't know.`;
+  if (sent.details.to_village) return `Someone from ${d.sender} walked for ${late} years, and found ${e.who}.`;
+  if (sent.details.answers) return `Word came back to ${e.who}: there are people in ${d.sender}. It took ${late} years to get there.`;
+  return `A letter reached ${e.who}: ${retell(d.sender, d.words)}, ${yearsAgo(late)}.`;
+}
+
 export class History {
-  constructor(log, deaths, stateAt) {
-    this.log = log;
+  // events is one valley's part of the log, and whatever elsewhere caused any of it.
+  constructor(events, deaths, stateAt) {
+    this.log = []; // every one of them, by id. It has gaps, so only look things up in it
+    for (const e of events) this.log[e.id] = e;
+    const log = this.here = events.filter(e => TOWNS.includes(e.place) || (e.place === "Orrow" && [undefined, VALLEY].includes(e.details.valley)));
     this.DEATHS = deaths;
     this.stateAt = stateAt; // year -> { people, villages }, straight from rebuild
     this.years = new Map();
@@ -81,13 +107,16 @@ export class History {
   emptied(town, year) { return this.empties.find(s => s.town === town && s.year <= year && (s.until === null || s.until > year)) || null; }
   inYear(year) { return this.years.get(year) || []; }
   because(event) { const chain = []; for (let id = event.caused_by; id !== null; id = this.log[id].caused_by) chain.push(this.log[id]); return chain; }
-  effects(id) { return this.log.filter(e => e.caused_by === id); }
+  effects(id) { return this.here.filter(e => e.caused_by === id); }
 
   // What brought a house down: "shake" or "storm".
   broughtBy(fall) { return this.log[fall.caused_by]?.what === "sent a storm" ? "storm" : "shake"; }
 
   // One event in plain words, told to the planet. "you" is always the planet.
   phrase(e) {
+    if (e.who === "the planet" && e.details.valley && e.details.valley !== VALLEY) return retell("", `the planet ${e.what} in ${e.details.valley}`);
+    if (e.details.sender && e.details.words) return `a letter from ${e.details.sender} reached ${e.who}`;
+    if (e.details.words) return `${e.who} sent word that ${retell(e.who, e.details.words)}`;
     if (e.who === "the planet") return { "sent rain": "you sent rain", "shook the ground": "you shook", "stayed silent": "you stayed silent", "lifted the stone": "you lifted the stone" }[e.what] || `you ${e.what.replace(/^was /, "were ")}`;
     if (e.who === "the river") return `the river ${e.what}`;
     if (e.who === "the weather") return `the harvest in ${e.place} ${e.what}`;
@@ -100,7 +129,7 @@ export class History {
 
   // The things that left a mark on the world, each with its real cause.
   findStories() {
-    const found = [], { log, DEATHS } = this;
+    const found = [], { here: log, DEATHS } = this;
     for (const e of log) {
       const town = TOWNS.indexOf(e.place);
       if (e.what === "fell") {
@@ -162,7 +191,7 @@ export class History {
   // Every war, from the year it was declared to the year the weapons went down.
   findWars() {
     const wars = [];
-    for (const e of this.log) {
+    for (const e of this.here) {
       const foe = foeIn(e); if (!foe) continue;
       const pair = theirs(e.who, foe), open = wars.find(w => w.end === null && String(w.pair) === String(pair));
       if (WAR_STARTS.test(e.what)) { if (!open) wars.push({ pair, start: e, end: null, battles: [] }); }
@@ -186,7 +215,7 @@ export class History {
 
   // What a village says it's fighting about. Each side has its own reason, and it drifts.
   warReason(war, town, foe, year) {
-    const e = this.log.findLast(e => e.year >= war.start.year && e.year <= Math.min(year, war.end ?? year) && e.who === town && e.details.reason && foeIn(e) === foe && (WAR_STARTS.test(e.what) || /^(mixed up|forgot) why/.test(e.what)));
+    const e = this.here.findLast(e => e.year >= war.start.year && e.year <= Math.min(year, war.end ?? year) && e.who === town && e.details.reason && foeIn(e) === foe && (WAR_STARTS.test(e.what) || /^(mixed up|forgot) why/.test(e.what)));
     return e && { reason: e.details.reason, story: /^forgot/.test(e.what) ? "lost" : /^mixed up/.test(e.what) ? "mixed up" : "true" };
   }
 
@@ -194,7 +223,7 @@ export class History {
   // and following caused_by from there leads to what really happened.
   findCustoms(found) {
     const groups = new Map();
-    for (const e of this.log) {
+    for (const e of this.here) {
       const d = e.details;
       if (!d.topic || !d.custom) continue;
       const key = `${e.place}|${d.began}`;
@@ -322,7 +351,7 @@ export class History {
     const me = this.people.get(name), now = state.people.find(p => p.name === name), alive = now.status === "alive", place = this.homeIn(name, year), home = state.people.filter(p => p.house === place.house && p.name !== name && p.status === "alive").map(p => p.name);
     const entries = [];
     const add = (e, ...ways) => entries.push({ year: e.year, id: e.id, text: pick(ways, me.seed * 7 + e.id) });
-    for (const e of this.log) {
+    for (const e of this.here) {
       if (e.year > year || (me.died && e.id > me.died.id)) break;
       if (e.year < me.from || e.id < me.homes[0].id) continue; // before they got here
       const mine = e.who === name, d = e.details, then = this.homeAt(name, e.id), near = TOWNS.indexOf(e.place) === then.town, age = e.year - me.born;
@@ -394,18 +423,22 @@ export class History {
         else if (d.occasion === "name a baby") add(e, "We gave the baby a name today.");
         else if (d.occasion === "bury the dead") add(e, `We buried them ${d.ways.where}. I carried the lamp.`);
         else if (d.occasion === "feast") add(e, `We held a feast ${d.ways.where}, ${d.ways.how}.`);
-        else if (d.occasion === "sing to the stone") add(e, `Sang to the stone ${d.ways.when}, ${d.ways.how}. ${this.log.some(x => x.year === e.year && x.what === "lifted the stone") ? "It went UP." : "It didn't move."}`);
+        else if (d.occasion === "sing to the stone") add(e, `Sang to the stone ${d.ways.when}, ${d.ways.how}. ${this.here.some(x => x.year === e.year && x.what === "lifted the stone") ? "It went UP." : "It didn't move."}`);
       }
       if (mine && d.topic && d.custom && e.year > 0) add(e, d.teacher ? `${short(d.teacher)} says we ${d.custom}. ${tidy(d.reason)}` : `From now on, we ${d.custom}. ${tidy(d.reason)}`);
+      if (d.sender && near && !d.unread && !kid) { const sent = this.log[e.caused_by]; add(e, ...(sent.details.to_village ? [`There's a traveler here from ${d.sender}. I didn't know there was a ${d.sender}.`] : sent.details.answers ? [`There are people in ${d.sender}! It's ${e.year - d.sent} years' walk.`] : [`A letter came from ${d.sender}. It's ${e.year - d.sent} years old, and it's all we talk about.`])); }
+      if (mine && /^was afraid it would happen here/.test(e.what)) add(e, "I keep thinking about that letter. The same ground goes all the way there.");
+      if (mine && /^hoped the planet would do the same/.test(e.what)) add(e, "It was good to them, in the letter. Maybe we're next.");
+      if (mine && /^wondered if the planet is only kind to them/.test(e.what)) add(e, "It's always been good to us. I hadn't thought about the others.");
       if (mine && d.topic && !d.custom) add(e, "I don't sing to the stone anymore. It never moved.");
       for (const x of [e]) if (this.DEATHS.includes(x.what) && x.who !== name && this.homeAt(x.who, x.id).house === then.house) add(e, `${short(x.who)} is gone. I set out four bowls again by mistake.`, `The house is quieter without ${short(x.who)}.`);
     }
     const quiet = pick(["Nothing happened today. It was lovely.", "Mended the roof. Watched the river.", "I like this time of year."], me.seed + year);
     const seen = new Set(), kept = entries.reverse().filter(e => !seen.has(`${e.year}${e.text}`) && seen.add(`${e.year}${e.text}`)).slice(0, 7);
     const spouse = now.married_to;
-    const gifts = this.log.filter(e => e.year <= year && e.what === `fed ${name}` && state.people.find(p => p.name === e.who)?.status === "alive");
+    const gifts = this.here.filter(e => e.year <= year && e.what === `fed ${name}` && state.people.find(p => p.name === e.who)?.status === "alive");
     const loves = spouse && state.people.find(p => p.name === spouse)?.status === "alive" ? `${short(spouse)}${home.length > 1 ? ", and everyone else at home" : ""}` : home.length ? some(home) : gifts.length ? `${short(gifts.at(-1).who)}, who fed me once` : "Nobody's left at home";
-    const raided = this.log.some(e => e.year <= year && e.year >= me.from && e.what === `raided ${TOWNS[place.town]}`);
+    const raided = this.here.some(e => e.year <= year && e.year >= me.from && e.what === `raided ${TOWNS[place.town]}`);
     const war = this.wars.find(w => w.pair.includes(place.town) && w.start.year <= year && (w.end === null || w.end > year));
     const fears = war ? "The next battle" : raided ? "Torches at night" : now.sick ? "Not getting up again" : now.belief === "cruel" ? "The ground" : now.food < 2 ? "An empty bowl" : now.belief === "forgetful" ? "Calling out and hearing nothing" : year - me.born > 60 ? "Being forgotten" : "A bad harvest";
     const thinks = now.hears ? "You talk to them. Nobody else can hear it." : { cruel: "You're cruel.", kind: "You're kind.", forgetful: "You've forgotten us.", unsure: "They aren't sure you're anything at all.", "a rock": "You're only a rock." }[now.belief] || `You're ${now.belief}.`;
@@ -423,7 +456,7 @@ export class History {
   // A village starts working metal, or can't anymore.
   ageCaption(year) {
     const changes = this.inYear(year).filter(e => e.details.before);
-    if (changes.length === 2 && changes.every(e => /^learned to make bronze/.test(e.what))) return "Low Tansy and Cutter's Rest are both making bronze now. The tin and the copper come out of you.";
+    if (changes.length === 2 && changes.every(e => /^learned to make bronze/.test(e.what))) return `${TOWNS[0]} and ${TOWNS[1]} are both making bronze now. The tin and the copper come out of you.`;
     return changes.map(e => this.ageChange(e, changes.length === 1)).join(" ");
   }
   ageChange(e, alone) {
@@ -449,15 +482,15 @@ export class History {
   }
   yearCaption(year, war) {
     const all = this.inYear(year), has = test => all.filter(e => test.test(e.what)), act = all.find(e => e.who === "the planet"), fell = has(/^fell$/), dead = all.filter(e => this.DEATHS.includes(e.what)), raids = has(/^raided /);
-    if (year === 0) return "Two villages settle on you, one on each side of the river. You barely feel them.";
+    if (year === 0) return TOWNS[0] && TOWNS[1] ? "Two villages settle on you, one on each side of the river. You barely feel them." : `One village settles here, a long way from anyone. They call it ${TOWNS[0] || TOWNS[1]}.`;
     const living = new Set(this.stateAt(year).people.filter(p => p.status === "alive").map(p => p.village));
     const ended = this.empties.filter(s => s.year === year);
     if (ended.length) {
       const { last, town: t } = ended.at(-1), who = short(last.who), town = TOWNS[t];
       const how = { "died in the collapse": `${this.broughtBy(this.log[last.caused_by]) === "storm" ? "You sent a storm" : "You shook"}, and the house came down on ${who}`, "died in a raid": `${who} died in the raid`, "died in battle": `${who} died in the battle`, "died of old age": `${who} died old`, starved: `${who} starved`, "died in the mine": `${who} died in the mine` }[last.what] || (/^moved/.test(last.what) ? `${who} moved away` : `${who} died`);
-      return living.size ? `${how}, the last one in ${town}. Nobody lives there now.` : `${how}. That was the last of them. Nobody lives on you now.`;
+      return living.size ? `${how}, the last one in ${town}. Nobody lives there now.` : `${how}. That was the last of them. Nobody lives in this valley now.`;
     }
-    if (!living.size) return pick(["Nobody walks on you now.", "Grass is growing through the floors.", "You still listen for footsteps."], year);
+    if (!living.size) return pick(["Nobody walks here now.", "Grass is growing through the floors.", "You still listen for footsteps."], year);
     if (war) return war;
     const power = this.powerCaption(year, act, dead, fell); if (power) return power;
     // what a whole village starts doing because of what it believes about you
@@ -557,7 +590,7 @@ export class History {
     const love = has(/^married .* from /)[0], ended = has(/^(made peace with|blamed .* for taking) /)[0];
     if (love && !ended) return `${short(love.who)} married ${short(love.details.to)}, from ${this.homeAt(love.details.to, love.id - 1).town === TOWNS.indexOf(love.place) ? "another village" : TOWNS[this.homeAt(love.details.to, love.id - 1).town]}.`;
     if (love) return `${short(love.who)} married ${short(love.details.to)}, from a village theirs didn't trust. ${/^made peace/.test(ended?.what) ? "The two villages made peace." : `${ended.who} will never forgive it.`}`;
-    const hears = has(/^began to hear the planet/)[0]; if (hears) return `${short(hears.who)} is ten, and can hear you.${this.log.some(e => e.id < hears.id && e.what === hears.what) ? "" : " Nobody ever has before."}`;
+    const hears = has(/^began to hear the planet/)[0]; if (hears) return `${short(hears.who)} is ten, and can hear you.${this.here.some(e => e.id < hears.id && e.what === hears.what) ? "" : " Nobody ever has before."}`;
     const told = has(/^told everyone what the planet meant/)[0], scorned = has(/nobody believed it$/)[0], real = has(/^learned the real reason/)[0];
     if (told) return `${short(told.who)} told everyone what you meant${real ? `, and why they really ${real.details.custom}` : ""}. They listened.`;
     if (scorned) return `${short(scorned.who)} told them what you meant. They were too afraid of you to believe it.`;
@@ -566,7 +599,19 @@ export class History {
     const dead = has(/^died of the sickness$/), sick = has(/^became sick$/);
     if (dead.length) return `The sickness took ${some(dead.map(e => e.who))}.`;
     if (sick.length && !this.inYear(year - 1).some(e => e.what === "became sick" && e.place === sick[0].place)) return `${short(sick[0].who)} is sick in ${sick[0].place}. It could spread.`;
+    const letter = all.find(e => e.details.sender); if (letter) return letterLine(letter, this.log);
+    const left = has(/^sent someone to see what's past the hills/)[0]; if (left) return `Someone left ${left.who} to see what's past the hills.`;
     return "";
+  }
+
+  // What one village has heard about each faraway village it knows, with the newest news first.
+  farNews(town, year, state) {
+    const village = state.villages.find(v => v.name === town), got = this.here.filter(e => e.place === town && e.year <= year && e.details.sender && !e.details.unread);
+    return Object.entries(village?.knows || {}).map(([name, met]) => {
+      const last = got.findLast(e => e.details.sender === name && e.id >= met);
+      const words = last.details.words ? retell(name, last.details.words) : "there are people there";
+      return { name, year: last.year, sent: last.details.sent, text: `${cap(words)}.` };
+    }).sort((a, b) => b.year - a.year);
   }
 
   // An ordinary year has a wedding, a birth and a harvest all at once. Say whichever of them
@@ -615,10 +660,9 @@ export class History {
 
   // For the painting: is there a forge here, is it lit, and how often have they dug for copper or tin?
   metalIn(town, year) {
-    const here = this.log.filter(e => e.place === TOWNS[town] && e.year <= year && (e.details.before || e.details.takes)), last = here.findLast(e => e.details.before);
+    const here = this.here.filter(e => e.place === TOWNS[town] && e.year <= year && (e.details.before || e.details.takes)), last = here.findLast(e => e.details.before);
     return { forge: last ? last.details.age === "Stone" ? "cold" : "lit" : null, digs: here.filter(e => e.details.takes).length, before: last?.details.before };
   }
-  tookStrength(year) { return this.log.reduce((sum, e) => sum + (e.year > year - 10 && e.year <= year ? e.details.takes || 0 : 0), 0); }
 
   scenesOf(year) { // what to animate as this year goes by
     const all = this.inYear(year), houses = test => all.filter(test).map(e => this.people.get(e.who)?.house).filter(Boolean);
@@ -626,4 +670,3 @@ export class History {
       battles: all.filter(e => /^fought /.test(e.what) && foeIn(e)).map(e => ({ sides: this.sidesOf(e).map(s => s.map(name => TOWNS.indexOf(name))), pair: theirs(e.who, foeIn(e)), fighters: e.details.fighters, dead: this.effects(e.id).filter(x => x.what === "died in battle").length })) };
   }
 }
-export { TOWNS };
