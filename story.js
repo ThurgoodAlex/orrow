@@ -325,10 +325,12 @@ export class History {
     const change = founded ? `People left ${founded.what.replace(/^.* from /, "")} and put up tents on the plains. They call it ${founded.who}.` : again ? `There are lamps in ${again.who} again. ${cap(again.what.replace(/^was settled again by /, ""))} moved in.` : habit && { "sleep outdoors": `They're afraid of you in ${towns}. They sleep outdoors now, away from their roofs.`, "keep small stores": `They trust you in ${towns}. They've stopped saving much food, because you'll provide.`, "look after their own": `They think you've forgotten them in ${towns}. Each house keeps its food to itself now.`, "dig wells": `They've decided you're only a rock in ${towns}. They dig wells and don't look up.` }[habit.details.habit];
     if (act?.what === "shook the ground") { const out = has(/^was (outside|asleep outdoors) when/), n = dead.filter(e => e.what === "died in the collapse").length; return `You shook. ${fell.length === 1 ? "A house" : `${count(fell.length)} houses`} came down, and ${died(n).toLowerCase()}.${out.length ? ` ${some(out.map(e => e.who))} ${out.length > 1 ? "were" : "was"} outside.` : ""}${change ? ` ${change}` : ""}`; }
     if (raids.length) return `${across(TOWNS.indexOf(raids[0].who), TOWNS.indexOf(raids[0].what.slice(7))) ? "Torches crossed the river." : "Torches crossed the plains."} ${raids[0].who} raided ${raids[0].what.slice(7)}, and ${died(dead.filter(e => e.what === "died in a raid").length).toLowerCase()}.`;
-    if (act?.what === "sent rain") return change ? `You rained. ${change}` : has(/only weather$/).length ? "You rained. They said it was only weather." : pick(["You rained. They came outside and stood in it.", "You sent rain, and the fields went gold."], year);
+    const washed = has(/^got better in the rain$/), rare = act && this.surprise(year), also = rare ? ` ${rare}` : "";
+    if (washed.length) return `You rained, and it washed the sickness away. ${some(washed.map(e => e.who))} got better.`;
+    if (act?.what === "sent rain") return change ? `You rained. ${change}` : has(/only weather$/).length ? "You rained. They said it was only weather." : pick(["You rained. They came outside and stood in it.", "You sent rain, and the fields went gold."], year) + also;
     if (act?.what === "lifted the stone") {
       const lifted = has(/^sang to the stone/).length ? "They sang to the stone, and you lifted it. Nobody breathed." : has(/^was afraid of the stone/).length ? "Nobody asked, and you lifted the stone. It scared them." : "You lifted the stone. Nobody had asked you to.";
-      return change ? `${lifted} ${change}` : lifted;
+      return change ? `${lifted} ${change}` : lifted + also;
     }
     if (change) return act ? `You said nothing. ${change}` : change;
     const cave = all.find(e => e.who === "the silver mine" && e.what === "fell in"), opened = has(/^opened a silver mine/)[0], closed = has(/^closed its silver mine/)[0];
@@ -338,6 +340,7 @@ export class History {
     const crossed = has(/^crossed the river/)[0];
     if (crossed) return `${short(crossed.who)} waded across the river and found people on the other side.`;
     const custom = all.find(e => e.details.began === e.id && e.details.topic !== "sing"), lost = all.find(e => e.details.lost), song = has(/^sang to the stone/)[0];
+    const odd = this.surprise(year); if (odd) return act ? `You said nothing. ${odd}` : odd;
     const starved = has(/^starved$/), refused = starved.find(e => /^refused/.test(this.log[e.caused_by]?.what || ""));
     if (refused) return `${short(this.log[refused.caused_by].who)} kept the door shut, and ${some(starved.map(e => e.who))} starved.`;
     if (starved.length) return `${some(starved.map(e => e.who))} starved. The fields were empty.`;
@@ -348,6 +351,23 @@ export class History {
     const gone = TOWNS.find((t, i) => this.emptied(i, year));
     if (gone && year % 3 === 0) return `${gone} is still empty. ${year - this.emptied(TOWNS.indexOf(gone), year).year < 15 ? "The lamps are out." : "You're growing over it."}`;
     return this.everyday(year).text;
+  }
+
+  // The things that hardly ever happen: a sickness, a stranger, a child who hears you, love across a feud.
+  surprise(year) {
+    const all = this.inYear(year), has = test => all.filter(e => test.test(e.what));
+    const love = has(/^married .* from /)[0], ended = has(/^(made peace with|blamed) /)[0];
+    if (love) return `${short(love.who)} married ${short(love.details.to)}, from a village theirs didn't trust. ${/^made peace/.test(ended?.what) ? "The two villages made peace." : `${ended.who} will never forgive it.`}`;
+    const hears = has(/^began to hear the planet/)[0]; if (hears) return `${short(hears.who)} is ten, and can hear you.${this.log.some(e => e.id < hears.id && e.what === hears.what) ? "" : " Nobody ever has before."}`;
+    const told = has(/^told everyone what the planet meant/)[0], scorned = has(/nobody believed it$/)[0], real = has(/^learned the real reason/)[0];
+    if (told) return `${short(told.who)} told everyone what you meant${real ? `, and why they really ${real.details.custom}` : ""}. They listened.`;
+    if (scorned) return `${short(scorned.who)} told them what you meant. They were too afraid of you to believe it.`;
+    const guest = has(/^took in a stranger$/)[0], who = guest && all.find(e => e.caused_by === guest.id && e.what === "settled"), brought = who && all.find(e => e.caused_by === who.id && e.details.custom);
+    if (guest) return `A stranger named ${short(who.who)} heard the music in ${guest.place}, and stayed.${brought ? ` Where they come from, they ${brought.details.custom}.` : ""}`;
+    const dead = has(/^died of the sickness$/), sick = has(/^became sick$/);
+    if (dead.length) return `The sickness took ${some(dead.map(e => e.who))}.`;
+    if (sick.length && !this.inYear(year - 1).some(e => e.what === "became sick" && e.place === sick[0].place)) return `${short(sick[0].who)} is sick in ${sick[0].place}. It could spread.`;
+    return "";
   }
 
   // An ordinary year has a wedding, a birth and a harvest all at once. Say whichever of them

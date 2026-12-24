@@ -66,8 +66,16 @@
       <button type="button" data-act="rain">Send rain</button>
       <button type="button" data-act="shake">Shake</button>
       <button type="button" data-act="lift">Move the stone</button>
+      <button type="button" data-act="storm">Send a storm</button>
+      <button type="button" data-act="river">Melt the river</button>
+      <button type="button" data-act="mountain">Raise a mountain</button>
       <button type="button" data-act="silence">Stay silent</button>
       <button type="button" id="cancel" hidden>Never mind</button>
+    </div>
+    <p id="strength" class="soft"></p>
+    <div id="targets" class="controls" role="group" aria-labelledby="targetsTitle" hidden>
+      <span id="targetsTitle"></span>
+      <span class="controls" id="targetButtons"></span>
     </div>
     <div class="controls" id="pastRow" hidden>
       <span class="soft">Go back to:</span>
@@ -101,6 +109,7 @@ const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const GLUE = `
 import json
 from dataclasses import asdict
+import powers
 import villager
 
 log = []
@@ -114,6 +123,7 @@ def village_in(year):
     return json.dumps({
         "people": [asdict(person) for person in villager.rebuild(log, year)],
         "villages": [asdict(village) for village in villager.rebuild_villages(log, year)],
+        "strength": powers.strength_in(log, year),
     })
 `;
 const MEALS = ["gathered food", "ate", "lost food to rot"];
@@ -124,8 +134,9 @@ const names = new Intl.ListFormat("en");
 const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.place}|${event.what}|${event.caused_by}`;
 
 const $ = id => document.getElementById(id);
-const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone" };
-let DEATHS = []; // filled in from villager.py
+const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone", storm: "a storm", river: "melting the river", mountain: "raising a mountain" };
+let DEATHS = [], COST = {}; // filled in from villager.py and powers.py
+let before = null; // the people, villages and strength just before the act being chosen
 let python, log = [], diedIn = {}, timer = null;
 let seed = 1, acts = [];
 const openDead = new Set(); // villages whose list of the dead is open
@@ -168,6 +179,10 @@ function drawVillage(village, others, everyone, year) {
     box.append(el("p", feeling ? `Toward ${other.name}: trust ${feeling.trust}, fear ${feeling.fear}` : `Hasn't met ${other.name}`, "feelings"));
   }
   box.append(el("p", `Need ${village.need}. ${village.habit ? `They ${village.habit}. ` : ""}${village.depth || village.mine ? `Silver mine: ${village.mine ? "open" : "closed"}, ${village.depth} deep` : ""}`, "feelings"));
+  const land = Object.entries(village.cut_off).map(([name, by]) => `Can't reach ${name}, because of ${log[by].who === "the river" ? "the flood" : "the mountain"}.`);
+  if (village.shadow !== null) land.push("A mountain keeps some of their rain away.");
+  if (village.soil !== null) land.push(log[village.soil].year === year ? "The fields are under water." : `Rich soil from the flood in year ${log[village.soil].year}.`);
+  if (land.length) box.append(el("p", land.join(" "), "feelings"));
 
   if (alive.length) {
     const table = el("table");
@@ -238,6 +253,13 @@ function linkTo(event, text) {
     item.scrollIntoView({ block: "center" });
   };
   return button;
+}
+
+// "storm:Low Tansy" turns into "a storm on Low Tansy"
+function actName(act) {
+  const [kind, targets] = act.split(":");
+  const [first, second] = targets?.split("/") ?? [];
+  return ACT_NAMES[kind] + (second ? ` between ${first} and ${second}` : first ? ` on ${first}` : "");
 }
 
 function drawEvents(year) {
@@ -339,15 +361,23 @@ function drawActs() {
   const goingBack = choosing < acts.length;
   const later = acts.length - choosing - 1;
   $("question").textContent = goingBack
-    ? `You're back before year ${year}, when you chose ${ACT_NAMES[acts[choosing]]}. What do you do instead?` +
+    ? `You're back before year ${year}, when you chose ${actName(acts[choosing])}. What do you do instead?` +
       (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
     : everyoneDied()
     ? `Nobody is left. Go back to an earlier act, or start a new village.`
     : `It's about to be year ${year}. What do you do? Ten years pass after you act.`;
+  before = JSON.parse(python.globals.get("village_in")(choosing * 10));
+  const here = livingVillages().length;
+  $("strength").textContent = `Strength: ${before.strength} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind, cost]) => `${cost} for ${ACT_NAMES[kind]}`).join(", ")}. Silence brings it back.`;
+  for (const button of document.querySelectorAll("[data-act]")) {
+    const kind = button.dataset.act;
+    button.disabled = COST[kind] > before.strength || (kind === "storm" && here < 1) || (kind === "mountain" && here < 2);
+  }
+  $("targets").hidden = true;
   $("cancel").hidden = !goingBack;
   $("pastRow").hidden = acts.length === 0;
   $("past").replaceChildren(...acts.map((act, i) => {
-    const button = el("button", `Year ${i * 10 + 1}: ${ACT_NAMES[act]}`);
+    const button = el("button", `Year ${i * 10 + 1}: ${actName(act)}`);
     button.type = "button";
     button.setAttribute("aria-pressed", String(i === choosing));
     button.onclick = () => choose(i, i * 10);
@@ -362,6 +392,33 @@ function choose(index, year) {
   $("year").value = year;
   draw();
   drawActs();
+}
+
+function livingVillages() {
+  return before.villages.map(village => village.name).filter(name => before.people.some(p => p.village === name && p.status === "alive"));
+}
+
+// A storm needs a village, and a mountain needs two. The others happen to everyone.
+function pickTarget(kind) {
+  const names = livingVillages();
+  if (kind === "storm") return askTarget("Where does the storm go?", names.map(name => [name, `storm:${name}`]));
+  if (kind === "mountain") {
+    const pairs = names.flatMap(dry => names.filter(other => other !== dry).map(other => [dry, other]));
+    return askTarget("Where does it stand, and who loses their rain?", pairs.map(([dry, other]) => [`Between ${dry} and ${other}, and ${dry} goes dry`, `mountain:${dry}/${other}`]));
+  }
+  doAct(kind);
+}
+
+function askTarget(question, options) {
+  $("targetsTitle").textContent = question;
+  $("targetButtons").replaceChildren(...options.map(([text, act]) => {
+    const button = el("button", text);
+    button.type = "button";
+    button.onclick = () => attempt(() => doAct(act));
+    return button;
+  }));
+  $("targets").hidden = false;
+  $("targetButtons").firstChild.focus();
 }
 
 function doAct(act) {
@@ -392,7 +449,12 @@ $("play").onclick = () => {
   play();
 };
 for (const button of document.querySelectorAll("[data-act]")) {
-  button.onclick = () => attempt(() => doAct(button.dataset.act));
+  button.onclick = () => attempt(() => {
+    // the buttons always act at the start of the ten years being chosen, wherever the timeline is
+    stop();
+    if (Number($("year").value) !== choosing * 10) { $("year").value = choosing * 10; draw(); }
+    pickTarget(button.dataset.act);
+  });
 }
 $("cancel").onclick = () => choose(acts.length, acts.length * 10);
 $("year").oninput = () => { stop(); draw(); };
@@ -412,7 +474,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);
@@ -424,6 +486,7 @@ try {
   files.forEach((file, i) => python.FS.writeFile(file, sources[i]));
   python.runPython(GLUE);
   DEATHS = JSON.parse(python.runPython("json.dumps(villager.DEATHS)"));
+  COST = JSON.parse(python.runPython("json.dumps(powers.COST)"));
   // the painted page links here with ?seed=1604&acts=shake,rain
   const asked = new URLSearchParams(location.search);
   if (asked.has("seed")) $("seed").value = asked.get("seed");

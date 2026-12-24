@@ -337,10 +337,46 @@ def check_customs(log):
     return problems
 
 
+def check_surprises(log):
+    """Only sick people die of the sickness, nobody catches it twice, and nobody hears the planet before they're ten."""
+    problems = []
+    sick = set()
+    caught = set()
+    age = {}
+    hears = set()
+    homes = {}
+    for event in log:
+        wrong = None
+        if event.what in ("settled", "was born"):
+            age[event.who] = event.year - event.details["age"]
+        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+            homes[event.who] = event.place
+        if event.what == "became sick":
+            if event.who in caught or event.caused_by is None:
+                wrong = "caught the sickness twice, or from nowhere"
+            sick.add(event.who)
+            caught.add(event.who)
+        elif event.what.startswith("got better") or event.what == "died of the sickness":
+            if event.who not in sick:
+                wrong = "wasn't sick"
+            sick.discard(event.who)
+        elif event.what == "began to hear the planet":
+            if event.year - age[event.who] != 10 or log[event.caused_by].who != "the planet":
+                wrong = "began to hear the planet at the wrong time"
+            hears.add(event.who)
+        elif event.what in ("told everyone what the planet meant", "said what the planet meant, and nobody believed it") and event.who not in hears:
+            wrong = "can't hear the planet"
+        elif event.what.startswith("married ") and " from " in event.what and homes[event.who] == homes[event.details["to"]]:
+            wrong = "married across the river without leaving home"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.who} {wrong}")
+    return problems
+
+
 def check_seed(seed):
     acts = pick_acts(seed)
     log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):
