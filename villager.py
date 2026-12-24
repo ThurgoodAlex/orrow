@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-import random
 
 @dataclass
 class Person:
@@ -35,6 +34,19 @@ class Random:
         return a + int(self.next() * (b - a + 1))
     def choice(self, items):
         return items[int(self.next() * len(items))]
+
+def check_rules(log):
+    problems = []
+    dead = []
+    for event in log:
+        if event.who in dead:
+            problems.append(f"Year {event.year}: {event.who} is dead but did {event.what} after dying")
+        if event.what == "starved" or event.what == "died of old age":
+            dead.append(event.who)
+        if event.caused_by is not None and event.caused_by >= event.id:
+            problems.append(f"Year {event.year}: {event.what} came before its cause")
+    return problems
+
 
 def run(seed):
     rng = Random(seed)
@@ -143,5 +155,6 @@ def run(seed):
                 event_id = log[event_id].caused_by
 
     print(f"\nAlive at the end: {sum(1 for person in people if person.status == 'alive')}")
+    return log
 if __name__ == "__main__":
-    run(1)
+    print(check_rules(run(1)))
