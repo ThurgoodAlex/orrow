@@ -81,6 +81,55 @@ def feel_shake(person, year, act, add):
         change(person, year, "began to think the planet is cruel", act.id, add, belief="cruel", grudge=2)
 
 
+def feel_storm(person, year, act, add):
+    """Like a shake, except that someone who thinks you're a rock just sees weather."""
+    if person.belief == "a rock":
+        change(person, year, "said the storm was only weather", act.id, add)
+    elif person.belief == "kind":
+        change(person, year, "thought the storm wasn't meant for them", act.id, add, belief="unsure", grudge=1)
+    elif person.belief == "cruel":
+        change(person, year, "was right to fear the sky", act.id, add, grudge=2)
+    else:
+        change(person, year, "began to think the planet is cruel", act.id, add, belief="cruel", grudge=2)
+
+
+def feel_spared(person, year, act, hit_an_enemy, add):
+    """The storm hit someone they don't trust, so it must have been for them."""
+    if hit_an_enemy and person.grudge == 0 and person.belief in ("unsure", "forgetful"):
+        change(person, year, "thought the planet was on their side", act.id, add, belief="kind")
+
+
+def feel_flood(person, year, act, add):
+    if person.belief == "kind":
+        change(person, year, "thought the planet didn't mean to flood them", act.id, add, belief="unsure", grudge=1)
+    elif person.belief == "cruel":
+        change(person, year, "was right to fear the river", act.id, add, grudge=1)
+    elif person.belief != "a rock":
+        change(person, year, "began to think the planet is cruel", act.id, add, belief="cruel", grudge=1)
+
+
+def feel_rich_soil(person, year, flood, add):
+    """The year after a flood, the crops come up thick."""
+    if person.grudge == 0:
+        return
+    if person.grudge == 1 and person.belief == "cruel":
+        change(person, year, "forgave the planet for the flood", flood.id, add, belief="unsure", grudge=-1)
+    else:
+        change(person, year, "forgave the planet a little", flood.id, add, grudge=-1)
+
+
+def feel_mountain(person, year, act, lost_rain, wanted, add):
+    """Nobody can call it a rock after that. The dry side takes it badly, and the other side may feel protected."""
+    if person.belief == "a rock":
+        change(person, year, "couldn't explain the mountain", act.id, add, belief="unsure")
+    elif lost_rain and person.belief == "cruel":
+        change(person, year, "was right to fear the ground", act.id, add, grudge=1)
+    elif lost_rain:
+        change(person, year, "began to think the planet is cruel", act.id, add, belief="cruel", grudge=1)
+    elif wanted and person.grudge == 0 and person.belief in ("unsure", "forgetful"):
+        change(person, year, "thought the planet was protecting them", act.id, add, belief="kind")
+
+
 def feel_silence(person, year, act, silent_before, rng, add):
     if person.belief == "cruel":
         if person.grudge > 1:

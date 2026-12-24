@@ -1,13 +1,18 @@
 from dataclasses import dataclass, field
-from itertools import combinations
+from itertools import combinations, permutations
 
 import beliefs
 import customs
+import powers
 import settling
 import silver
 
 # what each act looks like in the log
-ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent", "lift": "lifted the stone"}
+ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent", "lift": "lifted the stone",
+        "storm": "sent a storm", "river": "melted the river", "mountain": "raised a mountain"}
+
+# losing food to one of your acts
+PLANET_LOSSES = ["lost food due to earthquake", "lost food in the storm"]
 
 # every way a life can end in the log
 DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine"]
@@ -45,7 +50,7 @@ class Person:
     last_gift: int | None = None
     kind: bool = True
     last_refusal: int | None = None
-    last_shake: int | None = None
+    last_shake: int | None = None  # food they lost to a shake or a storm
     last_robbed: int | None = None
     belief: str = "unsure"
     believed_since: int | None = None  # the event that made them believe it
@@ -75,6 +80,9 @@ class Village:
     mine_since: int | None = None
     depth: int = 0  # how much of the silver mountain they've dug out
     last_dig: int | None = None
+    soil: int | None = None  # the last flood here, which leaves rich soil behind
+    shadow: int | None = None  # the mountain that keeps the rain away
+    cut_off: dict = field(default_factory=dict)  # each village they can't reach, and the mountain or flood in the way
 
 @dataclass
 class Event:
@@ -142,7 +150,7 @@ def rebuild(log, until=None):
             if event.what.startswith("refused to feed"):
                 people[event.details["to"]].last_refusal = event.id
                 people[event.details["to"]].memories.append(event.id)
-            if event.what == "lost food due to earthquake":
+            if event.what in PLANET_LOSSES:
                 people[event.who].last_shake = event.id
                 people[event.who].memories.append(event.id)
             if event.what.startswith("married"):
@@ -181,6 +189,13 @@ def rebuild_villages(log, until=None):
             feeling.fear += event.details.get("fear", 0)
             feeling.met = event.details.get("met", feeling.met)
             feeling.last_raid = event.details.get("last_raid", feeling.last_raid)
+        if "cut_off" in event.details:
+            if event.details["by"] is not None:
+                village.cut_off[event.details["cut_off"]] = event.details["by"]
+            else:
+                del village.cut_off[event.details["cut_off"]]
+        village.soil = event.details.get("soil", village.soil)
+        village.shadow = event.details.get("shadow", village.shadow)
         village.need += event.details.get("need", 0)
         if "habit" in event.details:
             village.habit = event.details["habit"]
@@ -213,7 +228,7 @@ def richest(people):
     return max(living(people), key=lambda person: person.food)
 
 
-# robbed, still short from an earthquake, or just a bad year?
+# robbed, still short from a shake or a storm, or just a bad year?
 def why_hungry(person, weather_choice):
     if person.last_robbed is not None:
         return person.last_robbed
@@ -230,6 +245,11 @@ def feel(log, year, village, other, what, caused_by, trust=0, fear=0):
     feeling.trust += trust
     feeling.fear += fear
     return record(log, year, village.name, village.name, what, caused_by, {"about": other.name, "trust": trust, "fear": fear})
+
+
+# does this village distrust any of these others?
+def enemies(village, names):
+    return any(name in village.feelings and village.feelings[name].trust < 0 for name in names)
 
 
 # two villages meet, or old neighbors part as friends
@@ -331,6 +351,7 @@ def visit(log, rng, year, village, other, here, there, hunger):
 
 
 # one act every ten years, so the number of acts decides how long the run is
+# powers.py explains how to write an act that needs a target
 # print_all also prints every villager every year and the whole log, which is slow in the browser
 def run(seed, acts=("silence",) * 10, print_all=False):
     rng = Random(seed)
@@ -361,7 +382,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
     # some households leave for an empty village, or start a new one
     def leave(village, year):
         place = settling.somewhere_to_go(villages, people)
-        if place is None:
+        if place is None or place in village.cut_off:
             return
         leavers = settling.pick_leavers(living_in(village.name))
         births = [event for event in customs.events_in(log, year) if event.what == "was born" and event.place == village.name]
@@ -421,9 +442,15 @@ def run(seed, acts=("silence",) * 10, print_all=False):
 
         # act
         if acting:
-            act = acts[year // 10]
+            act, targets = powers.split_act(acts[year // 10])
+            able, strength = powers.spend(act, powers.strength_in(log, year))
             silent_before = year > 1 and acts[year // 10 - 1] == "silence"
-            act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act])
+            act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act], details = {"strength": strength})
+            if targets:
+                act_event.details["targets"] = targets
+            if not able:
+                act_event.what = f"was too tired to {powers.TRIED[act]}"
+                act = "nothing"
             if act == "lift":
                 # moving the stone answers the song, if anyone sang this year
                 for songs in held.values():
@@ -434,15 +461,22 @@ def run(seed, acts=("silence",) * 10, print_all=False):
 
         if acting and act == "silence":
             silver.heal(villages, act_event, year, add)
+        if acting and act == "river":
+            powers.flood(villages, act_event, year, add)
+        sides = []  # the two villages a new mountain stands between
+        if acting and act == "mountain":
+            sides = powers.raise_mountain(villages, targets, act_event, year, add)
 
         alive_in = {}  # who was alive in each village when the year began
         weathers = {}
         hunger = {}
         for village in villages:
             alive = living_in(village.name)
+            hit = acting and act == "storm" and village.name in targets
+            powers.wear_out_soil(village, year, log, add)
 
             # collapse
-            if acting and act == "shake" and alive:
+            if (hit or acting and act == "shake") and alive:
                 fallen = rng.choice(sorted({person.house for person in alive}))
                 houses[village.name].remove(fallen)
                 fall = Event(id = len(log), year = year, place = village.name, who = f"house {fallen}", what = "fell", caused_by = act_event.id)
@@ -459,6 +493,11 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                             homeless.append(person)
                             record(log, year, village.name, person.name, f"was asleep outdoors when house {fallen} fell", village.habit_since)
                             continue
+                        # you can hear a storm coming
+                        if hit and rng.randint(1, 2) == 1:
+                            homeless.append(person)
+                            record(log, year, village.name, person.name, f"got out when house {fallen} fell", act_event.id)
+                            continue
                         person.status = "dead"
                         log.append(Event(id = len(log), year = year, place = village.name, who = person.name, what = "died in the collapse", caused_by = fall.id))
                         print(f"Year {year}: {person.name} died in the collapse at {person.age}")
@@ -467,7 +506,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                     person.house = find_room(village.name, alive, year, fall.id)
                     record(log, year, village.name, person.name, f"moved to house {person.house}", fall.id, {"house": person.house})
 
-                if village.mine:
+                if village.mine and act == "shake":
                     silver.fall_in(village, alive, act_event.id, year, rng, add)
                     alive = living(alive)
 
@@ -477,6 +516,12 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             if weather == "good" and silver.turns_dry(villages, rng):
                 weather = "bad"
                 weather_cause = max(other.last_dig for other in villages if other.last_dig is not None)
+            if weather == "good" and village.shadow is not None and rng.next() < powers.SHADOW_CHANCE:
+                weather = "bad"
+                weather_cause = village.shadow
+            if powers.is_flooded(village, year, log):
+                weather = "bad"
+                weather_cause = village.soil
             if acting and act == "rain":
                 weather = "good"
                 weather_cause = act_event.id
@@ -498,6 +543,12 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 best_harvest -= 1
             if village.mine:
                 best_harvest += 1
+            worst_harvest = beliefs.worst_harvest(village)
+            best_harvest += powers.richer(village, year, log)
+            worst_harvest += powers.richer(village, year, log)
+            if powers.is_flooded(village, year, log):
+                worst_harvest = 0
+                best_harvest = powers.FLOOD_HARVEST
 
             for person in alive:
                 # age
@@ -512,22 +563,32 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                     beliefs.feel_silence(person, year, act_event, silent_before, rng, add)
                 if acting and act == "lift" and village.name == customs.STONE_VILLAGE:
                     beliefs.feel_lift(person, year, act_event, act_event.caused_by is not None, add)
+                if hit:
+                    beliefs.feel_storm(person, year, act_event, add)
+                if acting and act == "storm" and not hit:
+                    beliefs.feel_spared(person, year, act_event, enemies(village, targets), add)
+                if acting and act == "river" and powers.is_flooded(village, year, log):
+                    beliefs.feel_flood(person, year, act_event, add)
+                if acting and act == "mountain":
+                    beliefs.feel_mountain(person, year, act_event, village in sides[:1], village in sides[1:] and enemies(village, targets), add)
+                if village.soil is not None and log[village.soil].year == year - 1:
+                    beliefs.feel_rich_soil(person, year, log[village.soil], add)
 
                 # gather
                 if weather == "good":
                     amount = 10
                     person.last_refusal = person.last_gift = person.last_shake = person.last_robbed = None
                 else:
-                    amount = rng.randint(beliefs.worst_harvest(village), best_harvest)
+                    amount = rng.randint(worst_harvest, best_harvest)
                 person.food += amount
                 harvest = Event(id = len(log), year = year, place = village.name, who = person.name, what = "gathered food", caused_by = weather_choice.id, details = {"food": amount})
                 log.append(harvest)
 
-                # shake
-                if acting and act == "shake":
-                    person.food -= 2
-                    loss = Event(id = len(log), year = year, place = village.name, who = person.name, what = "lost food due to earthquake", caused_by = act_event.id, details = {"food": -2})
-                    log.append(loss)
+                # shake, or a storm
+                if hit or acting and act == "shake":
+                    amount = powers.STORM_FOOD if hit else 2
+                    person.food -= amount
+                    loss = record(log, year, village.name, person.name, "lost food in the storm" if hit else "lost food due to earthquake", act_event.id, {"food": -amount})
                     person.last_shake = loss.id
                     person.memories.append(loss.id)
 
@@ -571,11 +632,23 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             alive_in[village.name] = alive
             weathers[village.name] = weather_choice
 
+        # the neighbors notice who the storm missed
+        if acting and act == "storm":
+            for village, other in permutations(villages, 2):
+                if village.name in targets and other.name not in targets and living(alive_in[village.name]) and living(alive_in[other.name]) and enemies(village, [other.name]):
+                    feel(log, year, village, other, f"resented {other.name}, where no storm came", act_event.id, trust=-3)
+                    if village.name in other.feelings:
+                        feel(log, year, other, village, f"was less afraid of {village.name} after the storm", act_event.id, fear=-3)
+
         # the neighbors: take turns to go first
         for pair in combinations(villages, 2):
             first, second = pair if year % 2 == 1 else reversed(pair)
             here, there = alive_in[first.name], alive_in[second.name]
             if not living(here) or not living(there):
+                continue
+            # a mountain or a flood in the way?
+            if second.name in first.cut_off:
+                powers.find_a_way(first, second, adults(here), year, rng, log, add)
                 continue
             if second.name not in first.feelings or first.name not in second.feelings:
                 if rng.next() < MEET_CHANCE and adults(here):
