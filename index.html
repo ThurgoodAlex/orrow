@@ -179,6 +179,8 @@ function drawVillage(village, others, everyone, year) {
     box.append(el("p", feeling ? `Toward ${other.name}: trust ${feeling.trust}, fear ${feeling.fear}` : `Hasn't met ${other.name}`, "feelings"));
   }
   box.append(el("p", `Need ${village.need}. ${village.habit ? `They ${village.habit}. ` : ""}${village.depth || village.mine ? `Silver mine: ${village.mine ? "open" : "closed"}, ${village.depth} deep` : ""}`, "feelings"));
+  const cut = village.woods < 10 ? ` Trees: ${village.woods} of 10.${village.woods <= 3 ? " The soil is washing away." : ""}` : "";
+  box.append(el("p", `${village.age} Age${village.age_since === null ? "" : `, since year ${log[village.age_since].year}`}.${cut}`, "feelings"));
   const land = Object.entries(village.cut_off).map(([name, by]) => `Can't reach ${name}, because of ${log[by].who === "the river" ? "the flood" : "the mountain"}.`);
   if (village.shadow !== null) land.push("A mountain keeps some of their rain away.");
   if (village.soil !== null) land.push(log[village.soil].year === year ? "The fields are under water." : `Rich soil from the flood in year ${log[village.soil].year}.`);
@@ -364,7 +366,7 @@ function drawActs() {
     ? `You're back before year ${year}, when you chose ${actName(acts[choosing])}. What do you do instead?` +
       (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
     : `It's about to be year ${year}. What do you do? Ten years pass after you act.`;
-  $("strength").textContent = `Strength: ${before.strength} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind, cost]) => `${cost} for ${ACT_NAMES[kind]}`).join(", ")}. Silence brings it back.`;
+  $("strength").textContent = `Strength: ${before.strength} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind, cost]) => `${cost} for ${ACT_NAMES[kind]}`).join(", ")}. Silence brings it back.${tookStrength(choosing * 10)}`;
   for (const button of document.querySelectorAll("[data-act]")) {
     const kind = button.dataset.act;
     button.disabled = here === 0 || COST[kind] > before.strength || (kind === "mountain" && here < 2);
@@ -379,6 +381,12 @@ function drawActs() {
     button.onclick = () => choose(i, i * 10);
     return button;
   }));
+}
+
+// People digging for copper and tin take some of your strength, once every ten years.
+function tookStrength(year) {
+  const digs = log.filter(event => event.details.takes && event.year > year - 10 && event.year <= year);
+  return digs.length ? ` Digging took ${digs.reduce((sum, event) => sum + event.details.takes, 0)} this time (${names.format(digs.map(event => event.who))}).` : "";
 }
 
 // Point the act buttons at one of your acts and show the village as it was just before it.
@@ -470,7 +478,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py", "ages.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);

@@ -46,9 +46,13 @@ def spend(kind, strength):
 
 def strength_in(log, year):
     """How much strength you have for your next act, if this is the last year that has happened."""
+    taken = 0  # by people digging for copper and tin since you last acted
     for event in reversed(log):
-        if event.year <= year and event.who == "the planet":
-            return min(MOST_STRENGTH, event.details["strength"] + REST)
+        if event.year > year:
+            continue
+        if event.who == "the planet":
+            return max(0, min(MOST_STRENGTH, event.details["strength"] + REST) - taken)
+        taken += event.details.get("takes", 0)
     return MOST_STRENGTH
 
 

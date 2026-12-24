@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from itertools import combinations, permutations
 
+import ages
 import beliefs
 import customs
 import powers
@@ -91,6 +92,9 @@ class Village:
     shadow: int | None = None  # the mountain that keeps the rain away
     cut_off: dict = field(default_factory=dict)  # each village they can't reach, and the mountain or flood in the way
     wars: dict = field(default_factory=dict)  # each village they're fighting, and a war.War
+    age: str = ages.STONE  # what they make their tools out of
+    age_since: int | None = None
+    woods: int = ages.MOST_WOODS  # how much of the forest around them is left
 
 @dataclass
 class Event:
@@ -153,7 +157,7 @@ def rebuild(log, until=None):
                 people[other].food -= event.details.get("food", 0)
             if event.what.startswith("stole food"):
                 people[other].last_robbed = event.id
-            if event.what == "lost food to raiders":
+            if event.what in ("lost food to raiders", "lost food in the siege"):
                 people[event.who].last_robbed = event.id
             if event.what.startswith("fed") or event.what.startswith("sent food"):
                 people[event.who].last_gift = event.id
@@ -224,6 +228,10 @@ def rebuild_villages(log, until=None):
             del village.wars[event.details["peace_with"]]
         village.soil = event.details.get("soil", village.soil)
         village.shadow = event.details.get("shadow", village.shadow)
+        if "age" in event.details and event.who == village.name:
+            village.age = event.details["age"]
+            village.age_since = event.id
+        village.woods = event.details.get("woods", village.woods)
         village.need += event.details.get("need", 0)
         if "habit" in event.details:
             village.habit = event.details["habit"]
@@ -287,6 +295,12 @@ def meet(village, other, meeting, caused_by):
 
 
 def raid(log, rng, year, village, other, here, there, caused_by):
+    if ages.held_by_walls(village, other):
+        turned_back = feel(log, year, village, other, f"was turned back at the walls of {other.name}", caused_by, fear=ages.WALL_FEAR)
+        turned_back.details["last_raid"] = None
+        village.feelings[other.name].last_raid = None
+        return
+
     attack = record(log, year, village.name, village.name, f"raided {other.name}", caused_by, {"about": other.name, "last_raid": None})
     village.feelings[other.name].last_raid = None
 
@@ -414,6 +428,8 @@ def run(seed, acts=("silence",) * 10, print_all=False):
     def add(year, place, who, what, caused_by, details):
         return record(log, year, place, who, what, caused_by, details)
     customs.old_songs(people, log, add)
+    # and so do the ages, so a world where nobody finds metal goes on just as it would have
+    age_rng = Random(seed + 2000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -624,6 +640,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 best_harvest -= 1
             if village.mine:
                 best_harvest += 1
+            best_harvest += ages.better_harvest(village)
             worst_harvest = beliefs.worst_harvest(village)
             best_harvest += powers.richer(village, year, log)
             worst_harvest += powers.richer(village, year, log)
@@ -863,6 +880,11 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         for village in list(villages):
             if settling.wants_to_leave(living_in(village.name), rng):
                 leave(village, year)
+
+        # what they've learned to make, and what they take from you to make it
+        homes = {village.name: living_in(village.name) for village in villages}
+        for village in villages:
+            ages.live_through(village, villages, homes, act_event if acting else None, year, age_rng, log, add, change)
         if year % 10 == 0:
             prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
 

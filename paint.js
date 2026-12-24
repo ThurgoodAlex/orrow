@@ -57,7 +57,7 @@ export class Painter {
     this.fields = wide ? [[W * .235, D * .57], [W * .76, D * .59], [W * .16, D * .335]] : [[W * .62, D * .7], [W * .84, D * .42], [W * .4, D * .255]];
     this.grids = {};
     this.slots = [[], [], []];
-    this.trees = this.greens = null;
+    this.trees = this.greens = this.forges = null;
     this.home();
   }
 
@@ -117,6 +117,22 @@ export class Painter {
     });
     return this.greens[town][n % this.greens[town].length];
   }
+  // Each village's forge stands at the edge, out of the way of everything else.
+  forgePos(town) {
+    this.forges ??= [];
+    if (this.forges[town]) return this.forges[town];
+    this.greenPos(town, 0); this.housePos(town, 1);
+    const [cx, cy] = this.towns[town], f = this.fields[town], houses = this.slots[town].slice(0, 10);
+    for (let i = 60; i < 900; i++) {
+      const a = i * 2.39996, d = 5.5 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.3, y = cy + 10 + Math.sin(a) * d * .8;
+      if (x < 46 || x > this.W - 46 || y < this.depth * .13 || y > this.depth * .7 || Math.abs(x - this.river(y)) < 66 || (x > this.river(y)) !== east(town)) continue;
+      if (houses.some(s => Math.abs(s[0] - x) < 48 && s[1] - y < 66 && y - s[1] < 40) || this.greens[town].some(s => Math.hypot(s[0] - x, (s[1] - y) * 1.5) < 52)) continue;
+      if (Math.abs(x - f[0]) < 108 && Math.abs(y - f[1]) < 48 || this.nearGraves(x, y, 24) || Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 84 || this.height(x, y) > .6) continue;
+      if (town === 2 && Math.hypot((x - this.towns[0][0]) / 185, (y - this.towns[0][1]) / 115) < 1) continue; // not inside Low Tansy's walls
+      return this.forges[town] = [x, y];
+    }
+    return this.forges[town] = [cx + (east(town) ? 60 : -60), cy + 60];
+  }
   minePos(town) { const m = this.mountain; return [m[0] + [-78, 34, -22][town] * (this.wide ? 1 : .6), m[1] + [34, 32, 24][town]]; }
   nearGraves(x, y, pad) { return this.graveyard.some(([gx, gy]) => x > gx - 34 - pad && x < gx + 74 + pad && y > gy - 22 - pad && y < gy + 74 + pad); }
   gravePos(town, i) { const [x, y] = this.graveyard[town], per = 6; return [x - 22 + (i % per) * 14 + (Math.floor(i / per) % 2) * 5, y - 10 + (Math.floor(i / per) % 8) * 11]; }
@@ -157,7 +173,8 @@ export class Painter {
       if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 62 || this.nearGraves(x, y, 18)) continue;
       if ([0, 1, 2].some(t => { const [mx, my] = this.minePos(t); return Math.abs(x - mx) < 34 && y > my - 12 && y < my + 34; })) continue;
       if (this.fields.some(f => Math.abs(x - f[0]) < 100 && Math.abs(y - f[1]) < 44)) continue;
-      list.push([x, y, .85 + hash(i, 14) * .7, i]);
+      const near = [0, 1, 2].filter(t => east(t) === x > this.river(y)).reduce((a, b) => Math.hypot(x - this.towns[b][0], y - this.towns[b][1]) < Math.hypot(x - this.towns[a][0], y - this.towns[a][1]) ? b : a);
+      list.push([x, y, .85 + hash(i, 14) * .7, i, near]); // near is the village that would cut it down
     }
     return this.trees = list;
   }
@@ -200,6 +217,8 @@ export class Painter {
         const wood = k.wood > .42 && k.h < .8;
         [r, G, b] = wood ? [64, 120, 98] : [124, 162, 94];
         [r, G, b] = mixC([r, G, b], wood ? [112, 116, 82] : [188, 158, 96], d * .75);
+        const bare = 1 - scene.towns[k.side ? 1 : k.camp < k.town ? 2 : 0].woods / 10; // forests cut down for iron
+        if (bare) [r, G, b] = mixC([r, G, b], [164, 128, 96], bare * (wood ? .75 : .3));
         if (k.town < 170) [r, G, b] = mixC([r, G, b], [204, 170, 116], .5 * (1 - k.town / 170) + .06).map((v, i) => mix(v, [92, 142, 88][i], wild[k.side] * .6 * (1 - k.town / 170))); // grass takes back an empty village
         if (camp && k.camp < 105) [r, G, b] = mixC([r, G, b], [204, 170, 116], camp * .5 * (1 - k.camp / 105));
         [r, G, b] = mixC([r, G, b], [120, 86, 134], smooth((k.h - .55) / .34));
@@ -232,7 +251,7 @@ export class Painter {
     for (const ridge of scene.ridges || []) { const at = this.ridgePos(ridge); items.push([at[1], () => this.ridge(g, at, dusk)]); }
     scene.towns.forEach((town, n) => { if (!town.settled) return; if (n === 2) this.herd(items, g, town); else this.field(g, n, town); if (town.alive && town.habit) this.habit(items, g, n, scene); });
     this.saplings(scene).forEach(([x, y, z, i]) => items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, 0, dusk)]));
-    for (const [x, y, z, i] of this.treeList()) items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, dry[x < this.river(y) ? 0 : 1], dusk)]);
+    for (const [x, y, z, i, near] of this.treeList()) if (hash(i, 77) * 10 >= scene.towns[near].woods) items.push([y, () => this.stump(g, x, this.ground(x, y), z * 7)]); else items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, dry[x < this.river(y) ? 0 : 1], dusk)]);
     for (const house of scene.houses) {
       const left = scene.towns[house.town].left, stands = 38 + hash(house.n, 21) * 45; // empty houses give way one by one
       items.push([house.y, () => {
@@ -243,6 +262,11 @@ export class Painter {
     }
     (scene.wars || []).flat().forEach((town, i, all) => { if (all.indexOf(town) === i && scene.towns[town].alive) { const [x, y] = this.bannerPos(town); items.push([y, () => this.banner(g, x, y, town)]); } });
     scene.towns.forEach((town, n) => { if (town.depth || town.mine) items.push([this.minePos(n)[1], () => this.mine(g, n, town)]); });
+    scene.towns.forEach((town, n) => {
+      if (town.forge) { const [x, y] = this.forgePos(n); items.push([y, () => this.forge(g, x, y, town.forge === "lit" && town.alive > 0, town.age)]); }
+      if (town.age === "Iron" && town.alive) this.walls(items, g, n, scene);
+      if (town.digs && n < 2) this.pits(items, g, n, town.digs);
+    });
     for (const grave of scene.graves) items.push([grave.y, () => this.grave(g, grave)]);
     for (let i = 0; i < 7; i++) {
       const a = i / 7 * 6.283, x = this.stones[0] + Math.cos(a) * 34, y = this.stones[1] + Math.sin(a) * 19, z = this.ground(x, y), h = 17 + hash(i, 3) * 8;
@@ -325,6 +349,48 @@ export class Painter {
     dab(g, x - z * .34, y - z * 1.45, x + z * .3, y - z * 1.52, z * .95, mid);
     dab(g, x - z * .3, y - z * 1.86, x + z * .08, y - z * 1.94, z * .62, top);
     dab(g, x - z * .52, y - z * 1.5, x - z * .3, y - z * 1.68, z * .2, shine);
+  }
+
+  stump(g, x, y, z) { oval(g, x + 1, y + 1, z * .5, z * .18, "rgba(30,30,50,.25)"); dab(g, x, y, x, y - z * .3, z * .5, "#5A3A32"); oval(g, x, y - z * .42, z * .27, z * .13, "#E0B98A"); }
+
+  // A clay furnace, with charcoal beside it. A cold one stays where it was, and grass grows on it.
+  forge(g, x, y, lit, age) {
+    const z = this.ground(x, y), s = this.size(y) * 1.15, iron = age === "Iron";
+    oval(g, x + 3 * s, z + 2, 24 * s, 7 * s, "rgba(40,24,50,.35)");
+    for (let i = 0; i < 10; i++) disc(g, x + (15 + hash(i, 81) * 14) * s, z - hash(i, 82) * 8 * s, 3.2 * s, i % 3 ? "#2A2030" : "#4A3A4A");
+    poly(g, [[x - 14 * s, z + 2], [x - 8 * s, z - 27 * s], [x + 6 * s, z - 27 * s], [x + 12 * s, z + 2]], lit ? "#9A5A44" : "#6E5E62");
+    for (let i = 0; i < 9; i++) dab(g, x + (hash(i, 83) - .55) * 18 * s, z - (3 + i * 2.6) * s, x + (hash(i, 83) - .2) * 18 * s, z - (4 + i * 2.6) * s, 3 * s, lit ? ["#B8704E", "#7E4238", "#D08A5E"][i % 3] : ["#83757A", "#564A54", "#948890"][i % 3]);
+    oval(g, x - 1 * s, z - 27 * s, 7 * s, 2.4 * s, "#1C1228");
+    if (lit) {
+      disc(g, x - 1 * s, z - 6 * s, 15 * s, "rgba(255,140,60,.2)"); oval(g, x - 1 * s, z - 6 * s, 5 * s, 5.6 * s, "#F58A2C"); oval(g, x - 1 * s, z - 5 * s, 2.8 * s, 3.6 * s, "#FFF0B0");
+      dab(g, x - 26 * s, z - 2 * s, x - 17 * s, z - 2 * s, 5 * s, "#4A3038"); dab(g, x - 27 * s, z - 6 * s, x - 16 * s, z - 6 * s, 3 * s, iron ? "#AEB6C8" : "#E0A04C");
+      for (let i = 0; i < (iron ? 9 : 5); i++) disc(g, x + (4 + i * 5 + hash(i, 84) * 5) * s, z - (36 + i * 9) * s, (4 + i * 1.7) * s, iron ? `rgba(70,58,80,${.34 - i * .03})` : `rgba(226,214,214,${.3 - i * .05})`);
+    } else for (let i = 0; i < 14; i++) dab(g, x + (hash(i, 85) - .5) * 34 * s, z + 3, x + (hash(i, 85) - .5) * 34 * s + 2, z - (4 + hash(i, 86) * 7) * s, 2.8 * s, ["#5E8A5A", "#7FA866", "#A9BC6E"][i % 3]);
+  }
+
+  // Sharpened logs around a village with iron. There are gaps for the gates.
+  walls(items, g, town, scene) {
+    const homes = scene.houses.filter(h => h.fallen === null), [cx, cy] = this.towns[town], [rx, ry] = town === 2 ? [108, 62] : this.wide ? [165, 100] : [118, 92];
+    for (let i = 0; i < 110; i++) {
+      const a = i / 110 * 6.283, x = cx + Math.cos(a) * rx, y = cy + 6 + Math.sin(a) * ry;
+      if (i % 28 < 4 || x < 8 || x > this.W - 8 || y < 10 || Math.abs(x - this.river(y)) < 24 || (x > this.river(y)) !== east(town) || this.nearGraves(x, y, 0)) continue;
+      if (homes.some(h => Math.abs(h.x - x) < 30 && y - h.y > -46 && y - h.y < 22)) continue; // the wall runs up to a house and goes on behind it
+      items.push([y, () => { const z = this.ground(x, y), s = this.size(y), h = (17 + hash(i, 88) * 4) * s; dab(g, x, z + 2, x, z - h, 5 * s, i % 3 ? "#6A4640" : "#7E5648"); dab(g, x - 1.4 * s, z, x - 1.4 * s, z - h, 1.5 * s, "#B98A6A"); dab(g, x, z - h, x, z - h - 5 * s, 2 * s, "#E0C0A0"); }]);
+    }
+  }
+
+  // Where they dig for bronze: copper at the foot of the mountain, tin in the gravel by the river.
+  pits(items, g, town, digs) {
+    const m = this.mountain, [bx, by] = town ? [m[0] + (this.wide ? 96 : 52), m[1] + (this.wide ? 50 : 40)] : [0, this.towns[0][1] - (this.wide ? 24 : 84)];
+    for (let i = 0; i < Math.min(digs, 7); i++) {
+      const y = by + (town ? (i % 3) * 13 : -i * 15), x = town ? bx + (i - 2) * 15 + (i % 2) * 6 : this.river(y) - 30 - (i % 2) * 13;
+      if (x > this.W - 10 || y < 8) continue;
+      items.push([y, () => {
+        const z = this.ground(x, y), s = this.size(y), ore = town ? ["#4FA08A", "#8FD0B4", "#6E4A44"] : ["#A9A4B4", "#DAD6E2", "#6E5648"];
+        oval(g, x, z, 11 * s, 4.6 * s, "#7A5A4C"); oval(g, x, z + .8 * s, 8 * s, 3 * s, "#2C1C2C");
+        for (let j = 0; j < 7; j++) dab(g, x + (hash(j, i + 91) - .2) * 20 * s, z + (2 + hash(j, i + 92) * 5) * s, x + (hash(j, i + 91) - .2) * 20 * s + 3, z + (1 + hash(j, i + 92) * 5) * s, 3 * s, ore[j % 3]);
+      }]);
+    }
   }
 
   // Trees that seed themselves in a village once nobody is there to clear them.
@@ -506,7 +572,7 @@ export class Painter {
   // --- people ---
   // step is how far through a stride they are, gait is 0 standing still to 1 walking, hop is for dancing.
   person(g, x, z, s, look, { step = 0, gait = 0, hop = 0 } = {}) {
-    const { cloth, age = 30, hungry, kind, sick, hears, spear } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || sick || age > 62 ? 2.6 * k : .4 * k;
+    const { cloth, age = 30, hungry, kind, sick, hears, spear, shield } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || sick || age > 62 ? 2.6 * k : .4 * k;
     if (hears) for (const u of [1, 1.7]) { g.strokeStyle = `rgba(150,240,208,${.85 / u})`; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x, z + 1, 8 * u * k, 3 * u * k, 0, 0, 7); g.stroke(); } // you answer them
     oval(g, x, z + 1, 6 * k, 2 * k, "rgba(30,16,40,.35)");
     dab(g, x, z - 7 * k - bob, x - leg, z - (Math.max(0, -swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E"); dab(g, x, z - 7 * k - bob, x + leg, z - (Math.max(0, swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E");
@@ -516,6 +582,7 @@ export class Painter {
     if (sick) { dab(g, x + bend * .1, z - 6 * k - bob, x + bend, z - 14 * k - bob, 7.4 * k, "#D9D3DE"); dab(g, x - 2 * k, z - 9 * k - bob, x + 3 * k, z - 8 * k - bob, 1.4 * k, "#A897B4"); } // wrapped in a blanket
     dab(g, x + bend * 1.3 - 2 * k, z - 21.2 * k - bob, x + bend * 1.3 + 1.6 * k, z - 21.6 * k - bob, 2.4 * k, age > 58 ? "#D9D3DE" : ["#3A2430", "#6A4030", "#8A5A34", "#2A2230"][kind % 4]);
     if (spear) { dab(g, x - spear * 5 * k, z - 8 * k - bob, x + spear * 15 * k, z - 17 * k - bob, 1.5 * k, "#5A3A32"); dab(g, x + spear * 15 * k, z - 17 * k - bob, x + spear * 19 * k, z - 18.8 * k - bob, 2.4 * k, "#E4E8F2"); }
+    if (spear && shield && shield !== "Stone") { const u = x + spear * 5 * k, v = z - 10.5 * k - bob; disc(g, u, v, 4.6 * k, shield === "Iron" ? "#566078" : "#9A5A2C"); disc(g, u - .6 * k, v - .6 * k, 3.4 * k, shield === "Iron" ? "#AEB6C8" : "#E0A04C"); disc(g, u, v, 1.2 * k, "#FFF0CC"); }
     if (age > 62) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
   }
 
@@ -669,7 +736,7 @@ export class Painter {
 
   past(g, { kind, x, y, cast = 6, variant = "", storm = false }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
-    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], raid: ["#0E0A18", "#C8502E", "255,150,70"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
+    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: ["#0E0A18", "#C8502E", "255,150,70"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
     g.setTransform(q, 0, 0, q, 0, 0);
     g.globalCompositeOperation = "multiply"; g.fillStyle = kind === "raid" || kind === "quiet" || kind === "door" ? "#8A7C9C" : "#DDB294"; g.fillRect(0, 0, W, H);
@@ -739,6 +806,18 @@ export class Painter {
     if (kind === "quiet") { for (let i = 0; i < 46; i++) disc(g, x + (hash(i, 1) - .5) * 460, z - 70 - hash(i, 2) * 150, .8 + hash(i, 3), "rgba(240,238,255,.8)"); around(Math.max(4, Math.min(9, cast)), 52, 19, i => i % 2 ? "up" : "kneel"); lamp(g, x, z + 8, 3); }
     if (kind === "wedding") { for (const d of [-60, 0, 60]) dab(g, x + d, z + 28, x + d, z - 40, 2.4, "#4A2C22"); for (let i = 0; i < 15; i++) lamp(g, x - 60 + i * 8.6, z - 38 + Math.sin((i / 7 % 1) * 3.14) * 12, 1.9); fig(x - 6, y + 17, 5, "", 1); fig(x + 7, y + 17, 0, "", -1); around(Math.max(7, cast), 58, 24, i => i % 2 ? "up" : ""); }
     if (kind === "song") { oval(g, x, z, 60, 24, "rgba(140,240,200,.3)"); around(Math.max(8, cast), 52, 24, "up"); if (variant !== "still") { oval(g, x, z - 58, 26, 30, "rgba(150,240,200,.35)"); poly(g, [[x - 9, z - 42], [x - 11, z - 66], [x - 4, z - 78], [x + 8, z - 75], [x + 11, z - 50], [x + 5, z - 40]], "#B8AABC"); } }
+    if (kind === "forge") {
+      const cold = variant === "cold";
+      poly(g, [[x - 30, z + 4], [x - 17, z - 58], [x + 13, z - 58], [x + 26, z + 4]], cold ? "#5A4C50" : "#7E4230");
+      for (let i = 0; i < 18; i++) dab(g, x - 20 + hash(i, 3) * 26, z - 2 - i * 3, x - 8 + hash(i, 3) * 26, z - 4 - i * 3, 5, cold ? i % 2 ? "#6E6064" : "#463A42" : i % 2 ? "#A8603E" : "#5E2C28");
+      if (cold) { oval(g, x - 2, z - 12, 11, 13, "#120A10"); for (let i = 0; i < 5; i++) dab(g, x + 44 + i * 13, z + 6, x + 44 + i * 13, z - 3, 8, "#5A3A32"); }
+      else {
+        oval(g, x - 2, z - 12, 11, 13, "#F58A2C"); oval(g, x - 2, z - 9, 6, 8, "#FFF0B0"); dab(g, x - 4, z + 2, x - 34, z + 14, 5, "#FFC25A"); dab(g, x - 34, z + 14, x - 48, z + 15, 7, "#F58A2C");
+        for (let i = 0; i < 26; i++) disc(g, x + (hash(i, 5) - .5) * 80, z - 40 - hash(i, 6) * 90, 1.5, "#FFD27A");
+        for (let i = 0; i < 9; i++) oval(g, x + i * 9, z - 72 - i * 13, 13 + i * 3, 9 + i * 2, "rgba(40,28,40,.3)");
+      }
+      around(cold ? 4 : 8, 74, 26, i => cold ? "kneel" : i % 3 ? "" : "up");
+    }
     if (kind === "battle") {
       for (let i = 0; i < 10; i++) oval(g, x - 70 + i * 16, z + 10 - hash(i, 5) * 16, 22, 9, "rgba(214,176,140,.22)"); // dust
       for (const d of [-1, 1]) for (let i = 0; i < 8; i++) fig(x + d * (24 + (i % 4) * 15 + (i > 3 ? 8 : 0)), y + 2 + (i % 4) * 7 + (i > 3 ? 14 : 0), d > 0 ? 1 : 0, "spear", -d);

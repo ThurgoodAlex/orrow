@@ -9,6 +9,7 @@ they can't reach each other any more, or when one side has nobody left to fight.
 """
 from dataclasses import dataclass
 
+import ages
 import customs
 
 ENOUGH_TO_START = 6   # both villages need this many grown-ups to go to war
@@ -187,11 +188,12 @@ def battle(villages, one, two, homes, start, year, rng, add, loot):
         stop(villages, start.id, end.id, year, add)
         return
 
-    # more people, with more food in them, win more often. Nobody is ever sure to
-    power = [sum(10 + max(0, person.food) for person in army) for army in armies]
+    # more people, with more food in them and better weapons, win more often. Nobody is ever sure to
+    arms = {village.name: village.age for side in sides for village in side}
+    power = [sum((10 + max(0, person.food)) * ages.ARMS[arms[person.village]] for person in army) for army in armies]
     won = 0 if rng.next() * sum(power) < power[0] else 1
     winner, loser = (one, two) if won == 0 else (two, one)
-    fight = add(year, one.name, one.name, f"fought {two.name} {field}", start.id, {"field": field, "winner": winner.name, "fighters": [person.name for army in armies for person in army]})
+    fight = add(year, one.name, one.name, f"fought {two.name} {field}", start.id, {"field": field, "winner": winner.name, "fighters": [person.name for army in armies for person in army], "arms": arms})
     for i, army in enumerate(armies):
         most = max(2, len(army) // 6)
         for n in range(min(rng.randint(1, 2 if i == won else most), len(army))):
@@ -204,7 +206,12 @@ def battle(villages, one, two, homes, start, year, rng, add, loot):
             if fallen:
                 village.wars[enemy.name].dead += fallen
                 add(year, village.name, village.name, f"lost {fallen} of its people in the battle", fight.id, {"enemy": enemy.name, "fallen": fallen})
-    loot(winner, homes[winner.name], homes[loser.name], fight)
+    if ages.held_by_walls(winner, loser):
+        add(year, loser.name, loser.name, "was safe behind its walls", fight.id, {})
+    else:
+        if winner.age == ages.IRON and loser.age != ages.IRON:
+            ages.besiege(winner, loser, homes[loser.name], fight, year, add)
+        loot(winner, homes[winner.name], homes[loser.name], fight)
     if one_in(rng, 3):
         add(year, loser.name, loser.name, "claimed it won the battle", fight.id, {})
 

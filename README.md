@@ -34,6 +34,10 @@ python -m http.server 8000 --bind 127.0.0.1
 
 Then open http://localhost:8000. Reload the page after you save `villager.py` to see your change. Press Ctrl+C to stop the server.
 
+## Ages
+
+Every village starts in the Stone Age. `ages.py` decides who finds bronze or iron, what they take from the planet to make it, and how they lose it again. Its top comment has the rules, and the numbers just below it are the ones to change.
+
 ## Check that nothing broke
 
 `python check.py` plays 1,000 villages with different acts. It reports any that breaks a rule, can't be rebuilt from its log, or changes when it's run again.
