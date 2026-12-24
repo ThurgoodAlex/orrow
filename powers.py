@@ -7,17 +7,27 @@ An act is written as a word, and some of them need a target after a colon:
     "storm:Low Tansy"                    hits one village
     "mountain:Cutter's Rest/Low Tansy"   stands between two villages, and the first one loses its rain
 
-Gentle acts are cheap. Violent ones take a lot out of you, and staying silent brings it back.
-You only have one act every ten years, for the whole planet, so acting in one valley leaves the others alone.
-If you're too tired for an act, nothing happens.
+A turn is ten years, written as one or more acts with ; between them, like "rain;storm:Low Tansy;rain:Candle Pass".
+You can do as much in a turn as you have the strength for. In each valley, your acts happen one year after
+another, in the order you wrote them, and different valleys don't wait for each other. Then the rest of the
+ten years go by. A turn is only silent if you do nothing at all, anywhere.
+
+Gentle acts are cheap, and violent ones take a lot out of you. Each act after the first in a turn costs 1 more
+than the one before it would have, so being everywhere at once wears you out. Some strength comes back every
+turn, and more if you were silent. If you're too tired for an act, nothing happens.
 """
+from dataclasses import dataclass, field
+
 import planet
 
 COST = {"silence": 0, "rain": 1, "lift": 1, "storm": 3, "shake": 4, "river": 4, "mountain": 6}
+EXTRA = 1        # the second act of a turn costs this much more, the third one twice this much more, and so on
 MOST_STRENGTH = 10
 MOST_TAKEN = 2   # however many villages dig, you're big enough that they never take more than this in ten years
-REST = 1         # what comes back every ten years, whatever you do
-SILENT_REST = 3  # what comes back on top of that when you stay silent, or were too tired to act
+REST = 3         # what comes back every ten years, whatever you do. It pays for rain in two valleys
+SILENT_REST = 2  # what comes back on top of that when you stay silent, or were too tired to act
+
+MOST_IN_ONE_VALLEY = 9  # one a year, so they're over before the next turn. You'd be too tired long before that
 
 # what it says in the log when you're too tired
 TRIED = {"rain": "send rain", "lift": "lift the stone", "storm": "send a storm", "shake": "shake the ground", "river": "melt the river", "mountain": "raise a mountain"}
@@ -37,17 +47,51 @@ def split_act(act):
     return kind, targets.split("/") if targets else []
 
 
-def spend(kind, strength):
-    """Returns whether you can do this act, and how much strength you have left after it."""
-    if COST[kind] > strength:
-        return False, min(MOST_STRENGTH, strength + SILENT_REST)
-    if kind == "silence":
-        return True, min(MOST_STRENGTH, strength + SILENT_REST)
-    return True, strength - COST[kind]
+def split_turn(turn):
+    """"rain;storm:Low Tansy" turns into ["rain", "storm:Low Tansy"]. Doing nothing is silence."""
+    return [act for act in turn.split(";") if act not in ("", "silence")] or ["silence"]
+
+
+def is_silent(turn):
+    return split_turn(turn) == ["silence"]
+
+
+@dataclass
+class Act:
+    kind: str
+    targets: list
+    able: bool  # did you have the strength for it?
+
+
+@dataclass
+class Turn:
+    silent: bool = True
+    strength: int = MOST_STRENGTH  # what's left once all of its acts are done
+    acts: dict = field(default_factory=dict)  # each valley's name, and the acts it will feel, one for each year
+
+
+def plan_turn(turn, strength):
+    """Work out which acts you have the strength for, and which valley feels each one in which year."""
+    plan = Turn(is_silent(turn), strength, {valley.name: [] for valley in planet.VALLEYS})
+    done = 0
+    for word in split_turn(turn):
+        kind, targets = split_act(word)
+        cost = 0 if plan.silent else COST[kind] + EXTRA * done
+        able = cost <= plan.strength
+        if able:
+            plan.strength -= cost
+            done += 1
+        where = planet.where_act(kind, targets)
+        for valley in planet.VALLEYS if where is None else [where]:
+            if len(plan.acts[valley.name]) < MOST_IN_ONE_VALLEY:
+                plan.acts[valley.name].append(Act(kind, targets, able))
+    if plan.silent or done == 0:
+        plan.strength = min(MOST_STRENGTH, plan.strength + SILENT_REST)
+    return plan
 
 
 def strength_in(log, year):
-    """How much strength you have for your next act, if this is the last year that has happened."""
+    """How much strength you have for your next turn, if this is the last year that has happened."""
     taken = 0  # by people digging for copper and tin since you last acted
     for event in reversed(log):
         if event.year > year:
@@ -76,13 +120,14 @@ def flood(villages, act, year, add):
 def go_back_down(villages, year, log, add):
     """The water goes down after FLOOD_YEARS, even if a mountain is in the way or nobody is left to see it."""
     floods = [village.soil for village in villages if village.soil is not None]
+    # if you melt it again before that, it all goes down together
     if not floods or year - log[max(floods)].year != FLOOD_YEARS:
         return
     water = log[max(floods)]
     down = add(year, "Orrow", "the river", "went back down", water.id, {"valley": water.details["valley"]})
     for village in villages:
         for other in villages:
-            if village.cut_off.get(other.name) == water.id:
+            if other.name in village.cut_off and log[village.cut_off[other.name]].who == "the river":
                 reach(village, other, down, year, add)
 
 

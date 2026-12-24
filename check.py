@@ -25,7 +25,7 @@ def quiet_run(seed, acts, mail=None):
 
 
 def pick_acts(seed):
-    """1 to 12 acts, and always the same ones for the same seed."""
+    """1 to 12 turns, and always the same ones for the same seed. About half of them have more than one act."""
     picker = random.Random(seed)
     acts = picker.choices(list(villager.ACTS), k=picker.randint(1, 12))
     for i, act in enumerate(acts):
@@ -39,22 +39,45 @@ def pick_acts(seed):
             acts[i] = f"mountain:{places[0]}/{places[1]}"
         elif act not in ("silence", "lift") and valley is not planet.HOME:
             acts[i] = f"{act}:{valley.name}"
-    return acts
+    # now and then, squeeze a few of them into one turn
+    turns = []
+    for act in acts:
+        if turns and picker.random() < 0.4:
+            turns[-1] += f";{act}"
+        else:
+            turns.append(act)
+    return turns
 
 
 def check_acts(log, acts):
     """Every act is logged once, in the right year, and the right things follow from it."""
     problems = []
-    logged = [(event.year, event.what) for event in log if event.who == "the planet"]
+    logged = [(event.year, event.what, event.details.get("valley"), event.details["strength"]) for event in log if event.who == "the planet"]
     expected = []
     strength = powers.MOST_STRENGTH
-    for i, act in enumerate(acts):
-        kind = act.split(":")[0]
-        tired = powers.COST[kind] > strength
-        expected.append((i * 10 + 1, f"was too tired to {powers.TRIED[kind]}" if tired else villager.ACTS[kind]))
-        strength += powers.SILENT_REST if tired or kind == "silence" else -powers.COST[kind]
+    for i, turn in enumerate(acts):
+        this_turn = []
+        done = 0
+        busy = {}  # how many acts each valley has felt so far
+        for act in [act for act in turn.split(";") if act != "silence"]:
+            kind, _, target = act.partition(":")
+            place = target.split("/")[0]
+            valley = planet.VALLEY_OF[place].name if place in planet.VALLEY_OF else place or planet.HOME.name
+            tired = powers.COST[kind] + done * powers.EXTRA > strength
+            busy[valley] = busy.get(valley, 0) + 1
+            this_turn.append((i * 10 + busy[valley], f"was too tired to {powers.TRIED[kind]}" if tired else villager.ACTS[kind], valley))
+            if not tired:
+                strength -= powers.COST[kind] + done * powers.EXTRA
+                done += 1
+        if done == 0:
+            strength = min(powers.MOST_STRENGTH, strength + powers.SILENT_REST)
+        if not this_turn:
+            this_turn = [(i * 10 + 1, villager.ACTS["silence"], None)]
+        expected += [(*felt, strength) for felt in this_turn]
         taken = sum(event.details.get("takes", 0) for event in log if i * 10 < event.year <= i * 10 + 10)
         strength = max(0, min(powers.MOST_STRENGTH, strength + powers.REST) - min(taken, powers.MOST_TAKEN))
+    logged.sort(key=str)
+    expected.sort(key=str)
     if logged != expected:
         problems.append("the acts in the log aren't the ones that were played")
     for event in log:
@@ -309,8 +332,9 @@ def check_land(log):
                 del cut_off[pair]
         if wrong:
             problems.append(f"Year {event.year}: {place} {wrong}")
-    # every flood goes back down once, on time
-    floods = [event.year + powers.FLOOD_YEARS for event in log if event.what == "flooded"]
+    # every flood goes back down once, on time. If you melt the river again before that, there's only one flood
+    years = [event.year for event in log if event.what == "flooded"]
+    floods = [year + powers.FLOOD_YEARS for year in years if not any(year < later <= year + powers.FLOOD_YEARS for later in years)]
     if [event.year for event in log if event.what == "went back down"] != floods:
         problems.append("a flood didn't go back down when it should have")
     for pair, barrier in cut_off.items():

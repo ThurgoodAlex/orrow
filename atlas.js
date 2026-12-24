@@ -26,17 +26,32 @@ export class Atlas {
     const letters = this.letters.filter(l => l.sent < year && l.arrives >= year).map(l => ({ from: l.from, to: l.to, gone: year - l.sent, takes: l.arrives - l.sent }));
     const pairs = new Map();
     for (const e of this.news) if (e.details.knows && e.year <= year) { const pair = [this.valleyOf(e.place), this.valleyOf(e.details.knows)].sort(); pairs.set(String(pair), pair); }
-    const act = (this.years.get(year) || []).find(e => e.who === "the planet");
-    return { towns, letters, friends: [...pairs.values()], act: act && !/^was too tired/.test(act.what) ? { what: act.what, valley: act.details.valley ? this.map.valleys.findIndex(v => v.name === act.details.valley) : null } : null };
+    const acts = this.actsIn(year).filter(e => !/^was too tired/.test(e.what)).map(e => ({ what: e.what, valley: e.details.valley ? this.map.valleys.findIndex(v => v.name === e.details.valley) : null }));
+    return { towns, letters, friends: [...pairs.values()], acts };
+  }
+  // What you did in a year. It can be several things, but only one in each valley.
+  actsIn(year) { return (this.years.get(year) || []).filter(e => e.who === "the planet"); }
+  told(acts) {
+    const wide = /^(shook the ground|sent rain|melted the river)$/, lines = [];
+    for (const e of acts) {
+      if (/^was too tired/.test(e.what)) lines.push(`You were too tired${e.what.slice(13)}.`);
+      else if (!wide.test(e.what)) lines.push(DID[e.what](e.details.valley, e.details.targets || []));
+      else if (acts.find(other => other.what === e.what) === e) lines.push(DID[e.what](NAMES.format(acts.filter(other => other.what === e.what).map(other => other.details.valley)))); // "You sent rain to Tansy Vale and Candle Pass."
+    }
+    return lines;
+  }
+  // What you did in the other valleys this year, for when you're down in one of them.
+  elsewhere(n, year) {
+    const lines = this.told(this.actsIn(year).filter(e => e.details.valley && e.details.valley !== this.map.valleys[n].name));
+    return lines.length ? `Somewhere else on you: ${lines.join(" ")}` : "";
   }
 
   caption(year) {
     const all = this.years.get(year) || [], has = test => all.filter(e => test.test(e.what)), lines = [];
     if (year === 0) return `${this.map.valleys.length} valleys, a long way apart. None of them knows about the others.`;
-    const act = all.find(e => e.who === "the planet");
-    if (act && /^was too tired/.test(act.what)) lines.push(`You were too tired${act.what.slice(13)}.`);
-    else if (act) {
-      lines.push(DID[act.what](act.details.valley, act.details.targets || []));
+    const acts = this.actsIn(year), act = acts[0];
+    lines.push(...this.told(acts));
+    if (acts.length === 1) {
       const told = this.letters.filter(l => l.sent === year && this.byId[all.find(e => e.place === l.from && e.caused_by === act.id && e.details.words)?.id]).sort((a, b) => a.arrives - b.arrives);
       if (told.length) lines.push(`The news will reach ${told[0].to} in year ${told[0].arrives}.`);
     }
@@ -49,7 +64,7 @@ export class Atlas {
     const over = has(/^laid down its weapons/)[0]; if (over) lines.push(`${over.who} ${over.what}.`);
     for (const e of has(/^learned to make/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^sent someone to see/)) lines.push(`Someone left ${e.who} to see what's past the hills.`);
-    if (lines.length) return lines.slice(0, 2).join(" ");
+    if (lines.length) return lines.slice(0, Math.max(2, acts.length)).join(" ");
     const next = this.letters.filter(l => l.sent < year && l.arrives > year).sort((a, b) => a.arrives - b.arrives)[0];
     if (next && year % 2) { const left = next.arrives - year; return `Someone is walking from ${next.from} to ${next.to}. ${left === 1 ? "They'll be there next year." : `They have ${left} years to go.`}`; }
     const n = this.anyone(year), towns = Object.keys(this.alive).filter(town => this.alive[town][year]);

@@ -184,14 +184,14 @@ export class Globe {
   }
 
   // The lights, the letters, and what you're doing to them.
-  overlay(g, { towns, letters, friends, act }, t, u, here, still) {
+  overlay(g, { towns, letters, friends, acts }, t, u, here, still) {
     const fade = g.globalAlpha, R = this.R, S = clamp(R / 230, .8, 1.5), at = this.valleys.map(v => this.place(v.at));
     const home = name => this.valleys.findIndex(v => v.towns.includes(name));
     // A path over the ground, a little above it. w is how far along: 0 at one valley, 1 at the other.
     const path = (a, b) => { const p = this.valleys[a].at, q = this.valleys[b].at, angle = Math.acos(clamp(dot(p, q), -1, 1)); return w => { const s = Math.sin((1 - w) * angle) / Math.sin(angle), e = Math.sin(w * angle) / Math.sin(angle); return this.place(p.map((c, i) => c * s + q[i] * e), 1 + .13 * angle * Math.sin(w * Math.PI)); }; };
     const line = (way, from, to, width, color) => { let last = null; for (let i = 0; i <= 30; i++) { const q = way(mix(from, to, i / 30)); if (last?.seen && q.seen) dab(g, last.x, last.y, q.x, q.y, width, color(i / 30)); last = q; } };
     for (const [a, b] of friends) line(path(a, b), 0, 1, 1.3 * S, () => "rgba(255,236,206,.2)"); // who knows who
-    if (act && act.valley !== null && at[act.valley].seen) this.deed(g, act.what, at[act.valley], u, t, S, still);
+    for (const act of acts) if (act.valley !== null && at[act.valley].seen) this.deed(g, act.what, at[act.valley], u, t, S, still);
     this.valleys.forEach((v, n) => {
       const { x, y, z, seen } = at[n];
       if (!seen || z < .06) return;

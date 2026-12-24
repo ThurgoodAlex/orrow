@@ -427,6 +427,7 @@ export class History {
       }
       if (mine && d.topic && d.custom && e.year > 0) add(e, d.teacher ? `${short(d.teacher)} says we ${d.custom}. ${tidy(d.reason)}` : `From now on, we ${d.custom}. ${tidy(d.reason)}`);
       if (d.sender && near && !d.unread && !kid) { const sent = this.log[e.caused_by]; add(e, ...(sent.details.to_village ? [`There's a traveler here from ${d.sender}. I didn't know there was a ${d.sender}.`] : sent.details.answers ? [`There are people in ${d.sender}! It's ${e.year - d.sent} years' walk.`] : [`A letter came from ${d.sender}. It's ${e.year - d.sent} years old, and it's all we talk about.`])); }
+      if (near && /^lit watch fires/.test(e.what) && !kid) add(e, "I sat up with the watch fire. Nobody's sure what we're watching for.", "It was my turn at the fire. I counted sheep, and then stars.");
       if (mine && /^was afraid it would happen here/.test(e.what)) add(e, "I keep thinking about that letter. The same ground goes all the way there.");
       if (mine && /^hoped the planet would do the same/.test(e.what)) add(e, "It was good to them, in the letter. Maybe we're next.");
       if (mine && /^wondered if the planet is only kind to them/.test(e.what)) add(e, "It's always been good to us. I hadn't thought about the others.");
@@ -536,7 +537,7 @@ export class History {
   powerCaption(year, act, dead, fell) {
     const on = act?.details.targets || [], has = test => this.inYear(year).filter(e => test.test(e.what));
     if (act && /^was too tired/.test(act.what)) return `You were too tired${act.what.slice(13)}. Nothing happened, and nobody noticed.`;
-    if (!act || year % 10 !== 1) {
+    if (!act) {
       const over = has(/^found a way over the mountain/)[0], again = has(/^could reach .* again/)[0];
       const down = this.inYear(year).some(e => e.who === "the river" && e.what === "went back down");
       if (over) return `${short(over.who)} found a way over your mountain. People are visiting again.`;
@@ -599,6 +600,9 @@ export class History {
     const dead = has(/^died of the sickness$/), sick = has(/^became sick$/);
     if (dead.length) return `The sickness took ${some(dead.map(e => e.who))}.`;
     if (sick.length && !this.inYear(year - 1).some(e => e.what === "became sick" && e.place === sick[0].place)) return `${short(sick[0].who)} is sick in ${sick[0].place}. It could spread.`;
+    // the first night of it. After that, everydayThings mentions it now and then
+    const lit = this.watchFires(year).find(f => !this.watchFires(year - 1).some(before => before.town === f.town && before.war === f.war));
+    if (lit) return `They lit watch fires in ${lit.town}, because of the war in ${lit.war}.`;
     const letter = all.find(e => e.details.sender); if (letter) return letterLine(letter, this.log);
     const left = has(/^sent someone to see what's past the hills/)[0]; if (left) return `Someone left ${left.who} to see what's past the hills.`;
     return "";
@@ -626,12 +630,19 @@ export class History {
     return this.said.get(year);
   }
 
+  // Which villages are keeping watch this year, and the faraway war each one has heard about.
+  watchFires(year) {
+    return this.inYear(year).flatMap(e => { const war = e.what.match(/^lit watch fires because of the war in (.*)$/); return war ? [{ town: e.place, war: war[1], event: e }] : []; });
+  }
+
   everydayThings(year) {
     const all = this.inYear(year), has = test => all.filter(e => test.test(e.what)), found = [];
     const add = (kind, event, ...ways) => { if (event) found.push({ kind, text: pick(ways, year + (event.id || 0)) }); };
     const were = events => events.length > 1 ? "were" : "was";
     const occasion = name => all.find(e => e.details.occasion === name && e.details.hosts);
     const trade = has(/^traded with/)[0], wedding = occasion("marry"), born = has(/^was born$/), old = has(/^died of old age$/), fed = has(/^fed /), feast = occasion("feast"), burial = occasion("bury the dead");
+    const watch = this.watchFires(year)[0];
+    if (watch) add("watch", watch.event, `The watch fires are still burning in ${watch.town}. They haven't heard that the war in ${watch.war} is over.`, `Someone in ${watch.town} sits up all night, watching for a war that's years away.`);
     const heard = has(/^heard from/)[0], learned = has(/^was taught to/)[0], moved = has(/^liked how/)[0], offended = has(/^was offended by how/)[0];
     add("trade", trade, `${trade?.place} sent sacks of food to ${trade?.what.slice(12)}.`);
     if (offended) add("manners", offended, `${offended.who} ${offended.what}. They'd never do it that way.`);
