@@ -44,6 +44,7 @@ function buildScene(at, extra = {}) {
   const state = hist.stateAt(at), living = state.people.filter(p => p.status === "alive"), rooms = new Map();
   for (const p of living) { if (!rooms.has(p.house)) rooms.set(p.house, []); rooms.get(p.house).push(p); }
   const houses = [...hist.houses.values()].filter(h => h.built <= at).map(h => { const [x, y] = paint.housePos(h.town, h.slot); return { ...h, x, y, people: rooms.get(h.n)?.length || 0, fallen: h.fell && h.fell.year <= at ? at - h.fell.year : null }; });
+  for (const h of [...houses]) if (h.fallen !== null && houses.some(o => o.n !== h.n && o.built > h.built && o.x === h.x && o.y === h.y)) houses.splice(houses.indexOf(h), 1); // built over
   const byNumber = new Map(houses.map(h => [h.n, h]));
   // Ninefold never sleeps ten nights in one place, so its tents shift a little each year
   for (const h of houses) if (h.town === 2 && h.fallen === null) { h.x += (hash(h.n, at) - .5) * 20; h.y += (hash(at, h.n) - .5) * 10; }
@@ -62,7 +63,7 @@ function buildScene(at, extra = {}) {
   // trust and fear were one number for each village at first, and are now kept for each neighbor
   const feels = (from, to) => { const v = state.villages.find(v => v.name === from); return v?.feelings ? v.feelings[to] || { trust: 0, fear: 0, met: null } : v; };
   const low = feels(TOWNS[0], TOWNS[1]), cut = feels(TOWNS[1], TOWNS[0]), now = hist.scenesOf(at);
-  const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
+  const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, sick: Boolean(p.sick), hears: Boolean(p.hears), seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
   const made = { year: at, state, houses, dry, towns, people, graves: kept, spots, now, stoneUp: now.act === "lifted the stone",
     scars: houses.filter(h => h.fallen !== null && h.fallen < 45).map(h => ({ x: h.x, y: h.y, fresh: 1 - h.fallen / 45 })),
     marks: spots.filter(s => s.story.mark).map(s => ({ x: s.x, y: s.y, kind: s.story.mark })),
