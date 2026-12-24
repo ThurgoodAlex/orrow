@@ -503,20 +503,33 @@ def check_ages(log):
 
 
 def check_famine(log):
-    """A village begs as soon as half of it could starve in a bad year, and stops only when most have enough again."""
+    """A village begs when half of it could starve in a bad year and no friend can feed it, and stops only when
+    most have enough again or a friend can."""
     problems = []
     food = {}
+    trust = {}  # (village, other): how much it trusts the other one
+    blocked = {}  # (village, other): "cut_off" and "war", when they're in the way
     homes = {}  # everyone alive, and their village
     begging = set()
+
+    def has_help(place, low):
+        for giver, taker in trust:
+            if taker == place and trust[giver, taker] >= villager.TRADE_TRUST and not blocked.get((place, giver)):
+                if sum(food[name] for name, home in homes.items() if home == giver) >= famine.PLENTY * famine.LOW_STORES * low:
+                    return True
+        return False
 
     def end_year(year, harvested):
         for place in harvested:
             here = [name for name, home in homes.items() if home == place]
             low = sum(food[name] < famine.LOW_STORES for name in here)
-            if here and low >= famine.BEG * len(here) and place not in begging:
+            helped = bool(here) and has_help(place, low)
+            if here and low >= famine.BEG * len(here) and not helped and place not in begging:
                 problems.append(f"Year {year}: {place} is running out of food and nobody said so")
             if low <= famine.ENOUGH * len(here) and place in begging:
                 problems.append(f"Year {year}: {place} is still begging, but has enough food")
+            elif helped and place in begging:
+                problems.append(f"Year {year}: {place} is still begging, but a friend can feed it")
 
     year = 0
     harvested = set()
@@ -527,6 +540,18 @@ def check_famine(log):
         details = event.details
         if event.who == "the weather":
             harvested.add(event.place)
+        if event.what.startswith("was settled again by"):
+            trust = {pair: amount for pair, amount in trust.items() if pair[0] != event.place}
+        if "about" in details:
+            pair = (event.place, details["about"])
+            trust[pair] = trust.get(pair, 0) + details.get("trust", 0)
+        if "cut_off" in details:
+            ways = blocked.setdefault((event.place, details["cut_off"]), set())
+            (ways.discard if details["by"] is None else ways.add)("cut_off")
+        if "war" in details:
+            blocked.setdefault((event.place, details["war"]), set()).add("war")
+        if "peace_with" in details:
+            blocked[event.place, details["peace_with"]].discard("war")
         if event.what in ("settled", "was born"):
             homes[event.who] = event.place
             food[event.who] = details["food"]

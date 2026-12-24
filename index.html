@@ -393,7 +393,7 @@ function drawActs() {
   }));
 }
 
-// People digging for copper and tin take some of your strength, once every ten years.
+// People digging for copper and tin take some of your strength, once every twenty years.
 function tookStrength(year) {
   const digs = log.filter(event => event.details.takes && event.year > year - 10 && event.year <= year);
   return digs.length ? ` Digging took ${digs.reduce((sum, event) => sum + event.details.takes, 0)} this time (${names.format(digs.map(event => event.who))}).` : "";

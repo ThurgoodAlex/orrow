@@ -893,10 +893,11 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             ages.live_through(village, villages, homes, act_event if acting else None, year, age_rng, log, add, change)
 
         # the villages that are running out of food. One that was founded this year has had no harvest yet
+        homes = {village.name: living_in(village.name) for village in villages}
         for village in villages:
             if village.name in weathers:
                 cause = hunger.get(village.name, weathers[village.name])
-                famine.beg(village, living_in(village.name), cause.id, year, add)
+                famine.beg(village, villages, homes, TRADE_TRUST, cause.id, year, add)
 
         if year % 10 == 0:
             prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
