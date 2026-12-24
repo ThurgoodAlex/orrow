@@ -42,7 +42,7 @@ Then open http://localhost:8000. Reload the page after you save `villager.py` to
 
 `planet.py` is the map: the valleys, who lives in them, and how far apart they are. Each valley lives through every year by itself, and nobody in it can see the others. They only find out what happened somewhere else when a letter gets there, one valley per year.
 
-`news.py` sends and delivers the letters. `letters.py` decides who writes, what they write about, and what people make of it. What a village does when its news is out of date goes in `act_on_old_news()`, which is still empty.
+`news.py` sends and delivers the letters. `letters.py` decides who writes, what they write about, and what people make of it. What a village does because of old news goes in `act_on_old_news()`: while it believes a faraway village is at war, it lights watch fires, even if the war is long over.
 
 ## Turns and strength
 
