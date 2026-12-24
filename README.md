@@ -33,6 +33,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food. `famine.py` decides when.
+- `moments.js` picks what's worth telling you about the places you aren't looking at. To add a new kind of news, add an entry to its `KINDS` list.
 - `world.js` ties them together: the opening, acting, looking back.
 
 It only reads the log, so it can't change history.

@@ -6,8 +6,8 @@ const NAMES = new Intl.ListFormat("en");
 const DID = { "shook the ground": v => `You shook ${v}.`, "sent rain": v => `You sent rain to ${v}.`, "lifted the stone": () => "You lifted the stone by Low Tansy.", "sent a storm": (v, on) => `You sent a storm to ${on[0]}.`, "melted the river": v => `You melted the river in ${v}.`, "raised a mountain": (v, on) => `You raised a mountain between ${on[0]} and ${on[1]}.`, "stayed silent": () => "You said nothing, and it was quiet everywhere." };
 
 export class Atlas {
-  constructor(map, { alive, news, letters }) {
-    Object.assign(this, { map, alive, news, letters });
+  constructor(map, { alive, news, letters, deaths }) {
+    Object.assign(this, { map, alive, news, letters, deaths });
     this.byId = {}; // looks like a log to letterLine
     this.years = new Map();
     for (const e of news) { this.byId[e.id] = e; if (!this.years.has(e.year)) this.years.set(e.year, []); this.years.get(e.year).push(e); }

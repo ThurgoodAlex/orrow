@@ -5,6 +5,7 @@ import { History, TOWNS, lookAt, short } from "./story.js";
 import { Atlas } from "./atlas.js";
 import { Globe } from "./globe.js";
 import { famineLine } from "./warning.js";
+import { findMoments } from "./moments.js";
 import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
 const $ = id => document.getElementById(id);
@@ -27,6 +28,9 @@ let fx = { fade: 1 }, camMove = null, broken = false;
 let globe, atlas, here = 0, histories = []; // the planet, and which valley you're in or looking at
 // Pulling out to the whole planet. k is how far out you are, from 0 in the valley to 1, and to is where it's going.
 const far = { k: 0, to: 0, scene: null, turning: false, wheel: 0 };
+// What you're told about the places you aren't looking at. since is where the newest turn began, reached is the last
+// year you've got to, up is the moment in the corner, and trip is the one you're on your way to.
+const news = { all: [], seen: new Set(), since: 0, reached: 0, up: null, at: 0, trip: null, back: null };
 const isFar = () => far.to > 0 || far.k > 0;
 const valley = () => sim.map.valleys[here], inValley = act => here === 0 || ["silence", "lift"].includes(act) ? act : `${act}:${valley().name}`; // "rain" on its own means the first valley
 
@@ -139,7 +143,7 @@ function show(to, { animate = false } = {}) {
   fx = lasting; yearStart = clock;
   showYear(scene.people.length);
   if (!looking && !opening) say(hist.caption(year), atlas.elsewhere(here, year));
-  warn();
+  warn(); notice();
 }
 function showYear(alive) {
   $("slider").value = year; $("year").textContent = `Year ${year}`;
@@ -148,7 +152,7 @@ function showYear(alive) {
 // The same year, seen from far away. The valley isn't painted until you go back down.
 function showFar() {
   far.scene = atlas.scene(year); globe.worn = 1 - sim.strength(year) / 10;
-  yearStart = clock; showYear(atlas.anyone(year)); say(atlas.caption(year)); warn();
+  yearStart = clock; showYear(atlas.anyone(year)); say(atlas.caption(year)); warn(); notice();
 }
 const caption = () => isFar() ? atlas.caption(year) : hist.caption(year);
 
@@ -161,6 +165,7 @@ function warn() {
 function newHistory() {
   sim.run(seed, acts);
   histories = []; atlas = new Atlas(sim.map, sim.wholePlanet());
+  news.all = findMoments(atlas);
   enter(here);
 }
 // Look at another valley: its villages, its stories and its part of the timeline.
@@ -187,13 +192,15 @@ function drawTimeline() {
 // --- acting, and letting years pass ---
 function idle() { // what the buttons offer when nothing else is going on
   if (looking || opening) return;
+  if (news.trip) return choices(); // you're on your way somewhere
+  if (year === news.back) news.back = null;
   $("play").textContent = playing ? "Pause" : "Play";
   if (playing) return choices(button("Skip to the end", () => { stop(); show(acts.length * 10); choose(acts.length); }));
   if (choosing !== null) return choose(choosing);
   if (year >= acts.length * 10) return choose(acts.length);
   if (!atlas.anyone(year)) return over();
   const index = Math.max(0, Math.ceil(year / 10) - 1);
-  choices(button(`Go back and choose again in year ${index * 10 + 1}`, () => { show(index * 10); choose(index); }));
+  choices(news.back !== null && button(`Return to year ${news.back}`, () => { show(news.back); idle(); }, "main"), button(`Go back and choose again in year ${index * 10 + 1}`, () => { show(index * 10); choose(index); }));
 }
 
 function choose(index) {
@@ -277,9 +284,9 @@ function endTurn() {
   const from = choosing * 10;
   acts = [...acts.slice(0, choosing), turn.join(";") || "silence"];
   choosing = turnOf = null; turn = []; closeBook();
-  newHistory(); show(from + 1, { animate: true }); play();
+  newHistory(); forget(from); show(from + 1, { animate: true }); play();
 }
-function play() { playing = true; choosing = null; yearStart = clock; idle(); }
+function play() { playing = true; choosing = news.back = null; yearStart = clock; idle(); }
 function stop(refresh = true) { playing = false; $("play").textContent = "Play"; if (refresh) idle(); }
 
 $("play").onclick = () => attempt(() => {
@@ -288,7 +295,7 @@ $("play").onclick = () => attempt(() => {
   if (year >= acts.length * 10) show(0);
   play();
 });
-$("slider").oninput = () => attempt(() => { if (looking) leaveLook(); playing = false; choosing = null; show(Number($("slider").value)); idle(); });
+$("slider").oninput = () => attempt(() => { if (looking) leaveLook(); playing = false; choosing = news.back = null; show(Number($("slider").value)); idle(); });
 
 // --- looking back ---
 function moveCamera(to, ms = 900, done) {
@@ -308,6 +315,7 @@ function lookBack(story, viewer = null) {
   fx = { fade: 1, quiet: true };
   $("line").classList.remove("truth");
   const they = viewer ? `You're looking as ${short(viewer)} now.` : `${story.custom ? `${story.title}. ` : ""}They say: “${hist.sayings(story, year, state)}”`;
+  notice();
   say(they, "Rub the painting where the circle is.");
   lookChoices();
   const z = paint.wide ? 2.1 : 1.7;
@@ -338,7 +346,7 @@ function leaveLook() {
   if (!looking) return;
   looking = null; closeBook();
   moveCamera({ x: paint.W / 2, y: paint.H / 2, z: 1 }, 700);
-  say(caption()); warn(); idle();
+  say(caption()); warn(); notice(); idle();
 }
 
 function rub(x, y, n) {
@@ -354,12 +362,12 @@ function openBook(label, ...nodes) {
   const book = $("book");
   if (book.hidden) returnFocus = document.activeElement;
   book.setAttribute("aria-label", label); book.replaceChildren(...nodes.filter(Boolean)); book.hidden = false; book.scrollTop = 0; book.focus({ preventScroll: true });
-  $("storiesButton").setAttribute("aria-expanded", label === "Stories"); $("menuButton").setAttribute("aria-expanded", label === "Menu");
+  $("newsButton").setAttribute("aria-expanded", label === "News"); $("storiesButton").setAttribute("aria-expanded", label === "Stories"); $("menuButton").setAttribute("aria-expanded", label === "Menu");
 }
 function closeBook() {
   if ($("book").hidden) return;
   $("book").hidden = true; chosen = null; if (scene) scene.chosen = null;
-  $("storiesButton").setAttribute("aria-expanded", false); $("menuButton").setAttribute("aria-expanded", false);
+  $("newsButton").setAttribute("aria-expanded", false); $("storiesButton").setAttribute("aria-expanded", false); $("menuButton").setAttribute("aria-expanded", false);
   if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
 }
 const closer = () => button("Close", closeBook, "plain");
@@ -434,14 +442,88 @@ function openMenu() {
   const link = el("a", "Open this world in the plain view", { href: `index.html?seed=${seed}&acts=${encodeURIComponent(acts.join(","))}&valley=${here}` }), p = el("p"); p.append(link);
   openBook("Menu", el("h2", "Menu"), form, el("p", "The same seed and the same acts always give the same history.", { className: "soft" }), p, rows([button("Play the opening again", () => { closeBook(); startOpening(); })]), closer());
 }
+$("newsButton").onclick = () => attempt(() => $("book").getAttribute("aria-label") === "News" && !$("book").hidden ? closeBook() : openNews());
 $("storiesButton").onclick = () => attempt(() => ["Stories", "Valleys"].includes($("book").getAttribute("aria-label")) && !$("book").hidden ? closeBook() : openStories());
 $("menuButton").onclick = () => attempt(() => $("book").getAttribute("aria-label") === "Menu" && !$("book").hidden ? closeBook() : openMenu());
 addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("book").hidden) closeBook(); else if (looking) leaveLook(); else if (isFar()) goDown(); } });
 
+// --- news from the places you aren't looking at ---
+const SLIP_YEARS = 2; // how many years a moment stays in the corner before a smaller one can take its place
+// Start counting news again from this year, because everything after it is about to happen, or already has.
+function forget(from) {
+  news.since = news.reached = from; news.up = news.back = null;
+  for (const id of news.seen) if (!news.all.some(m => m.id === id && m.year <= from)) news.seen.delete(id); // it might happen again, differently
+}
+const lasts = m => m.until > news.reached; // still true in the newest year
+const fresh = () => news.all.filter(m => m.year > news.since && m.year <= news.reached && !news.seen.has(m.id));
+// Called whenever the year or the view changes. It decides what's in the corner and what the News button says.
+function notice() {
+  if (!atlas) return;
+  const from = news.reached;
+  if (!opening) news.reached = Math.max(news.reached, year);
+  // if you were in the valley when it happened, you saw it
+  if (!isFar() && !looking) for (const m of news.all) if (m.year === year && m.valley === here) news.seen.add(m.id);
+  const waiting = fresh();
+  if (!waiting.includes(news.up) || (news.up.until > news.up.year && !lasts(news.up))) news.up = null;
+  // from far away the line at the bottom may be saying it already, and the planet shows where
+  const worth = waiting.filter(m => m.year > from && (m.until === m.year || lasts(m)) && !(isFar() && caption().includes(m.town)));
+  const best = worth.sort((a, b) => b.weight - a.weight || b.year - a.year)[0];
+  if (best && (!news.up || best.weight >= news.up.weight || news.reached - news.at >= SLIP_YEARS)) { news.up = best; news.at = news.reached; }
+  slip(waiting.length);
+}
+function slip(waiting) {
+  const box = $("slip"), m = looking || opening || news.trip ? null : news.up, label = `News${waiting ? ` ${waiting}` : ""}`;
+  if ($("newsButton").textContent !== label) { $("newsButton").textContent = label; $("newsButton").classList.toggle("fresh", waiting > 0); }
+  if (far.scene) far.scene.news = [...new Set(fresh().map(m => m.valley))]; // globe.js puts a light by them
+  if (!m) { if (box.firstChild) box.replaceChildren(); return; }
+  if (box.firstChild?.id === m.id) return; // so it's only read out when it changes
+  const row = el("div", null, { id: m.id, className: `slip ${m.mood}` }), close = button("×", () => { news.seen.add(m.id); news.up = null; slip(fresh().length); }, "plain");
+  close.setAttribute("aria-label", "Dismiss");
+  row.append(tidings(m), close); box.replaceChildren(row);
+}
+function tidings(m) {
+  const b = button(m.text, () => visit(m), `tidings ${m.mood}`);
+  b.append(el("small", `${sim.map.valleys[m.valley].name}, ${lasts(m) ? "since " : ""}year ${m.year}`));
+  return b;
+}
+function openNews() {
+  if (playing) stop();
+  const known = news.all.filter(m => m.year <= news.reached).reverse(), now = known.filter(m => m.year > news.since), before = known.filter(m => m.year <= news.since);
+  const list = moments => rows(moments.map(m => { const b = tidings(m); b.classList.toggle("fresh", m.year > news.since && !news.seen.has(m.id)); return b; }));
+  openBook("News", el("h2", "News"), el("p", known.length ? "Pick one to go there." : "Nothing big has happened yet.", { className: "soft" }),
+    now.length ? list(now) : null, before.length && now.length ? el("h2", "Before this turn") : null, before.length ? list(before) : null, closer());
+  for (const m of now) news.seen.add(m.id);
+  notice();
+}
+
+// Go to where and when something happened. If it's still going on, that's now.
+function visit(m) {
+  if (opening) return;
+  const to = lasts(m) ? news.reached : m.year, back = news.back ?? year;
+  news.seen.add(m.id);
+  closeBook(); stop(false); choosing = null;
+  if (looking || camMove) { looking = camMove = null; paint.home(); $("play").textContent = "Play"; }
+  if (!isFar() && m.valley === here && !m.far) { news.back = to === back ? null : back; show(to); return idle(); }
+  if (!isFar()) show(year); // the zoom starts from the valley as it was
+  pullOut(); choosing = null; // pulling out offers you the next turn, but you may be on your way to an earlier year
+  news.back = to === back ? null : back;
+  news.trip = { ...m, to, down: false }; // tick() calls arriveFar() once you're all the way out
+  notice(); idle();
+}
+// You're looking at the whole planet, on the way to a moment. Turn to its valley, and go down unless it's up here.
+function arriveFar() {
+  const trip = news.trip;
+  year = trip.to;
+  if (trip.valley !== here) enter(trip.valley);
+  if (trip.far) { far.facing = here; news.trip = null; showFar(); return idle(); }
+  showFar(); goDown();
+  news.trip = { ...trip, down: true };
+}
+
 // --- the opening: one short life, and then the rest of you ---
 function startOpening() {
   seed = OPENING_SEED; acts = ["shake"]; looking = null; choosing = turnOf = null; turn = []; playing = false; leaveFar();
-  here = 0; newHistory(); paint.setLand(0);
+  here = 0; newHistory(); forget(0); paint.setLand(0);
   const wedding = hist.inYear(1).find(e => e.details.occasion === "marry" && e.details.hosts && hist.houses.get(e.details.house)?.fell?.year === 1 && e.details.ways.where === "indoors");
   const me = wedding?.details.hosts.find(n => hist.people.get(n).died?.year === 1);
   if (!me) return beginWorld(seed, []); // the rules changed and this seed no longer has that wedding
@@ -498,25 +580,25 @@ function reveal_() { document.body.classList.remove("opening"); $("top").hidden 
 
 function beginWorld(newSeed, newActs, where = 0) {
   opening = looking = null; playing = false; choosing = turnOf = null; turn = []; camMove = null; seed = newSeed; acts = newActs;
-  leaveFar(); here = where; paint.setLand(here); paint.home(); newHistory(); reveal_();
+  leaveFar(); here = where; paint.setLand(here); paint.home(); newHistory(); forget(acts.length * 10); reveal_();
   show(acts.length * 10); choose(acts.length);
 }
 
 // --- pulling out to the whole planet, and going back down ---
 function farButton() { $("farButton").textContent = isFar() ? `Go down to ${valley().name}` : "See all of Orrow"; $("storiesButton").textContent = isFar() ? "Valleys" : "Stories"; }
-function leaveFar() { far.k = far.to = far.wheel = 0; far.turning = false; if (sim?.map) farButton(); }
+function leaveFar() { news.trip = null; far.k = far.to = far.wheel = 0; far.turning = false; if (sim?.map) farButton(); }
 // Get ready to move: remember what the valley looks like, and turn the planet so it's in the middle.
 function prepare() { globe.face(here); globe.keep(); globe.region(here); far.scene = atlas.scene(year); }
 function pullOut() {
   if (opening || looking || camMove || far.to === 1) return;
-  closeBook(); hover = null; canvas.title = "";
+  news.trip = null; closeBook(); hover = null; canvas.title = "";
   if (far.k === 0) prepare();
   far.to = 1; if (calm) far.k = 1;
   fx = { fade: 1 }; farButton(); showFar(); idle();
 }
 function goDown() {
   if (!isFar() || far.to === 0) return;
-  closeBook();
+  news.trip = null; closeBook();
   if (far.k === 1) far.turning = true; // turn to it first, and tick() starts the zoom once it's there
   else far.to = 0;
 }
@@ -531,7 +613,7 @@ function land() {
 }
 function select(n) {
   if (n === here) return goDown();
-  enter(n); far.turning = false; far.facing = n;
+  news.trip = null; enter(n); far.turning = false; far.facing = n;
   if (calm) globe.face(n);
   say(atlas.caption(year), `${valley().name}: ${atlas.about(n, year)}`); idle();
 }
@@ -648,10 +730,11 @@ function tick(dt) {
   if (isFar()) {
     if (far.turning) { if (globe.turnTo(here, calm ? 1 : dt)) { far.turning = false; far.facing = null; attempt(land); } }
     else if (far.facing != null && globe.turnTo(far.facing, calm ? 1 : dt)) far.facing = null;
-    const step = calm ? 1 : dt / 2.4;
+    const step = calm ? 1 : dt / (news.trip ? 1.3 : 2.4);
     far.k = far.to > far.k ? Math.min(far.to, far.k + step) : Math.max(far.to, far.k - step);
+    if (far.k === 1 && news.trip && !news.trip.down) attempt(arriveFar);
     if (isFar()) { const k = far.k; globe.live(far.scene, calm ? 1 : clock, { k: k * k * (3 - 2 * k), u: calm ? .6 : clamp(since * 1000 / (far.scene.acts.length ? ACT_YEAR_MS : YEAR_MS), 0, 1), here, still: calm }); }
-    else { farButton(); if (scene.year !== year) show(year); else { say(caption(), atlas.elsewhere(here, year)); warn(); } idle(); } // you're down
+    else { news.trip = null; farButton(); if (scene.year !== year) show(year); else { say(caption(), atlas.elsewhere(here, year)); warn(); notice(); } idle(); } // you're down
     return nextYear(since);
   }
   fx.still = calm; fx.moving = !!camMove;
@@ -712,4 +795,4 @@ try {
   console.error(error);
   $("loading").textContent = `Couldn't start: ${error.message}`;
 }
-if (new URLSearchParams(location.search).has("debug")) window.orrow = { get hist() { return hist; }, get scene() { return scene; }, get paint() { return paint; }, get globe() { return globe; }, get atlas() { return atlas; }, get far() { return far; }, pullOut, goDown, select, get looking() { return looking; }, get year() { return year; }, show: y => { choosing = null; stop(false); show(y); idle(); }, lookBack, openDiary, void: hash };
+if (new URLSearchParams(location.search).has("debug")) window.orrow = { get hist() { return hist; }, get scene() { return scene; }, get paint() { return paint; }, get globe() { return globe; }, get atlas() { return atlas; }, get far() { return far; }, get news() { return news; }, visit, pullOut, goDown, select, get looking() { return looking; }, get year() { return year; }, show: y => { choosing = null; stop(false); show(y); idle(); }, lookBack, openDiary, void: hash };

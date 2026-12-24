@@ -37,12 +37,13 @@ def the_map():
     })
 
 def whole_planet():
-    """What you can see from far away: how many people live in each village each year, the letters, and the big news."""
+    """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""
     alive = {name: [0] * (log[-1].year + 1) for name in planet.VALLEY_OF}
     home = {}
     now = dict.fromkeys(alive, 0)
     year = 0
     news = []
+    deaths = {}
     def fill(until):
         for name in alive:
             for y in range(year, until):
@@ -57,13 +58,16 @@ def whole_planet():
             home[event.who] = event.place
             now[event.place] += 1
         elif event.what in villager.DEATHS:
-            now[home.pop(event.who)] -= 1
+            town = home.pop(event.who)
+            now[town] -= 1
+            deaths[town, event.year, event.what] = deaths.get((town, event.year, event.what), 0) + 1
         if (event.who == "the planet" or "sender" in event.details or "to_village" in event.details or "answers" in event.details or "words" in event.details or "begging" in event.details or "before" in event.details
                 or event.what.startswith(("went to war", "laid down its weapons", "was founded", "was settled again"))):
             news.append(vars(event))
     fill(log[-1].year + 1)
     letters = [{"from": letter.event.place, "to": letter.to, "sent": letter.event.year, "arrives": letter.arrives} for letter in mail]
-    return json.dumps({"alive": alive, "news": news, "letters": letters})
+    return json.dumps({"alive": alive, "news": news, "letters": letters,
+                       "deaths": [{"town": town, "year": year, "how": how, "count": count} for (town, year, how), count in deaths.items()]})
 
 def strength(year):
     return villager.strength_in(log, year)

@@ -1,0 +1,78 @@
+// The moments worth telling you about when you aren't looking, and how to say them. world.js shows them:
+// one at a time in the corner, and all of them in the News list.
+//
+// It's handed the news from whole_planet() in sim.js, so an event has to get through the filter there first.
+// To add a new kind of moment, add an entry to KINDS:
+//   is:     is this event one of them?
+//   weight: how much it matters. When two happen close together, the heavier one is shown
+//   say:    one line, in the planet's voice
+//   mood:   "bad", "good" or "odd", for its color
+//   with:   the other village, if it's about two. Both sides log a war, but it's only one moment
+//   until:  given the event and the news after it, the year it stops being true. While it lasts, pressing it
+//           takes you there now, and not back to when it began
+//   quiet:  leave it out if the same thing happened in the same place less than this many years ago
+//   once:   only the first one in each valley
+//   lasts:  leave it out if it's over sooner than this many years later
+//   far:    true if it's happening between valleys, so pressing it stays out on the planet
+export const KINDS = {
+  war: { is: e => /^went to war with /.test(e.what), weight: 9, mood: "bad", with: e => e.what.slice(17), say: e => `${e.who} ${e.what}.` },
+  peace: { is: e => e.details.peace_with !== undefined, weight: 6, mood: "good", with: e => e.details.peace_with, say: e => `${e.who} and ${e.details.peace_with} aren't at war anymore.` },
+  hunger: { is: e => e.details.begging === true, weight: 7, mood: "bad", quiet: 20, lasts: 2, say: e => /^begged/.test(e.what) ? `${e.who} is begging you for food.` : `${e.who} is running out of food.`,
+    until: (e, after) => after.find(x => x.place === e.place && x.details.begging === false)?.year ?? Infinity },
+  metal: { is: e => e.details.before !== undefined && /^(learned to make|was given)/.test(e.what) && !/ again$/.test(e.what), weight: 5, mood: "odd", say: e => `${e.who} ${e.what}.` },
+  cold: { is: e => e.details.before !== undefined && !/^(learned to make|was given)/.test(e.what), weight: 4, mood: "odd", say: e => `The forges went out in ${e.who}.` },
+  founded: { is: e => /^was founded by /.test(e.what), weight: 6, mood: "good", say: e => `People left ${e.what.replace(/^.* from /, "")} and started a village. They call it ${e.who}.` },
+  lamps: { is: e => /^was settled again by /.test(e.what), weight: 6, mood: "good", say: e => `There are lamps in ${e.who} again.` },
+  met: { is: e => e.details.knows !== undefined && !e.details.took_in && !e.details.goods && !e.details.winner, weight: 5, mood: "good", once: true, say: e => `${e.who} found out there are people in ${e.details.knows}. They thought they were alone.` },
+
+  // between valleys
+  attack: { is: e => /^was attacked by the army from /.test(e.what), weight: 9, mood: "bad", say: e => e.details.surprised ? `The army from ${e.what.slice(30)} attacked ${e.who}, and ${e.who} thought the war was over.` : `The army from ${e.what.slice(30)} reached ${e.who}, and attacked.` },
+  army: { is: e => e.details.army !== undefined, weight: 9, mood: "bad", far: true, say: e => `An army left ${e.who} for ${e.what.replace(/^sent an army of .* to /, "")}.` },
+  missed: { is: e => e.details.missed === true, weight: 8, mood: "bad", say: e => `${e.who} sent word of the peace to its army, and it never got there.` },
+  turned: { is: e => e.details.army_of !== undefined, weight: 7, mood: "good", say: e => `The army from ${e.details.army_of} heard about the peace, and turned back.` },
+  farPeace: { is: e => e.details.no_foe !== undefined, weight: 7, mood: "good", quiet: 20, with: e => e.what.slice(16), say: e => `${e.who} ${e.what}.` }, // the other side may hear years later
+  traders: { is: e => e.details.goods !== undefined && /^sent traders to /.test(e.what), weight: 4, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
+  leaving: { is: e => e.details.leaving !== undefined, weight: 6, mood: "bad", far: true, quiet: 20, say: e => `People are leaving ${e.who} for ${e.what.replace(/^.* leave for /, "")}.` },
+  arrived: { is: e => e.details.took_in !== undefined, weight: 5, mood: "good", quiet: 20, say: e => `${e.who} ${e.what}.` },
+};
+const MANY = 5; // this many deaths in one village in one year is news
+const AGAIN = 10; // unless the same thing killed people there less than this many years ago
+const HOW = {
+  starved: (n, town) => `${n} starved in ${town}.`,
+  "died in the collapse": (n, town) => `Houses came down in ${town}, and ${n} died.`,
+  "died in battle": (n, town) => `${n} from ${town} died in battle.`,
+  "died in a raid": (n, town) => `Raiders came to ${town}, and ${n} died.`,
+  "died in the mine": (n, town) => `The mine in ${town} fell in on ${n}.`,
+  "died of the sickness": (n, town) => `A sickness killed ${n} in ${town}.`,
+};
+const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+
+// Every moment in this history, oldest first. atlas is the planet as atlas.js sees it.
+export function findMoments(atlas) {
+  const found = [], last = new Map(), { news, alive, deaths } = atlas;
+  const add = (kind, town, year, text, rest) => found.push({ id: `${kind} ${town} ${year}`, kind, town, year, text, valley: atlas.valleyOf(town), until: year, ...rest });
+  news.forEach((e, i) => {
+    for (const [kind, k] of Object.entries(KINDS)) {
+      if (!k.is(e)) continue;
+      const about = k.once ? atlas.valleyOf(e.place) : [e.place, k.with?.(e) ?? ""].sort().join("/"), key = `${kind} ${about}`, before = last.get(key), until = k.until ? k.until(e, news.slice(i + 1)) : e.year;
+      if (before !== undefined && (k.once || before === e.year || e.year - before < (k.quiet ?? 0))) continue;
+      if (until - e.year < (k.lasts ?? 0)) continue;
+      last.set(key, e.year);
+      add(kind, e.place, e.year, k.say(e), { mood: k.mood, weight: k.weight, until, far: k.far ?? false });
+    }
+  });
+  const ended = new Set();
+  for (const [town, count] of Object.entries(alive)) count.forEach((n, year) => {
+    if (n || !count[year - 1]) return;
+    ended.add(`${town} ${year}`);
+    add("ended", town, year, `The last light in ${town} went out.`, { mood: "bad", weight: 10 });
+  });
+  for (const { town, year, how, count } of deaths) if (count >= MANY && HOW[how] && !ended.has(`${town} ${year}`)) {
+    const key = `${how} ${town}`, before = last.get(key);
+    if (before !== undefined && year - before < AGAIN) continue;
+    last.set(key, year);
+    const people = NUMBERS[count] ?? String(count), line = HOW[how](people, town);
+    add("deaths", town, year, line[0] + line.slice(1).replace(people, people.toLowerCase()), { mood: "bad", weight: 8 });
+  }
+  return found.sort((a, b) => a.year - b.year || b.weight - a.weight);
+}
