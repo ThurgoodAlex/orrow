@@ -50,6 +50,8 @@ Both pages run the simulation (`villager.py` and the files it imports) in the br
 
 `news.py` sends and delivers the letters. `letters.py` decides who writes, what they write about, and what people make of it. What a village does because of old news goes in `act_on_old_news()`: while it believes a faraway village is at war, it lights watch fires, even if the war is long over.
 
+People cross between valleys too, and the planet shows each of them where they really are that year. `journeys.py` keeps track of who is on the way. `trade.py` has the traders, the customs and metal they carry, the families who leave a famine, and the weddings between valleys. `marches.py` has the wars. An army takes two years per valley, so peace can be made while it's still walking, and the messenger sent after it doesn't always find it.
+
 ## Turns and strength
 
 `powers.py` has what each act costs, how much strength comes back each turn, and how a turn is written. In a link, `;` goes between the acts of one turn and `,` goes between turns: `world.html?seed=1604&acts=rain;storm:Low Tansy,silence`.

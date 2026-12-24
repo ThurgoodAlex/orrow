@@ -419,11 +419,13 @@ function farLines(town) {
 
 function openValleys() {
   if (playing) stop();
+  const walking = el("ul", null, { className: "diary" }); // everyone who's between valleys this year
+  for (const trip of atlas.scene(year).trips) walking.append(el("li", trip.says));
   openBook("Valleys", el("h2", "Valleys"), el("p", "News crosses one valley each year.", { className: "soft" }), ...sim.map.valleys.flatMap((v, n) => {
     const away = atlas.distance(here, n), buttons = el("div", null, { className: "buttons" });
     buttons.append(button(n === here ? `Go down to ${v.name}` : `Turn to ${v.name}`, () => { closeBook(); if (n === here) goDown(); else select(n); }));
     return [el("h2", v.name), el("p", `${atlas.about(n, year)}${n === here ? "" : ` ${away} valleys from ${valley().name}.`}`), buttons];
-  }), closer());
+  }), ...(walking.children.length ? [el("h2", "On the way"), walking] : []), closer());
 }
 
 function openStories() {
@@ -636,6 +638,10 @@ function pinched() {
   if (wide < pinch * .72) { pinch = wide; attempt(pullOut); } else if (wide > pinch * 1.4) { pinch = wide; attempt(goDown); }
 }
 const markAt = ([x, y]) => (globe.marks || []).filter(m => Math.hypot(m.x - x, m.y - y) < m.r).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+function walkerAt([x, y]) { // someone on the way, unless the valley itself is closer
+  const far = m => Math.hypot(m.x - x, m.y - y), mark = markAt([x, y]);
+  return (globe.walkers || []).filter(m => far(m) < m.r && (!mark || far(m) < far(mark))).sort((a, b) => far(a) - far(b))[0];
+}
 const point = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * paint.W, (e.clientY - r.top) / r.height * paint.H]; };
 function under([sx, sy]) {
   const [x, y] = paint.world(sx, sy), reach = matchMedia("(pointer: coarse)").matches ? 9 : 2;
@@ -658,7 +664,7 @@ canvas.addEventListener("pointermove", e => {
   if (fingers.has(e.pointerId)) fingers.set(e.pointerId, p);
   if (fingers.size === 2 && !looking && !opening) return pinched();
   if (isFar()) {
-    const mark = far.k === 1 && markAt(p);
+    const mark = far.k === 1 && (walkerAt(p) || markAt(p));
     canvas.classList.toggle("pointing", !!mark);
     if (!touch || e.pointerId !== touch.id) return;
     touch.moved = Math.max(touch.moved, Math.hypot(p[0] - touch.from[0], p[1] - touch.from[1]));
@@ -678,7 +684,11 @@ canvas.addEventListener("pointerup", e => {
   if (!touch || e.pointerId !== touch.id) return;
   const { from, last, at, moved, done } = touch, held = clock - at; touch = null; fx.hold = null;
   if (done || looking) return;
-  if (isFar()) { const mark = moved < 9 && far.k === 1 && markAt(from); if (mark) attempt(() => select(mark.n)); return; }
+  if (isFar()) {
+    const on = moved < 9 && far.k === 1, walker = on && walkerAt(from), mark = on && markAt(from);
+    if (walker) attempt(() => { if (playing) stop(); say(walker.says); }); else if (mark) attempt(() => select(mark.n));
+    return;
+  }
   attempt(() => {
     if (opening) { if (opening.step === "lamps" && moved < 14) lightLamp(); return; }
     if (choosing !== null && last[1] - from[1] > 120 && Math.abs(last[0] - from[0]) < 90 && held < 1.2) return doAct(inValley("rain"));

@@ -23,17 +23,17 @@ export const KINDS = {
   cold: { is: e => e.details.before !== undefined && !/^(learned to make|was given)/.test(e.what), weight: 4, mood: "odd", say: e => `The forges went out in ${e.who}.` },
   founded: { is: e => /^was founded by /.test(e.what), weight: 6, mood: "good", say: e => `People left ${e.what.replace(/^.* from /, "")} and started a village. They call it ${e.who}.` },
   lamps: { is: e => /^was settled again by /.test(e.what), weight: 6, mood: "good", say: e => `There are lamps in ${e.who} again.` },
-  met: { is: e => e.details.knows !== undefined && !e.details.took_in && !e.details.goods && !e.details.winner, weight: 5, mood: "good", once: true, say: e => `${e.who} found out there are people in ${e.details.knows}. They thought they were alone.` },
+  met: { is: e => e.details.knows !== undefined && !e.details.took_in && !e.details.winner && !/traders/.test(e.what), weight: 5, mood: "good", once: true, say: e => `${e.who} found out there are people in ${e.details.knows}. They thought they were alone.` },
 
   // between valleys
-  attack: { is: e => /^was attacked by the army from /.test(e.what), weight: 9, mood: "bad", say: e => e.details.surprised ? `The army from ${e.what.slice(30)} attacked ${e.who}, and ${e.who} thought the war was over.` : `The army from ${e.what.slice(30)} reached ${e.who}, and attacked.` },
-  army: { is: e => e.details.army !== undefined, weight: 9, mood: "bad", far: true, say: e => `An army left ${e.who} for ${e.what.replace(/^sent an army of .* to /, "")}.` },
+  attack: { is: e => /^was attacked by the army from /.test(e.what), weight: 9, mood: "bad", say: e => e.details.surprised ? `The army from ${e.what.slice(30)} attacked ${e.who}, and ${e.who} thought there was peace.` : `The army from ${e.what.slice(30)} reached ${e.who}, and attacked.` },
+  army: { is: e => e.details.army !== undefined, weight: 8, mood: "bad", far: true, say: e => `An army left ${e.who} for ${e.what.replace(/^sent an army of .* to /, "")}.` },
   missed: { is: e => e.details.missed === true, weight: 8, mood: "bad", say: e => `${e.who} sent word of the peace to its army, and it never got there.` },
-  turned: { is: e => e.details.army_of !== undefined, weight: 7, mood: "good", say: e => `The army from ${e.details.army_of} heard about the peace, and turned back.` },
+  turned: { is: e => /turned back$/.test(e.what), weight: 7, mood: "good", say: e => `The army from ${e.details.army_of} heard about the peace, and turned back.` },
   farPeace: { is: e => e.details.no_foe !== undefined, weight: 7, mood: "good", quiet: 20, with: e => e.what.slice(16), say: e => `${e.who} ${e.what}.` }, // the other side may hear years later
   traders: { is: e => e.details.goods !== undefined && /^sent traders to /.test(e.what), weight: 4, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
   leaving: { is: e => e.details.leaving !== undefined, weight: 6, mood: "bad", far: true, quiet: 20, say: e => `People are leaving ${e.who} for ${e.what.replace(/^.* leave for /, "")}.` },
-  arrived: { is: e => e.details.took_in !== undefined, weight: 5, mood: "good", quiet: 20, say: e => `${e.who} ${e.what}.` },
+  arrived: { is: e => /^took in /.test(e.what), weight: 5, mood: "good", quiet: 20, say: e => `${e.who} ${e.what}.` },
 };
 const MANY = 5; // this many deaths in one village in one year is news
 const AGAIN = 10; // unless the same thing killed people there less than this many years ago

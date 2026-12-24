@@ -1,11 +1,12 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log, one valley
 // at a time, and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "famine.py", "powers.py", "war.py", "planet.py", "letters.py", "news.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "famine.py", "powers.py", "war.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
 const GLUE = `
 import json
 from dataclasses import asdict
 import famine
+import journeys
 import planet
 import powers
 import villager
@@ -13,20 +14,23 @@ import villager
 log = []
 logs = {}  # the same log, one part for each valley
 mail = []
+trips = []
 
 def start(seed, acts):
-    global log, logs, mail
-    mail = []
-    log = villager.run(seed, json.loads(acts), mail=mail)[0]
+    global log, logs, mail, trips
+    mail, trips = [], []
+    log = villager.run(seed, json.loads(acts), mail=mail, trips=trips)[0]
     logs = planet.logs_by_valley(log)
 
 def valley_log(name):
     """One valley's events, and any event somewhere else that one of them can be traced back to."""
     found = {event.id: event for event in logs[name]}
     for event in logs[name]:
-        while event.caused_by is not None and event.caused_by not in found:
-            event = log[event.caused_by]
-            found[event.id] = event
+        # a custom from another valley also needs the event where it began
+        for step in [event.caused_by, event.details.get("began")]:
+            while step is not None and step not in found:
+                found[step] = log[step]
+                step = log[step].caused_by
     return json.dumps([vars(found[i]) for i in sorted(found)])
 
 def the_map():
@@ -36,6 +40,25 @@ def the_map():
         "distance": {one: {other: planet.distance(one, other) for other in planet.VALLEY_OF} for one in planet.VALLEY_OF},
     })
 
+def on_the_way():
+    """Everyone who goes from one valley to another, and how far along they are when they start and stop."""
+    found = []
+    for trip in trips:
+        details = log[trip.event].details
+        found.append({"kind": trip.kind, "event": trip.event, "from": trip.origin, "to": trip.to, "sent": trip.sent, "arrives": trip.arrives, "begins": trip.begins, "ends": trip.ends,
+                      "until": trip.until, "count": details.get("army") or details.get("leaving") or details.get("soldiers") or 1, "goods": details.get("goods"), "suitor": details.get("suitor"), "home": "home_from" in details or "marched" in details})
+    armies = {trip.event: trip for trip in trips}
+    for event in log:
+        if "called" in event.details:
+            # someone running after an army, twice as fast. They stop where they'd meet, or at the end of the road
+            army = armies[event.details["called"]]
+            valleys = planet.distance(army.origin, army.to)
+            runs = min(event.year - army.sent, valleys)
+            found.append({"kind": "messenger", "event": event.id, "from": army.origin, "to": army.to, "sent": event.year, "arrives": event.year + runs, "begins": 0, "ends": runs / valleys, "until": None, "count": 1, "goods": None, "suitor": None, "home": False})
+    return found
+
+NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up")
+
 def whole_planet():
     """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""
     alive = {name: [0] * (log[-1].year + 1) for name in planet.VALLEY_OF}
@@ -43,6 +66,7 @@ def whole_planet():
     now = dict.fromkeys(alive, 0)
     year = 0
     news = []
+    crossed = {event.caused_by for event in log if "sender" in event.details}  # everything that a letter or a traveler told another valley
     deaths = {}
     def fill(until):
         for name in alive:
@@ -57,16 +81,21 @@ def whole_planet():
                 now[home[event.who]] -= 1
             home[event.who] = event.place
             now[event.place] += 1
+        elif event.what.startswith("came home from "):
+            home[event.who] = event.place
+            now[event.place] += 1
+        elif event.what.startswith(journeys.AWAY):
+            now[home.pop(event.who)] -= 1
         elif event.what in villager.DEATHS:
             town = home.pop(event.who)
             now[town] -= 1
             deaths[town, event.year, event.what] = deaths.get((town, event.year, event.what), 0) + 1
-        if (event.who == "the planet" or "sender" in event.details or "to_village" in event.details or "answers" in event.details or "words" in event.details or "begging" in event.details or "before" in event.details
+        if (event.who == "the planet" or any(key in event.details for key in NEWS) or event.id in crossed
                 or event.what.startswith(("went to war", "laid down its weapons", "was founded", "was settled again"))):
             news.append(vars(event))
     fill(log[-1].year + 1)
-    letters = [{"from": letter.event.place, "to": letter.to, "sent": letter.event.year, "arrives": letter.arrives} for letter in mail]
-    return json.dumps({"alive": alive, "news": news, "letters": letters,
+    letters = [{"from": letter.event.place, "to": letter.to, "sent": letter.event.year, "arrives": letter.arrives} for letter in mail if letter.to in planet.VALLEY_OF]
+    return json.dumps({"alive": alive, "news": news, "letters": letters, "trips": on_the_way(),
                        "deaths": [{"town": town, "year": year, "how": how, "count": count} for (town, year, how), count in deaths.items()]})
 
 def strength(year):
