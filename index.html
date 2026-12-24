@@ -48,6 +48,7 @@
 <body>
 <header>
   <h1>Orrow</h1>
+  <a href="world.html">Painted world</a>
   <form id="seedForm">
     <label>Seed <input id="seed" type="number" step="1" min="0" max="4294967295" value="1" required></label>
     <button id="runButton" disabled>New village</button>
@@ -377,7 +378,11 @@ try {
   files.forEach((file, i) => python.FS.writeFile(file, sources[i]));
   python.runPython(GLUE);
   DEATHS = JSON.parse(python.runPython("json.dumps(villager.DEATHS)"));
+  // the painted page links here with ?seed=1604&acts=shake,rain
+  const asked = new URLSearchParams(location.search);
+  if (asked.has("seed")) $("seed").value = asked.get("seed");
   seed = $("seed").valueAsNumber;
+  acts = (asked.get("acts") || "").split(",").filter(Boolean);
   replay(0);
   $("runButton").disabled = false;
 } catch (error) {

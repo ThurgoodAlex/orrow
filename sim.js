@@ -1,0 +1,40 @@
+// The only part of the painted page that talks to Python. It asks villager.py for the log,
+// and for the villagers and villages as they were in a given year.
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const FILES = ["villager.py", "customs.py"];
+const GLUE = `
+import json
+from dataclasses import asdict
+import villager
+
+log = []
+
+def start(seed, acts):
+    global log
+    log = villager.run(seed, json.loads(acts))[0]
+    return json.dumps([asdict(event) for event in log])
+
+def world_in(year):
+    return json.dumps({"people": [asdict(p) for p in villager.rebuild(log, year)], "villages": [asdict(v) for v in villager.rebuild_villages(log, year)]})
+`;
+
+export async function loadSim() {
+  if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
+  const sources = await Promise.all(FILES.map(async name => {
+    const response = await fetch(name, { cache: "no-store" });
+    if (!response.ok) throw new Error(`${name} wasn't found (${response.status}).`);
+    return [name, await response.text()];
+  }));
+  const { loadPyodide } = await import(`${PYODIDE}pyodide.mjs`);
+  const python = await loadPyodide({ indexURL: PYODIDE });
+  python.setStdout({ batched: () => {} }); // run() prints thousands of lines nobody reads here
+  for (const [name, text] of sources) python.FS.writeFile(name, text);
+  python.runPython(GLUE);
+  const start = python.globals.get("start"), worldIn = python.globals.get("world_in");
+  return {
+    DEATHS: JSON.parse(python.runPython("json.dumps(villager.DEATHS)")),
+    ACTS: JSON.parse(python.runPython("json.dumps(villager.ACTS)")),
+    run: (seed, acts) => JSON.parse(start(seed, JSON.stringify(acts))),
+    worldIn: year => JSON.parse(worldIn(year)),
+  };
+}
