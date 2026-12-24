@@ -40,6 +40,9 @@
   #strip input::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--gold); }
   #marks { position: absolute; inset: 0 10px; pointer-events: none; }
   #marks i { position: absolute; top: 8px; width: 2px; height: 7px; margin-left: -1px; background: #f08aa0; }
+  #marks u { position: absolute; top: -4px; width: 2px; height: 22px; margin-left: -1px; background: var(--ink); text-indent: 7px; line-height: 14px; font-size: 14px; white-space: nowrap; text-decoration: none; color: var(--ink); }
+  #marks u.left { direction: rtl; } #marks u.up { top: -20px; height: 38px; }
+  #strip.ends { margin-top: 4px; } #strip.two { margin-top: 20px; }
   #marks b { position: absolute; top: 31px; width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; }
 
   .panel { position: fixed; background: var(--glass); backdrop-filter: blur(5px); border-radius: 14px; padding: 18px 20px; overflow: auto; overscroll-behavior: contain; }

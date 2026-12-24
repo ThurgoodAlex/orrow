@@ -324,6 +324,11 @@ function replay(year) {
   say(`Seed ${seed}: ${log.length} events over ${last} years.`);
 }
 
+// True once the log ends with as many deaths as people.
+function everyoneDied() {
+  return log.filter(event => event.what === "settled" || event.what === "was born").length === Object.keys(diedIn).length;
+}
+
 function drawActs() {
   const year = choosing * 10 + 1;
   const goingBack = choosing < acts.length;
@@ -331,6 +336,8 @@ function drawActs() {
   $("question").textContent = goingBack
     ? `You're back before year ${year}, when you chose ${ACT_NAMES[acts[choosing]]}. What do you do instead?` +
       (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
+    : everyoneDied()
+    ? `Nobody is left. Go back to an earlier act, or start a new village.`
     : `It's about to be year ${year}. What do you do? Ten years pass after you act.`;
   $("cancel").hidden = !goingBack;
   $("pastRow").hidden = acts.length === 0;

@@ -170,6 +170,7 @@ export class Painter {
     const [x0, y0] = [cam.x - W / 2 / cam.z - 24, cam.y - H / 2 / cam.z - 24], [x1, y1] = [cam.x + W / 2 / cam.z + 24, cam.y + H / 2 / cam.z + 24];
     const seen = (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
     const dry = scene.dry, dryAll = (dry[0] + dry[1]) / 2, dusk = scene.dusk || 0;
+    const wild = scene.towns.map(t => t.left === null ? 0 : smooth(t.left / 45)); // how far each empty village has grown over
 
     for (let j = 0; j < TOP / 11 + 5; j++) for (let i = -1; i < W / 20 + 1; i++) {
       const x = i * 20 + hash(i, j) * 17, y = j * 11 + hash(i, j + 30) * 8;
@@ -192,7 +193,7 @@ export class Painter {
         const wood = k.wood > .42 && k.h < .8;
         [r, G, b] = wood ? [64, 120, 98] : [124, 162, 94];
         [r, G, b] = mixC([r, G, b], wood ? [112, 116, 82] : [188, 158, 96], d * .75);
-        if (k.town < 170) [r, G, b] = mixC([r, G, b], [204, 170, 116], .5 * (1 - k.town / 170) + .06);
+        if (k.town < 170) [r, G, b] = mixC([r, G, b], [204, 170, 116], .5 * (1 - k.town / 170) + .06).map((v, i) => mix(v, [92, 142, 88][i], wild[k.side] * .6 * (1 - k.town / 170))); // grass takes back an empty village
         [r, G, b] = mixC([r, G, b], [120, 86, 134], smooth((k.h - .55) / .34));
         [r, G, b] = mixC([r, G, b], [238, 232, 247], smooth((k.h - 1.3) / .3));
         const s = k.slope;
@@ -221,8 +222,16 @@ export class Painter {
 
     const items = [];
     scene.towns.forEach((town, n) => { if (town.settled) this.field(g, n, town); });
+    this.saplings(scene).forEach(([x, y, z, i]) => items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, 0, dusk)]));
     for (const [x, y, z, i] of this.treeList()) items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, dry[x < this.river(y) ? 0 : 1], dusk)]);
-    for (const house of scene.houses) items.push([house.y, () => house.fallen === null ? this.house(g, house, scene) : this.rubble(g, house)]);
+    for (const house of scene.houses) {
+      const left = scene.towns[house.town].left, stands = 38 + hash(house.n, 21) * 45; // empty houses give way one by one
+      items.push([house.y, () => {
+        if (house.fallen !== null) this.rubble(g, house);
+        else if (left !== null && left > stands) this.rubble(g, { ...house, fallen: 12 + left - stands });
+        else { this.house(g, house, scene); if (left) this.overgrow(g, house, smooth(left / 40)); }
+      }]);
+    }
     for (const grave of scene.graves) items.push([grave.y, () => this.grave(g, grave)]);
     for (let i = 0; i < 7; i++) {
       const a = i / 7 * 6.283, x = this.stones[0] + Math.cos(a) * 34, y = this.stones[1] + Math.sin(a) * 19, z = this.ground(x, y), h = 17 + hash(i, 3) * 8;
@@ -276,7 +285,35 @@ export class Painter {
     dab(g, x - z * .52, y - z * 1.5, x - z * .3, y - z * 1.68, z * .2, shine);
   }
 
-  field(g, town, { harvest, alive }) {
+  // Trees that seed themselves in a village once nobody is there to clear them.
+  saplings(scene) {
+    const list = [];
+    scene.towns.forEach(({ left }, t) => {
+      if (left === null) return;
+      const [cx, cy] = this.towns[t];
+      for (let i = 0; i < 34; i++) {
+        const age = left - 8 - hash(i, 51 + t) * 55, a = i * 2.39996, d = 24 * Math.sqrt(i + 1), x = cx + Math.cos(a) * d * 1.15, y = cy + 40 + Math.sin(a) * d * .75;
+        if (age <= 0 || x < 12 || x > this.W - 12 || y < 14 || y > this.depth || Math.abs(x - this.river(y)) < 34 || this.nearGraves(x, y, 14)) continue;
+        if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 62 || scene.houses.some(h => Math.abs(h.x - x) < 24 && y > h.y - 8 && y - h.y < 34)) continue;
+        list.push([x, y, (.25 + .75 * smooth(age / 30)) * (.85 + hash(i, 14) * .6), i]);
+      }
+    });
+    return list;
+  }
+
+  // Holes in the roof first, then vines up the walls.
+  overgrow(g, { x, y, n, town }, u) {
+    const z = this.ground(x, y), s = this.size(y);
+    for (let i = 0; i < Math.round(5 * u); i++) { const a = x + (hash(i, n + 31) - .5) * 26 * s, b = z - (29 + hash(i, n + 32) * 7) * s; dab(g, a, b, a + 4 * s, b - 1.5 * s, 4 * s, "#2C2032"); }
+    for (let i = 0; i < Math.round(26 * u); i++) {
+      const a = x + (hash(i, n + 33) - .5) * 42 * s, b = z - hash(i, n + 34) ** 1.6 * (town ? 32 : 36) * s * u;
+      dab(g, a, b + 3 * s, a + 2 * s, b - 3 * s, 3.8 * s, ["#4E7A54", "#6B975E", "#8DAF68"][i % 3]);
+    }
+  }
+
+  field(g, town, { harvest, alive, left }) {
+    if (left !== null) harvest = "bad"; // nobody sows it
+    if (left > 30) return;
     const [cx, cy] = this.fields[town], rows = clamp(3 + Math.ceil(alive / 5), 3, 7), wide = this.wide ? 82 : 58;
     for (let r = 0; r < rows; r++) {
       const y = cy - rows * 5 + r * 11;
@@ -284,6 +321,7 @@ export class Painter {
         const x = cx - wide + i * wide / 7 + r * 5;
         if (Math.abs(x - this.river(y)) < 34 || x < 12 || x > this.W - 12) continue;
         const z = this.ground(x, y);
+        if (left !== null && hash(i + 40, r + town) < left / 30) { dab(g, x, z + 2, x + 3, z - 6, 3.4, ["#7FA866", "#A9BC6E", "#5E8A5A"][(i + r) % 3]); continue; } // weeds, then grass
         dab(g, x - 6, z + 2, x + 7, z, 5, r % 2 ? "#8A6450" : "#9C7456");
         if (harvest === "good") for (let j = 0; j < 2; j++) dab(g, x - 4 + j * 6, z + 1, x + j * 6 + hash(i, j) * 3, z - 5 - hash(i + r, j) * 5, 4.2, ["#E9BC54", "#F4D582", "#A9A84C"][(i + j) % 3]);
         else if (hash(i, r) > .55) dab(g, x, z, x + 2, z - 5, 1.8, "#C2A46A");

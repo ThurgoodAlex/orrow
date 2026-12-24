@@ -28,7 +28,8 @@ export class History {
     this.years = new Map();
     this.people = new Map();
     this.houses = new Map();
-    const next = [0, 0];
+    this.empties = []; // each time a village emptied: the last death, and the year someone lived there again
+    const next = [0, 0], left = [0, 0];
     const addHouse = (n, place, year) => {
       const town = TOWNS.indexOf(place);
       if (!this.houses.has(n)) this.houses.set(n, { n, town, slot: ++next[town], built: year, fell: null });
@@ -38,16 +39,25 @@ export class History {
       this.years.get(e.year).push(e);
       if (e.what === "settled" || e.what === "was born") {
         addHouse(e.details.house, e.place, e.year);
+        const home = TOWNS.indexOf(e.place), empty = this.empties.find(s => s.town === home && s.until === null);
+        if (empty) empty.until = e.year;
+        left[home]++;
         this.people.set(e.who, { name: e.who, from: e.year, born: e.year - e.details.age, town: TOWNS.indexOf(e.place), house: e.details.house, kind: e.details.kind, seed: this.people.size + 1, died: null, settled: e.what === "settled" });
       }
       if (e.what === "was built") addHouse(Number(e.who.slice(6)), e.place, e.year);
       if (e.what === "fell") this.houses.get(Number(e.who.slice(6))).fell = e;
-      if (deaths.includes(e.what)) this.people.get(e.who).died = e;
+      if (deaths.includes(e.what)) {
+        const person = this.people.get(e.who);
+        person.died = e;
+        if (--left[person.town] === 0) this.empties.push({ town: person.town, last: e, year: e.year, until: null });
+      }
     }
     this.last = log.length ? log[log.length - 1].year : 0;
     this.stories = this.findStories();
   }
 
+  // Who died last in a village that's empty this year, and when. Null if someone lives there.
+  emptied(town, year) { return this.empties.find(s => s.town === town && s.year <= year && (s.until === null || s.until > year)) || null; }
   inYear(year) { return this.years.get(year) || []; }
   because(event) { const chain = []; for (let id = event.caused_by; id !== null; id = this.log[id].caused_by) chain.push(this.log[id]); return chain; }
   effects(id) { return this.log.filter(e => e.caused_by === id); }
@@ -270,7 +280,13 @@ export class History {
     const all = this.inYear(year), has = test => all.filter(e => test.test(e.what)), act = all.find(e => e.who === "the planet"), fell = has(/^fell$/), dead = all.filter(e => this.DEATHS.includes(e.what)), raids = has(/^raided /);
     if (year === 0) return "Two villages settle on you, one on each side of the river. You barely feel them.";
     const living = new Set(this.stateAt(year).people.filter(p => p.status === "alive").map(p => p.village));
-    if (!living.size) return dead.length ? `${some(dead.map(e => e.who))} died, and then there was nobody. It's very quiet.` : pick(["Nobody walks on you now.", "Grass is growing through the floors.", "You still listen for footsteps."], year);
+    const ended = this.empties.filter(s => s.year === year);
+    if (ended.length) {
+      const { last } = ended.at(-1), who = short(last.who), town = TOWNS[this.people.get(last.who).town];
+      const how = { "died in the collapse": `You shook, and the house came down on ${who}`, "died in a raid": `${who} died in the raid`, "died of old age": `${who} died old`, starved: `${who} starved` }[last.what] || `${who} died`;
+      return living.size ? `${how}, the last one in ${town}. Nobody lives there now.` : `${how}. That was the last of them. Nobody lives on you now.`;
+    }
+    if (!living.size) return pick(["Nobody walks on you now.", "Grass is growing through the floors.", "You still listen for footsteps."], year);
     if (act?.what === "shook the ground") { const n = dead.filter(e => e.what === "died in the collapse").length; return `You shook. ${fell.length === 1 ? "A house" : `${count(fell.length)} houses`} came down, and ${died(n).toLowerCase()}.`; }
     if (raids.length) return `Torches crossed the river. ${raids[0].who} raided ${raids[0].what.slice(7)}, and ${died(dead.filter(e => e.what === "died in a raid").length).toLowerCase()}.`;
     if (act?.what === "sent rain") return pick(["You rained. They came outside and stood in it.", "You sent rain, and the fields went gold."], year);
@@ -283,8 +299,6 @@ export class History {
     if (starved.length) return `${some(starved.map(e => e.who))} starved. The fields were empty.`;
     if (custom) return `Something new in ${custom.place}: they ${custom.details.custom}.`;
     if (lost) return cap(this.phrase(lost)) + ".";
-    const gone = [...this.years.keys()].length && TOWNS.find(t => !living.has(t) && dead.some(e => e.place === t));
-    if (gone) return `The last lamp in ${gone} went out.`;
     const theft = has(/^stole food/)[0]; if (theft) return `${short(theft.who)} crossed the river at night and stole ${short(theft.details.from)}'s food.`;
     const trade = has(/^traded with/)[0]; if (trade) return `Sacks of food crossed the river to ${trade.what.slice(12)}.`;
     if (wedding) return `${some(wedding.details.hosts || [])} got married ${wedding.details.ways.where}. You can feel them dancing on you.`;
@@ -293,6 +307,9 @@ export class History {
     if (act?.what === "stayed silent" && song) return `${short(song.who)} sang to the stone, and you said nothing.`;
     if (act?.what === "stayed silent") return "You said nothing. They looked up anyway.";
     const fed = has(/^fed /); if (fed.length) return `A thin year. ${short(fed[0].who)} fed ${short(fed[0].details.to)}.`;
+    const gone = TOWNS.find(t => !living.has(t));
+    if (gone && year % 3 === 0) return `${gone} is still empty. ${year - this.emptied(TOWNS.indexOf(gone), year).year < 15 ? "The lamps are out." : "You're growing over it."}`;
+    if (gone) return all.some(e => e.who === "the weather" && e.place !== gone && e.what === "was bad") ? "Not much grew this year." : "Everything grew this year.";
     const bad = all.filter(e => e.who === "the weather" && e.what === "was bad").length;
     return bad === 2 ? pick(["A dry year. They dig into you for roots.", "Not much grew.", "The fields came up thin."], year) : bad ? pick(["One bank green, one bank brown.", "The rain fell on one side of the river."], year) : pick(["A good year. You can feel the crops growing.", "The barns are full. They sing at night.", "Everything grew."], year);
   }
