@@ -62,6 +62,7 @@
 <div id="village" hidden>
   <section id="act" aria-label="Your acts">
     <p id="question"></p>
+    <p id="famine" class="death" hidden></p>
     <div class="controls">
       <button type="button" data-act="rain">Send rain</button>
       <button type="button" data-act="shake">Shake</button>
@@ -91,6 +92,7 @@
   </div>
   <div class="hint">Red marks are years when someone died. The arrow keys move one year at a time.</div>
   <p id="now"></p>
+  <p id="warning" class="death" role="status"></p>
   <main>
     <section>
       <h2 id="eventsTitle">What happened</h2>
@@ -103,12 +105,14 @@
 </div>
 
 <script type="module">
+import { famineLine } from "./warning.js";
 // villager.py does all the simulating. This page only asks it for two things,
 // the log from run(seed, acts) and both villages from rebuild and rebuild_villages, and draws them.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const GLUE = `
 import json
 from dataclasses import asdict
+import famine
 import powers
 import villager
 
@@ -120,9 +124,11 @@ def start(seed, acts):
     return json.dumps([asdict(event) for event in log])
 
 def village_in(year):
+    people, villages = villager.rebuild(log, year), villager.rebuild_villages(log, year)
     return json.dumps({
-        "people": [asdict(person) for person in villager.rebuild(log, year)],
-        "villages": [asdict(village) for village in villager.rebuild_villages(log, year)],
+        "people": [asdict(person) for person in people],
+        "villages": [asdict(village) for village in villages],
+        "warnings": famine.warnings(people, villages),
         "strength": powers.strength_in(log, year),
     })
 `;
@@ -305,7 +311,7 @@ function drawEvents(year) {
 
 function draw() {
   const year = Number($("year").value);
-  const { people, villages } = JSON.parse(python.globals.get("village_in")(year));
+  const { people, villages, warnings } = JSON.parse(python.globals.get("village_in")(year));
   const [low, cutter, ninefold] = villages; // Ninefold isn't there until somebody starts it
   const show = village => drawVillage(village, villages.filter(other => other !== village), people, year);
   const river = el("div", "the river");
@@ -314,6 +320,8 @@ function draw() {
   $("land").replaceChildren(...(ninefold ? [show(ninefold)] : []), show(low), river, show(cutter));
   const alive = people.filter(p => p.status === "alive").length;
   $("now").textContent = `Year ${year}: ${alive} alive`;
+  // the act box already says it for the year you're choosing in
+  $("warning").textContent = year === choosing * 10 ? "" : famineLine(warnings);
   $("year").setAttribute("aria-valuetext", `Year ${year}, ${alive} alive`);
   drawEvents(year);
 }
@@ -366,6 +374,8 @@ function drawActs() {
     ? `You're back before year ${year}, when you chose ${actName(acts[choosing])}. What do you do instead?` +
       (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
     : `It's about to be year ${year}. What do you do? Ten years pass after you act.`;
+  $("famine").textContent = famineLine(before.warnings);
+  $("famine").hidden = !before.warnings.length;
   $("strength").textContent = `Strength: ${before.strength} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind, cost]) => `${cost} for ${ACT_NAMES[kind]}`).join(", ")}. Silence brings it back.${tookStrength(choosing * 10)}`;
   for (const button of document.querySelectorAll("[data-act]")) {
     const kind = button.dataset.act;
@@ -478,7 +488,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py", "ages.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py", "ages.py", "famine.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);

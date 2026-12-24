@@ -4,6 +4,7 @@ from itertools import combinations, permutations
 import ages
 import beliefs
 import customs
+import famine
 import powers
 import settling
 import silver
@@ -95,6 +96,7 @@ class Village:
     age: str = ages.STONE  # what they make their tools out of
     age_since: int | None = None
     woods: int = ages.MOST_WOODS  # how much of the forest around them is left
+    begging: int | None = None  # the event where they ran low on food, until they have enough again
 
 @dataclass
 class Event:
@@ -233,6 +235,8 @@ def rebuild_villages(log, until=None):
             village.age_since = event.id
         village.woods = event.details.get("woods", village.woods)
         village.need += event.details.get("need", 0)
+        if "begging" in event.details:
+            village.begging = event.id if event.details["begging"] else None
         if "habit" in event.details:
             village.habit = event.details["habit"]
             village.habit_since = event.id if village.habit is not None else None
@@ -885,6 +889,13 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         homes = {village.name: living_in(village.name) for village in villages}
         for village in villages:
             ages.live_through(village, villages, homes, act_event if acting else None, year, age_rng, log, add, change)
+
+        # the villages that are running out of food. One that was founded this year has had no harvest yet
+        for village in villages:
+            if village.name in weathers:
+                cause = hunger.get(village.name, weathers[village.name])
+                famine.beg(village, living_in(village.name), cause.id, year, add)
+
         if year % 10 == 0:
             prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
 

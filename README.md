@@ -20,6 +20,7 @@ The full spec is the [Orrow world guide](https://claude.ai/artifact/QEpKPhCFHfXd
 - `paint.js` paints the valley and the old paintings underneath.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
+- `warning.js` words the warning when a village is running out of food. `famine.py` decides when.
 - `world.js` ties them together: the opening, acting, looking back.
 
 It only reads the log, so it can't change history.
