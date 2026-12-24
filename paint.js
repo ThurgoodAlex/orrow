@@ -24,6 +24,8 @@ const lamp = (g, x, y, r, a = 1) => { disc(g, x, y, r * 4.5, `rgba(255,206,110,$
 const CLOTHES = ["#B8506A", "#3F8A9A", "#D8963F", "#6A5A9A", "#5E8A5A", "#C46A4A", "#4A6A9A", "#A8788A"];
 export const LOW_TANSY = "Low Tansy";
 
+const STRIDE = 3; // how far each foot swings
+
 export class Painter {
   constructor(canvas) {
     this.canvas = canvas;
@@ -349,10 +351,11 @@ export class Painter {
   }
 
   // --- people ---
-  person(g, x, z, s, look, step = 0) {
-    const { cloth, age = 30, hungry, kind } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), bob = Math.abs(Math.sin(step)) * 1.5 * k, leg = Math.sin(step) * 3 * k, bend = hungry || age > 62 ? 2.6 * k : .4 * k;
+  // step is how far through a stride they are, gait is 0 standing still to 1 walking, hop is for dancing.
+  person(g, x, z, s, look, { step = 0, gait = 0, hop = 0 } = {}) {
+    const { cloth, age = 30, hungry, kind } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || age > 62 ? 2.6 * k : .4 * k;
     oval(g, x, z + 1, 6 * k, 2 * k, "rgba(30,16,40,.35)");
-    dab(g, x, z - 7 * k - bob, x - leg, z, 2.5 * k, "#33283E"); dab(g, x, z - 7 * k - bob, x + leg, z, 2.5 * k, "#33283E");
+    dab(g, x, z - 7 * k - bob, x - leg, z - (Math.max(0, -swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E"); dab(g, x, z - 7 * k - bob, x + leg, z - (Math.max(0, swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E");
     dab(g, x, z - 7 * k - bob, x + bend, z - 14.5 * k - bob, 5.6 * k, cloth);
     dab(g, x - 1.7 * k, z - 7 * k - bob, x - 1.7 * k + bend, z - 14 * k - bob, 1.4 * k, "rgba(255,236,206,.45)");
     disc(g, x + bend * 1.3, z - 19 * k - bob, 3.1 * k, "#E8B894");
@@ -367,7 +370,9 @@ export class Painter {
     let x = home.x + (p.spot - 1.5) * 15 + u * 20, y = home.y + 13 + (p.spot % 2) * 8 + v * 5;
     const away = this.river(y) - x;
     if (Math.abs(away) < 26) x = this.river(y) - Math.sign(away || 1) * 26;
-    return { x, y, z: this.ground(x, y), step: t * pace * 26 * Math.abs(Math.cos(t * pace + a)), s: this.size(y) * 1.05 };
+    // The stride follows the ground they cover, so a planted foot stays put, and they stand still at each end.
+    const size = this.size(home.y) * 1.05 * (.5 + .5 * Math.min(p.age ?? 30, 16) / 16), step = (x - home.x) * Math.PI / (2 * STRIDE * size);
+    return { x, y, z: this.ground(x, y), step, gait: smooth(clamp(Math.abs(Math.cos(t * pace + a)) * 2.5, 0, 1)), s: this.size(y) * 1.05 };
   }
 
   // --- the moving part, drawn every frame ---
@@ -399,7 +404,7 @@ export class Painter {
     this.targets = [];
     const crowd = scene.people.map(p => ({ p, at: p.at || this.whereIs(p, t) })).sort((a, b) => a.at.y - b.at.y);
     for (const { p, at } of crowd) {
-      this.person(g, at.x, at.z, at.s, p, fx.still ? 0 : at.step);
+      this.person(g, at.x, at.z, at.s, p, fx.still ? {} : at);
       if (p.name === scene.chosen) { g.strokeStyle = "#FFD27A"; g.lineWidth = 2; g.beginPath(); g.ellipse(at.x, at.z + 1, 11, 4.5, 0, 0, 7); g.stroke(); }
       this.targets.push({ type: "person", name: p.name, x: at.x, y: at.z - 10 * at.s, r: 13 });
     }

@@ -403,7 +403,7 @@ function tick(dt) {
   if (opening) {
     if (opening.auto && opening.step === "stamp") opening.stamp += dt;
     if (opening.step === "lamps" || opening.step === "vows" || opening.step === "stamp") fx.lamps = { x: opening.x, y: opening.y, lit: opening.lit, of: opening.of };
-    if (opening.step === "stamp") { fx.quake = calm ? 0 : clamp(opening.stamp / 1.8, 0, 1) * .5; if (opening.stamp > 1.8) { if (touch) touch.done = true; fx.hold = null; collapse(); } for (const p of scene.people) if (p.home) { p.at.x = p.home[0] + Math.sin(clock * 3 + p.seed) * 3; p.at.step = clock * 9 + p.seed; } }
+    if (opening.step === "stamp") { fx.quake = calm ? 0 : clamp(opening.stamp / 1.8, 0, 1) * .5; if (opening.stamp > 1.8) { if (touch) touch.done = true; fx.hold = null; collapse(); } for (const p of scene.people) if (p.home) { p.at.x = p.home[0] + Math.sin(clock * 3 + p.seed) * 3; p.at.hop = Math.sin(clock * 5 + p.seed) ** 2 * 2; } }
     if (opening.step === "fall") { const u = clock - opening.at; fx.u = u / 2.4; fx.quake = calm ? 0 : clamp(2.4 - u, 0, 1); fx.dark = clamp((u - .7) / 1.6, 0, 1); if (u > 1.2) fx.lamps = null; if (u > 2.8) afterFall(); }
     if (opening?.step === "rise") { fx.dark = clamp(1 - (clock - opening.at) / 2.2, 0, 1); fx.quake = 0; }
   } else if (scene.party) fx.lamps = { ...scene.party, lit: 7, of: 7 }; else fx.lamps = null;
