@@ -1,7 +1,7 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log,
 // and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py"];
 const GLUE = `
 import json
 from dataclasses import asdict

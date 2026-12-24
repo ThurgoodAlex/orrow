@@ -80,7 +80,7 @@ export class History {
       if (e.what === "fell") {
         const dead = this.effects(e.id).filter(x => DEATHS.includes(x.what)).map(x => x.who), n = Number(e.who.slice(6));
         found.push({ id: `fall${e.id}`, kind: "fall", event: e, year: e.year, town, at: { house: n }, who: dead, house: n, weight: 6 + dead.length, mark: null,
-          title: `Where ${e.who} stood`, truth: `Year ${e.year}. You shook, and ${e.who} came down on ${some(dead, 5)}.` });
+          title: `Where ${e.who} stood`, truth: `Year ${e.year}. You shook, and ${e.who} came down${dead.length ? ` on ${some(dead, 5)}` : ". Everyone who lived there was outside"}.` });
       }
       if (/^raided /.test(e.what)) {
         const victim = e.what.slice(7), to = TOWNS.indexOf(victim), dead = this.effects(e.id).filter(x => DEATHS.includes(x.what)), chain = this.because(e);
@@ -178,7 +178,7 @@ export class History {
     const tally = {};
     for (const p of living) tally[p.belief] = (tally[p.belief] || 0) + 1;
     const mood = Object.entries(tally).sort((a, b) => b[1] - a[1])[0][0], witnesses = living.filter(p => this.people.get(p.name).from <= story.year).length;
-    if (story.kind === "fall") return witnesses === 0 ? "There's always been a mound there." : { cruel: "The ground hates us. It chose that house.", kind: "That roof was always rotten.", forgetful: "Nobody was holding it up anymore.", unsure: "The ground moved. Nobody knows why." }[mood];
+    if (story.kind === "fall") return witnesses === 0 ? "There's always been a mound there." : { cruel: "The ground hates us. It chose that house.", kind: "That roof was always rotten.", forgetful: "Nobody was holding it up anymore.", unsure: "The ground moved. Nobody knows why.", "a rock": "Ground moves sometimes. It doesn't mean anything." }[mood];
     if (story.kind === "door" || story.kind === "hunger") return story.mourners || mood === "forgetful" ? "The planet forgot us that year." : mood === "cruel" ? "The planet took the harvest." : "There wasn't enough to go around. It was nobody's fault.";
     if (story.alone) return `${short(story.event.who)} was never careful with food.`;
     if (story.trade) return "We've always looked after each other.";
@@ -270,7 +270,7 @@ export class History {
     const loves = spouse && state.people.find(p => p.name === spouse)?.status === "alive" ? `${short(spouse)}${home.length > 1 ? ", and everyone else at home" : ""}` : home.length ? some(home) : gifts.length ? `${short(gifts.at(-1).who)}, who fed me once` : "Nobody's left at home";
     const raided = this.log.some(e => e.year <= year && e.year >= me.from && e.what === `raided ${TOWNS[me.town]}`);
     const fears = raided ? `Torches on the river` : now.belief === "cruel" ? "The ground" : now.food < 2 ? "An empty bowl" : now.belief === "forgetful" ? "Calling out and hearing nothing" : year - me.born > 60 ? "Being forgotten" : "A bad harvest";
-    const thinks = { cruel: "You're cruel.", kind: "You're kind.", forgetful: "You've forgotten us.", unsure: "They aren't sure you're anything at all." }[now.belief] || `You're ${now.belief}.`;
+    const thinks = { cruel: "You're cruel.", kind: "You're kind.", forgetful: "You've forgotten us.", unsure: "They aren't sure you're anything at all.", "a rock": "You're only a rock." }[now.belief] || `You're ${now.belief}.`;
     const end = me.died && me.died.year <= year ? `${cap(me.died.what)} in year ${me.died.year}, aged ${now.age}.` : "";
     return { name: short(name), where: `${TOWNS[me.town]}, house ${me.house}`, age: now.age, alive, end, came: me.settled ? "One of the first" : `Born in year ${me.born}`, loves, fears, thinks, entries: kept.length ? kept : [{ year, text: year - me.born < 5 ? "(Too young to write. There's a drawing of a duck.)" : quiet }] };
   }
@@ -287,31 +287,67 @@ export class History {
       return living.size ? `${how}, the last one in ${town}. Nobody lives there now.` : `${how}. That was the last of them. Nobody lives on you now.`;
     }
     if (!living.size) return pick(["Nobody walks on you now.", "Grass is growing through the floors.", "You still listen for footsteps."], year);
-    if (act?.what === "shook the ground") { const n = dead.filter(e => e.what === "died in the collapse").length; return `You shook. ${fell.length === 1 ? "A house" : `${count(fell.length)} houses`} came down, and ${died(n).toLowerCase()}.`; }
+    // what a whole village starts doing because of what it believes about you
+    const habit = all.find(e => e.details.habit), towns = habit && all.filter(e => e.details.habit === habit.details.habit).map(e => e.place).join(" and ");
+    const change = habit && { "sleep outdoors": `They're afraid of you in ${towns}. They sleep outdoors now, away from their roofs.`, "keep small stores": `They trust you in ${towns}. They've stopped saving much food, because you'll provide.`, "look after their own": `They think you've forgotten them in ${towns}. Each house keeps its food to itself now.`, "dig wells": `They've decided you're only a rock in ${towns}. They dig wells and don't look up.` }[habit.details.habit];
+    if (act?.what === "shook the ground") { const out = has(/^was (outside|asleep outdoors) when/), n = dead.filter(e => e.what === "died in the collapse").length; return `You shook. ${fell.length === 1 ? "A house" : `${count(fell.length)} houses`} came down, and ${died(n).toLowerCase()}.${out.length ? ` ${some(out.map(e => e.who))} ${out.length > 1 ? "were" : "was"} outside.` : ""}${change ? ` ${change}` : ""}`; }
     if (raids.length) return `Torches crossed the river. ${raids[0].who} raided ${raids[0].what.slice(7)}, and ${died(dead.filter(e => e.what === "died in a raid").length).toLowerCase()}.`;
-    if (act?.what === "sent rain") return pick(["You rained. They came outside and stood in it.", "You sent rain, and the fields went gold."], year);
-    if (act?.what === "lifted the stone") return has(/^sang to the stone/).length ? "They sang to the stone, and you lifted it. Nobody breathed." : "You lifted the stone. Nobody was there to see it.";
+    if (act?.what === "sent rain") return change ? `You rained. ${change}` : has(/only weather$/).length ? "You rained. They said it was only weather." : pick(["You rained. They came outside and stood in it.", "You sent rain, and the fields went gold."], year);
+    if (act?.what === "lifted the stone") {
+      const lifted = has(/^sang to the stone/).length ? "They sang to the stone, and you lifted it. Nobody breathed." : has(/^was afraid of the stone/).length ? "Nobody asked, and you lifted the stone. It scared them." : "You lifted the stone. Nobody had asked you to.";
+      return change ? `${lifted} ${change}` : lifted;
+    }
+    if (change) return act ? `You said nothing. ${change}` : change;
     const crossed = has(/^crossed the river/)[0];
     if (crossed) return `${short(crossed.who)} waded across the river and found people on the other side.`;
-    const wedding = all.find(e => e.details.occasion === "marry" && e.details.hosts), custom = all.find(e => e.details.began === e.id && e.details.topic !== "sing"), lost = all.find(e => e.details.lost), song = has(/^sang to the stone/)[0];
+    const custom = all.find(e => e.details.began === e.id && e.details.topic !== "sing"), lost = all.find(e => e.details.lost), song = has(/^sang to the stone/)[0];
     const starved = has(/^starved$/), refused = starved.find(e => /^refused/.test(this.log[e.caused_by]?.what || ""));
     if (refused) return `${short(this.log[refused.caused_by].who)} kept the door shut, and ${some(starved.map(e => e.who))} starved.`;
     if (starved.length) return `${some(starved.map(e => e.who))} starved. The fields were empty.`;
     if (custom) return `Something new in ${custom.place}: they ${custom.details.custom}.`;
     if (lost) return cap(this.phrase(lost)) + ".";
+    const offended = has(/^was offended by how/)[0]; if (offended) return `${offended.who} ${offended.what}. They'd never do it that way.`;
     const theft = has(/^stole food/)[0]; if (theft) return `${short(theft.who)} crossed the river at night and stole ${short(theft.details.from)}'s food.`;
-    const trade = has(/^traded with/)[0]; if (trade) return `Sacks of food crossed the river to ${trade.what.slice(12)}.`;
-    if (wedding) return `${some(wedding.details.hosts || [])} got married ${wedding.details.ways.where}. You can feel them dancing on you.`;
-    const born = has(/^was born$/); if (born.length) return pick([`${some(born.map(e => e.who))} ${born.length > 1 ? "were" : "was"} born. More people to carry.`, `${some(born.map(e => e.who))} ${born.length > 1 ? "were" : "was"} born. Soon you'll feel new footsteps.`], year);
-    const old = has(/^died of old age$/); if (old.length) return `${some(old.map(e => e.who))} died old. You'll miss their footsteps.`;
-    if (act?.what === "stayed silent" && song) return `${short(song.who)} sang to the stone, and you said nothing.`;
-    if (act?.what === "stayed silent") return "You said nothing. They looked up anyway.";
-    const fed = has(/^fed /); if (fed.length) return `A thin year. ${short(fed[0].who)} fed ${short(fed[0].details.to)}.`;
+    if (act?.what === "stayed silent") return song ? `${short(song.who)} sang to the stone, and you said nothing.` : "You said nothing. They looked up anyway.";
     const gone = TOWNS.find(t => !living.has(t));
     if (gone && year % 3 === 0) return `${gone} is still empty. ${year - this.emptied(TOWNS.indexOf(gone), year).year < 15 ? "The lamps are out." : "You're growing over it."}`;
-    if (gone) return all.some(e => e.who === "the weather" && e.place !== gone && e.what === "was bad") ? "Not much grew this year." : "Everything grew this year.";
-    const bad = all.filter(e => e.who === "the weather" && e.what === "was bad").length;
-    return bad === 2 ? pick(["A dry year. They dig into you for roots.", "Not much grew.", "The fields came up thin."], year) : bad ? pick(["One bank green, one bank brown.", "The rain fell on one side of the river."], year) : pick(["A good year. You can feel the crops growing.", "The barns are full. They sing at night.", "Everything grew."], year);
+    return this.everyday(year).text;
+  }
+
+  // An ordinary year has a wedding, a birth and a harvest all at once. Say whichever of them
+  // hasn't come up for longest, so two years in a row never read the same.
+  everyday(year) {
+    this.said ||= new Map([[0, { kind: "", at: {} }]]);
+    for (let y = 1; y <= year; y++) if (!this.said.has(y)) {
+      const at = this.said.get(y - 1).at, options = this.everydayThings(y);
+      const best = options.reduce((a, b) => (at[b.kind] ?? -99) < (at[a.kind] ?? -99) ? b : a);
+      this.said.set(y, { ...best, at: { ...at, [best.kind]: y } });
+    }
+    return this.said.get(year);
+  }
+
+  everydayThings(year) {
+    const all = this.inYear(year), has = test => all.filter(e => test.test(e.what)), found = [];
+    const add = (kind, event, ...ways) => { if (event) found.push({ kind, text: pick(ways, year + (event.id || 0)) }); };
+    const were = events => events.length > 1 ? "were" : "was";
+    const occasion = name => all.find(e => e.details.occasion === name && e.details.hosts);
+    const trade = has(/^traded with/)[0], wedding = occasion("marry"), born = has(/^was born$/), old = has(/^died of old age$/), fed = has(/^fed /), feast = occasion("feast"), burial = occasion("bury the dead");
+    const heard = has(/^heard from/)[0], learned = has(/^was taught to/)[0], moved = has(/^liked how/)[0];
+    add("trade", trade, `Sacks of food crossed the river to ${trade?.what.slice(12)}.`);
+    add("liked", moved, `${moved?.who} ${moved?.what}. They do it the same way.`);
+    if (wedding) { const { where, when, how } = wedding.details.ways, pair = some(wedding.details.hosts); add("wedding", wedding, `${pair} got married ${where}. You can feel them dancing on you.`, `${pair} got married ${when}, ${how}.`, `${pair} got married ${where}, ${how}.`); }
+    if (heard) add("heard", heard, `${short(heard.who)} is ten, and ${short(heard.details.teacher)} explained you: ${{ cruel: "you're cruel", kind: "you're kind", forgetful: "you've forgotten them", "a rock": "you're a rock" }[heard.details.belief]}.`);
+    if (learned) add("learned", learned, `${short(learned.details.teacher)} taught ${short(learned.who)} to ${learned.details.custom}.`);
+    add("born", born[0], `${some(born.map(e => e.who))} ${were(born)} born. More people to carry.`, `${some(born.map(e => e.who))} ${were(born)} born. Soon you'll feel new footsteps.`);
+    add("old", old[0], `${some(old.map(e => e.who))} died old. You'll miss their footsteps.`);
+    if (burial) add("burial", burial, `${short(burial.who)} ${burial.what.replace(/ of year \d+/g, "").replace(/[A-Z]\w*(?: and [A-Z]\w*){3,}/g, "their dead")}.`);
+    if (feast) add("feast", feast, `They feasted ${feast.details.ways.where} in ${feast.place}, ${feast.details.ways.how}.`);
+    if (fed[0]) add("fed", fed[0], `A thin year. ${short(fed[0].who)} fed ${short(fed[0].details.to)}.`);
+    const harvests = all.filter(e => e.who === "the weather"), bad = harvests.filter(e => e.what === "was bad").length;
+    if (bad === harvests.length) add("weather", {}, "A dry year. They dig into you for roots.", "Not much grew.", "The fields came up thin.");
+    else if (bad) add("weather", {}, "One bank green, one bank brown.", "The rain fell on one side of the river.");
+    else add("weather", {}, "A good year. You can feel the crops growing.", "The barns are full. They sing at night.", "Everything grew.");
+    return found;
   }
 
   scenesOf(year) { // what to animate as this year goes by

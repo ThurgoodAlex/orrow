@@ -9,6 +9,7 @@ import random
 import sys
 from multiprocessing import Pool
 
+import beliefs
 import villager
 
 
@@ -30,15 +31,73 @@ def check_acts(log, acts):
     if logged != [(i * 10 + 1, villager.ACTS[act]) for i, act in enumerate(acts)]:
         problems.append("the acts in the log aren't the ones that were played")
     for event in log:
-        if "belief" in event.details and log[event.caused_by].who != "the planet":
-            problems.append(f"Year {event.year}: {event.who} changed belief without an act")
+        if "belief" in event.details:
+            step = event
+            while step.caused_by is not None and step.who != "the planet":
+                step = log[step.caused_by]
+            if step.who != "the planet":
+                problems.append(f"Year {event.year}: {event.who} changed belief without an act")
         if event.caused_by is not None and log[event.caused_by].what == "sent rain" and event.who == "the weather" and event.what != "was good":
             problems.append(f"Year {event.year}: it rained but the harvest was bad")
     return problems
 
 
-def check_houses(log):
-    """A shake brings down one house in each village, and exactly the people living in it die."""
+def good_reason(escape, log):
+    """They were at an occasion this year that wasn't indoors, or their village sleeps outdoors."""
+    cause = log[escape.caused_by]
+    if "ways" in cause.details:
+        return cause.year == escape.year and cause.details["ways"].get("where") != "indoors"
+    return cause.details.get("habit") == "sleep outdoors" and cause.place == escape.place
+
+
+def check_habits(log):
+    """A village's habit starts when most of it agrees, and people really do live by it."""
+    problems = []
+    habits = {}  # what each village does now
+    homes = {}   # village and house
+    belief = {}  # what everyone alive believes
+    food = {}
+    for event in log:
+        details = event.details
+        habit = habits.get(event.place)
+        wrong = None
+        if event.what == "settled" or event.what == "was born":
+            homes[event.who] = (event.place, details["house"])
+            belief[event.who] = "unsure"
+            food[event.who] = details["food"]
+        elif event.who in homes:
+            if "house" in details and event.what.startswith("moved to house"):
+                homes[event.who] = (event.place, details["house"])
+            belief[event.who] = details.get("belief", belief[event.who])
+            food[event.who] += details.get("food", 0)
+            other = details.get("to") or details.get("from")
+            if other is not None:
+                food[other] -= details.get("food", 0)
+            if event.what == "gathered food" and log[event.caused_by].what == "was bad":
+                if not beliefs.WORST_HARVEST.get(habit, 2) <= details["food"] <= 6:
+                    wrong = "gathered the wrong amount for their habit"
+            if event.what == "lost food to rot" and food[event.who] != beliefs.STORES.get(habit, beliefs.MOST_FOOD):
+                wrong = "stored the wrong amount for their habit"
+            if event.what.startswith("fed ") and habit == "look after their own" and homes[event.who] != homes[other]:
+                wrong = "fed someone outside their own house"
+            if event.what.startswith("refused to feed") and habit == "keep small stores":
+                wrong = "refused to share in a village that shares everything"
+        if "habit" in details:
+            here = [name for name, home in homes.items() if home[0] == event.place]
+            if details["habit"] is not None:
+                reason = next(b for b, h in beliefs.HABITS.items() if h == details["habit"])
+                if sum(belief[name] == reason for name in here) <= len(here) / 2:
+                    wrong = "took up a habit that most of them have no reason for"
+            habits[event.place] = details["habit"]
+        if event.what in villager.DEATHS:
+            homes.pop(event.who)
+        if wrong:
+            problems.append(f"Year {event.year}: {event.who} {wrong}")
+    return problems
+
+
+def check_houses(log, people):
+    """A shake brings down one house in each village, and everyone living in it either dies or has a reason to be outside."""
     problems = []
     homes = {}  # everyone alive, and the (village, house) they live in
     fallen = set()
@@ -55,11 +114,20 @@ def check_houses(log):
         elif event.what == "fell":
             lived_there = [name for name, home in homes.items() if (event.place, event.who) == (home[0], f"house {home[1]}")]
             died = [e.who for e in log if e.caused_by == event.id and e.what in villager.DEATHS]
-            if not died or died != lived_there:
+            escaped = [e for e in log if e.year == event.year and e.what.endswith(f"when {event.who} fell")]
+            if not lived_there or sorted(died + [e.who for e in escaped]) != sorted(lived_there) or not all(good_reason(e, log) for e in escaped):
                 problems.append(f"Year {event.year}: {event.who} fell on the wrong people")
             fallen.update(homes[name] for name in lived_there)
+        elif event.what.startswith("moved to house"):
+            home = (event.place, event.details["house"])
+            if home in fallen or list(homes.values()).count(home) > 3:
+                problems.append(f"Year {event.year}: {event.who} moved into a house with no room")
+            homes[event.who] = home
         elif event.what in villager.DEATHS:
             homes.pop(event.who, None)
+    for person in people:
+        if person.status == "alive" and homes[person.name] in fallen:
+            problems.append(f"{person.name} lives in a house that fell")
     return problems
 
 
@@ -146,7 +214,7 @@ def check_customs(log):
 def check_seed(seed):
     acts = pick_acts(seed)
     log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log) + check_villages(log) + check_customs(log)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):
