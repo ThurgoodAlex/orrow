@@ -23,109 +23,125 @@ class Event:
     what: str
     caused_by: int | None = None
 
-rng = random.Random(1)
+class Random:
+    def __init__(self, seed):
+        self.state = seed
+        for i in range(10):
+            self.next()
+    def next(self):
+        self.state = (self.state * 1664525 + 1013904223) % 2**32
+        return self.state / 2**32
+    def randint(self, a, b):
+        return a + int(self.next() * (b - a + 1))
+    def choice(self, items):
+        return items[int(self.next() * len(items))]
 
-names = ["Tamsin", "Toby", "Wren", "Rory", "Milo", "Luna", "Jasper", "Ivy", "Finn", "Eloise", "Dahlia", "Caspian", "Aurora", "Bram", "Celeste", "Dorian", "Elara", "Felix", "Gideon", "Hazel"]
-people = []
-for name in names:
-    people.append(Person(name, rng.randint(18, 50), rng.randint(3, 10), kind=rng.choice([True, False])))
+def run(seed):
+    rng = Random(seed)
 
-log = []
-shake_years = [4]
+    names = ["Tamsin", "Toby", "Wren", "Rory", "Milo", "Luna", "Jasper", "Ivy", "Finn", "Eloise", "Dahlia", "Caspian", "Aurora", "Bram", "Celeste", "Dorian", "Elara", "Felix", "Gideon", "Hazel"]
+    people = []
+    for name in names:
+        people.append(Person(name, rng.randint(18, 50), rng.randint(3, 10), kind=rng.choice([True, False])))
 
-def show(event):
-    if event.caused_by is None:
-        print(f"Year {event.year}: {event.who} {event.what}")
-    else:
-        cause = log[event.caused_by]
-        print(f"Year {event.year}: {event.who} {event.what}, because {cause.who} {cause.what}")
+    log = []
+    shake_years = [4]
 
-for year in range(1, 101):
-    alive = [person for person in people if person.status == "alive"]
-    weather = rng.choices(["good", "bad"], weights=[1, 2])[0]
-    weather_choice = Event(id = len(log), year = year, place = "Low Tansy", who = "the weather", what = f"was {weather}")
-    log.append(weather_choice)
-    if weather == "good" and 0 < len(alive) < 20:
-        baby = Person(f"{rng.choice(names)} of year {year}", 0, 5, kind=rng.choice([True, False]))
-        people.append(baby)
-        log.append(Event(id = len(log), year = year, place = "Low Tansy", who = baby.name, what = "was born", caused_by = weather_choice.id))
-    if year in shake_years:
-        shake = Event(id = len(log), year = year, place = "Low Tansy", who = "the planet", what = "shook the ground")
-        log.append(shake)
-
-    for person in alive:
-        # age
-        person.age += 1
-
-        # gather
-        if weather == "good":
-            person.food += 10
-            person.last_refusal = person.last_gift = person.last_shake = None
+    def show(event):
+        if event.caused_by is None:
+            print(f"Year {event.year}: {event.who} {event.what}")
         else:
-            person.food += rng.randint(2, 6)
+            cause = log[event.caused_by]
+            print(f"Year {event.year}: {event.who} {event.what}, because {cause.who} {cause.what}")
 
-        # shake
+    for year in range(1, 101):
+        alive = [person for person in people if person.status == "alive"]
+        weather = rng.choice(["good", "bad", "bad"])
+        weather_choice = Event(id = len(log), year = year, place = "Low Tansy", who = "the weather", what = f"was {weather}")
+        log.append(weather_choice)
+        if weather == "good" and 0 < len(alive) < 20:
+            baby = Person(f"{rng.choice(names)} of year {year}", 0, 5, kind=rng.choice([True, False]))
+            people.append(baby)
+            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = baby.name, what = "was born", caused_by = weather_choice.id))
         if year in shake_years:
-            person.food -= 3
-            person.belief = "cruel"
-            loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = shake.id)
-            log.append(loss)
-            person.last_shake = loss.id
-            person.memories.append(loss.id)
+            shake = Event(id = len(log), year = year, place = "Low Tansy", who = "the planet", what = "shook the ground")
+            log.append(shake)
 
-        # eat
-        person.food -= 5
-        person.food = min(person.food, 10)
-        print(f"Year {year} ({weather}): {person.name} is {person.age}, food {person.food}, thinks you are {person.belief}, memories {[log[m].what for m in person.memories]}")
+        for person in alive:
+            # age
+            person.age += 1
 
-    # share
-    for person in alive:
-        if person.food < 0:
-            needed = -person.food
-            for neighbor in alive:
-                if neighbor.food >= needed and neighbor.kind:
-                    neighbor.food -= needed
-                    person.food += needed
-                    gift = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"fed {person.name}", caused_by = weather_choice.id)
-                    log.append(gift)
-                    neighbor.last_gift = gift.id
-                    neighbor.memories.append(gift.id)
-                    break
-                elif neighbor.food >= needed:
-                    refusal = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"refused to feed {person.name}", caused_by = weather_choice.id)
-                    log.append(refusal)
-                    person.last_refusal = refusal.id
-                    person.memories.append(refusal.id)
-
-    # check
-    for person in alive:
-        if person.age > 70:
-            person.status = "dead"
-            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "died of old age"))
-            print(f"Year {year}: {person.name} died of old age at {person.age}")
-        elif person.food < 0:
-            if person.last_refusal is not None:
-                cause = person.last_refusal
-            elif person.last_gift is not None:
-                cause = person.last_gift
-            elif person.last_shake is not None:
-                cause = person.last_shake
+            # gather
+            if weather == "good":
+                person.food += 10
+                person.last_refusal = person.last_gift = person.last_shake = None
             else:
-                cause = weather_choice.id
-            person.status = "dead"
-            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "starved", caused_by = cause))
-            print(f"Year {year}: {person.name} starved at {person.age}")
+                person.food += rng.randint(2, 6)
 
-print("\nEvent Log:")
-for event in log:
-    show(event)
+            # shake
+            if year in shake_years:
+                person.food -= 3
+                person.belief = "cruel"
+                loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = shake.id)
+                log.append(loss)
+                person.last_shake = loss.id
+                person.memories.append(loss.id)
 
-print("\nWhy they died:")
-for event in log:
-    if event.what == "starved":
-        event_id = event.id
-        while event_id is not None:
-            show(log[event_id])
-            event_id = log[event_id].caused_by
+            # eat
+            person.food -= 5
+            person.food = min(person.food, 10)
+            print(f"Year {year} ({weather}): {person.name} is {person.age}, food {person.food}, thinks you are {person.belief}, memories {[log[m].what for m in person.memories]}")
 
-print(f"\nAlive at the end: {sum(1 for person in people if person.status == 'alive')}")
+        # share
+        for person in alive:
+            if person.food < 0:
+                needed = -person.food
+                for neighbor in alive:
+                    if neighbor.food >= needed and neighbor.kind:
+                        neighbor.food -= needed
+                        person.food += needed
+                        gift = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"fed {person.name}", caused_by = weather_choice.id)
+                        log.append(gift)
+                        neighbor.last_gift = gift.id
+                        neighbor.memories.append(gift.id)
+                        break
+                    elif neighbor.food >= needed:
+                        refusal = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"refused to feed {person.name}", caused_by = weather_choice.id)
+                        log.append(refusal)
+                        person.last_refusal = refusal.id
+                        person.memories.append(refusal.id)
+
+        # check
+        for person in alive:
+            if person.age > 70:
+                person.status = "dead"
+                log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "died of old age"))
+                print(f"Year {year}: {person.name} died of old age at {person.age}")
+            elif person.food < 0:
+                if person.last_refusal is not None:
+                    cause = person.last_refusal
+                elif person.last_gift is not None:
+                    cause = person.last_gift
+                elif person.last_shake is not None:
+                    cause = person.last_shake
+                else:
+                    cause = weather_choice.id
+                person.status = "dead"
+                log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "starved", caused_by = cause))
+                print(f"Year {year}: {person.name} starved at {person.age}")
+
+    print("\nEvent Log:")
+    for event in log:
+        show(event)
+
+    print("\nWhy they died:")
+    for event in log:
+        if event.what == "starved":
+            event_id = event.id
+            while event_id is not None:
+                show(log[event_id])
+                event_id = log[event_id].caused_by
+
+    print(f"\nAlive at the end: {sum(1 for person in people if person.status == 'alive')}")
+if __name__ == "__main__":
+    run(1)
