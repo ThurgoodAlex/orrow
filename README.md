@@ -2,6 +2,8 @@
 
 **You are a living planet, and a civilization is growing on you.**
 
+**[Play it in your browser](https://alexthurgood.com/orrow/world.html).** There's nothing to install. The first load takes a little while, because the browser has to download Python.
+
 ![The painted world: three villages around a river and a snowy mountain, with the acts you can choose along the bottom](docs/valley.jpg)
 
 Send rain, shake the ground, raise a mountain or stay silent, then let ten years go by. People make up their own reasons for what you did. They turn them into customs, trade, feuds and wars, and they write it all down in their diaries. You can look back at what really happened, and go back to choose differently.
@@ -12,7 +14,7 @@ Orrow is a work in progress. So far there are five valleys, and villages that ca
 
 ![The whole planet from far away, with the number of people living in each valley](docs/planet.jpg)
 
-## Run it
+## Run it yourself
 
 You need [Python](https://www.python.org/downloads/), a browser and an internet connection. There's nothing else to install. Download or clone this repo, and from its folder run:
 
