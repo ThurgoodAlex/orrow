@@ -49,6 +49,36 @@ def check_rules(log):
     return problems
 
 
+def rebuild(log):
+    people = {}
+    for event in log:
+        if event.what == "settled" or event.what == "was born":
+            people[event.who] = Person(event.who, event.details["age"], event.details["food"], kind=event.details["kind"])
+        elif event.who in people:
+            people[event.who].food += event.details.get("food", 0)
+            if event.what.startswith("fed"):
+                people[event.details["to"]].food -= event.details["food"]
+                people[event.who].last_gift = event.id
+                people[event.who].memories.append(event.id)
+            if event.what.startswith("refused to feed"):
+                people[event.details["to"]].last_refusal = event.id
+                people[event.details["to"]].memories.append(event.id)
+            if event.what == "lost food due to earthquake":
+                people[event.who].belief = "cruel"
+                people[event.who].last_shake = event.id
+                people[event.who].memories.append(event.id)
+        if event.what == "starved" or event.what == "died of old age":
+            people[event.who].status = "dead"
+        if event.who == "the weather":
+            for person in people.values():
+                if person.status == "alive":
+                    person.age += 1
+                    if event.what == "was good":
+                        person.last_refusal = person.last_gift = person.last_shake = None
+    return list(people.values())
+
+
+
 def run(seed):
     rng = Random(seed)
 
@@ -170,3 +200,5 @@ def run(seed):
 if __name__ == "__main__":
     log, people = run(1)
     print(check_rules(log))
+    rebuilt = rebuild(log)
+    print(rebuilt == people)
