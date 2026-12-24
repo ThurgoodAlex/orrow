@@ -425,10 +425,11 @@ class World:
     mail: list = field(default_factory=list)  # every letter ever sent
     newest_house: int = 0
     last_act: Event | None = None  # wherever it happened
+    turn: powers.Turn = field(default_factory=powers.Turn)  # what you're doing in these ten years
 
 
-# one act every ten years, so the number of acts decides how long the run is
-# powers.py explains how to write an act that needs a target
+# each of the acts is one turn of ten years, so the number of turns decides how long the run is
+# powers.py explains how to write a turn with several acts in it, and an act that needs a target
 # print_all also prints every villager every year and the whole log, which is slow in the browser
 # mail is only for a page that wants to see the letters: hand it an empty list, and it gets filled
 def run(seed, acts=("silence",) * 10, print_all=False, mail=None):
@@ -441,6 +442,8 @@ def run(seed, acts=("silence",) * 10, print_all=False, mail=None):
     villages = []
     lives = [live_in(valley, world, people, villages, seed, acts, print_all) for valley in planet.VALLEYS]
     for year in range(len(acts) * 10 + 1):  # the first turn is year 0, when everyone settles
+        if year % 10 == 1:
+            world.turn = powers.plan_turn(acts[(year - 1) // 10], strength_in(log, year))
         for life in lives:
             next(life)
 
@@ -592,11 +595,13 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     act_event = None  # the last thing you did that this valley felt
     yield  # everyone has settled, so that was year 0
     for year in range(1, len(acts) * 10 + 1):
-        # you act every ten years, but only silence is felt everywhere
-        your_turn = year % 10 == 1
-        act, targets = powers.split_act(acts[(year - 1) // 10])
-        where = planet.where_act(act, targets)
-        acting = your_turn and where in (None, valley)
+        # what you do here this year. If you do several things in one valley, they come one year after another
+        coming = world.turn.acts[valley.name]
+        acting = (year - 1) % 10 < len(coming)
+        act, targets, able = None, [], True
+        if acting:
+            now = coming[(year - 1) % 10]
+            act, targets, able = now.kind, now.targets, now.able
 
         # customs: weddings, names, burials, feasts and songs
         held = {}
@@ -605,20 +610,19 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         for village in villages:
             alive = living_in(village.name)
             customs_before[village.name] = customs.customs_of(alive, log)
-            held[village.name] = customs.hold_occasions(alive, year, village, your_turn, custom_rng, log, add)
+            held[village.name] = customs.hold_occasions(alive, year, village, acting or year % 10 == 1, custom_rng, log, add)
             outside[village.name] = customs.who_is_outside(alive, held[village.name])
 
         # act
-        silent_before = year > 10 and acts[(year - 1) // 10 - 1] == "silence"
-        if acting and where is None and valley is not planet.HOME:
+        silent_before = year > 10 and powers.is_silent(acts[(year - 1) // 10 - 1])
+        if acting and act == "silence" and valley is not planet.HOME:
             act_event = world.last_act  # you said nothing, and the first valley has already logged it
             log.here.append(act_event)
         elif acting:
-            able, strength = powers.spend(act, strength_in(world.log, year))
-            act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act], details = {"strength": strength})
-            if where is not None:
+            act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act], details = {"strength": world.turn.strength})
+            if act != "silence":
                 act_event.details["valley"] = valley.name
-            if where is not None and targets != [valley.name]:
+            if act != "silence" and targets != [valley.name]:
                 act_event.details["targets"] = targets
             if not able:
                 act_event.what = f"was too tired to {powers.TRIED[act]}"
@@ -899,7 +903,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
                     print(f"Year {year}: {person.name} starved at {person.age}")
 
             # silence
-            if act == "silence" and starved:
+            if world.turn.silent and starved:
                 for person in alive:
                     if person.status == "alive" and person.belief not in ("forgetful", "a rock"):
                         beliefs.change(person, year, f"felt forgotten when {starved[0].name} starved", act_event.id, add, belief="forgetful")

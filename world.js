@@ -12,13 +12,16 @@ const OPENING_SEED = 8042; // a wedding in year 1, under a roof that a shake bri
 const YEAR_MS = 2300, ACT_YEAR_MS = 5200, RUB_LIFE = 13;
 const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], silence: ["Stay silent", "stayed silent"], lift: ["Lift the stone", "lifted the stone"], storm: ["Send a storm", "sent a storm"], river: ["Melt the river", "melted the river"], mountain: ["Raise a mountain", "raised a mountain"] };
 const named = act => act.split(":")[0], targets = act => (act.split(":")[1] || "").split("/").filter(Boolean); // "storm:Low Tansy", "mountain:Cutter's Rest/Low Tansy"
+const split = written => written.split(";").filter(Boolean); // a turn, as a list of acts
 const ACT_COLOR = { rain: "#8cc8e8", shake: "#f08aa0", silence: "#b7a9cc", lift: "#7fe8c6", storm: "#6f86d6", river: "#4fb3bf", mountain: "#e0a0d8" };
+const AND = new Intl.ListFormat("en");
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const canvas = $("paint");
-let sim, paint, hist, seed = OPENING_SEED, acts = [];
+let sim, paint, hist, seed = OPENING_SEED, acts = []; // acts has one string for each turn, like "rain;storm:Low Tansy"
 let year = 0, scene = null, playing = false, clock = 0, yearStart = 0;
-let choosing = null; // which act the buttons set, or null while just watching
+let choosing = null; // which turn you're choosing, or null while just watching
+let turn = [], turnOf = null; // the acts you've picked for it so far, and which turn they're for
 let looking = null, opening = null, hover = null, chosen = null, taught = false;
 let fx = { fade: 1 }, camMove = null, broken = false;
 let globe, atlas, here = 0, histories = []; // the planet, and which valley you're in or looking at
@@ -83,6 +86,7 @@ function buildScene(at, extra = {}) {
     ridges: hist.ridges.filter(r => r.year <= at).map(r => r.pair),
     washed: washedOut(state.villages.find(v => v.name === TOWNS[0])),
     met: low.met !== null, trust: Math.min(low.trust, cut.trust), fear: [low.fear, cut.fear], ...extra };
+  made.watch = [...new Set(hist.watchFires(at).map(f => TOWNS.indexOf(f.town)))];
   made.wars = hist.wars.filter(w => w.start.year <= at && (w.end === null || w.end > at)).map(w => w.pair);
   for (const battle of now.battles) lineUp(made, battle);
   if (now.party) gather(made, now.party);
@@ -134,7 +138,7 @@ function show(to, { animate = false } = {}) {
   }
   fx = lasting; yearStart = clock;
   showYear(scene.people.length);
-  if (!looking && !opening) say(hist.caption(year));
+  if (!looking && !opening) say(hist.caption(year), atlas.elsewhere(here, year));
   warn();
 }
 function showYear(alive) {
@@ -176,7 +180,7 @@ function drawTimeline() {
   const ends = hist.empties;
   const emptied = ends.map(({ year: y, town }, i) => { const u = el("u", `${TOWNS[town]} died out`); u.style.left = at(y); u.classList.toggle("left", y > last / 2); u.classList.toggle("up", i % 2 === 1 && y - ends[i - 1].year < last * .4); return u; });
   $("strip").className = ends.length ? emptied.some(u => u.classList.contains("up")) ? "ends two" : "ends" : "";
-  $("marks").replaceChildren(...[...deadly].map(y => { const i = el("i"); i.style.left = at(y); return i; }), ...acts.map((act, i) => { const b = el("b"); b.style.left = at(i * 10 + 1); b.style.background = ACT_COLOR[named(act)]; return b; }), ...emptied);
+  $("marks").replaceChildren(...[...deadly].map(y => { const i = el("i"); i.style.left = at(y); return i; }), ...acts.flatMap((written, i) => split(written).map((act, j) => { const b = el("b"); b.style.left = at(i * 10 + 1); b.style.marginLeft = `${j * 10 - 4}px`; b.style.background = ACT_COLOR[named(act)]; return b; })), ...emptied);
   try { localStorage.setItem("orrow", JSON.stringify({ seed, acts, here })); } catch { /* private window: nothing is saved */ }
 }
 
@@ -194,35 +198,51 @@ function idle() { // what the buttons offer when nothing else is going on
 
 function choose(index) {
   stop(false);
+  if (turnOf !== index) { turn = []; turnOf = index; }
   choosing = index;
-  const back = index < acts.length, later = acts.length - index - 1, empty = !atlas.anyone(year);
-  if (back) say(`Year ${index * 10 + 1} is about to begin. Last time you ${ACTS[named(acts[index])][1]}${actedIn(acts[index]) === here ? "" : ` in ${sim.map.valleys[actedIn(acts[index])].name}`}. What do you do instead?`, later ? `This erases ${later === 1 ? "the act" : `the ${later} acts`} after it.` : "");
-  else if (empty) return over();
-  else if (isFar()) say(atlas.caption(year), `What do you do in ${valley().name}? Tap another valley to act there. Ten years pass after you act.`);
+  const back = index < acts.length, later = acts.length - index - 1, how = turn.length ? "Pick something else too, or end your turn and let ten years go by." : "Pick as much as you have the strength for, then end your turn and let ten years go by.";
+  if (back) say(`Year ${index * 10 + 1} is about to begin. Last time you ${AND.format(split(acts[index]).map(act => did(act)))}. What do you do instead?`, later ? `This erases ${later === 1 ? "the turn" : `the ${later} turns`} after it.` : "");
+  else if (!atlas.anyone(year)) return over();
+  else if (isFar()) say(atlas.caption(year), `What do you do in ${valley().name}? Tap another valley to act there. ${how}`);
   else if (!atlas.aliveIn(here, year)) say(hist.caption(year), "There are still people in your other valleys. Pull out to see all of Orrow, or act here anyway.");
-  else say(hist.caption(year), taught ? "What do you do? Ten years pass after you act." : "What do you do? Ten years pass after you act. You can also swipe down for rain, or press and hold to shake.");
+  else say(hist.caption(year), taught || turn.length ? `What do you do? ${how}` : `What do you do? ${how} You can also swipe down for rain, or press and hold to shake.`);
   $("play").textContent = "Play";
-  const left = sim.strength(index * 10), known = Object.keys(ACTS).filter(act => act !== "lift" || here === 0); // the stone is by Low Tansy
-  meter(left, sim.took(index * 10));
-  choices(...known.map(act => {
-    const b = button(ACTS[act][0], () => pickTarget(act)), cost = sim.costs[act];
-    if (cost) b.append(el("small", String(cost), { ariaLabel: `, takes ${cost} strength` }));
-    if (tired(act)) { b.disabled = true; b.title = `You need ${cost} strength. You have ${left}.`; }
+  const known = Object.keys(ACTS).filter(act => act !== "silence" && (act !== "lift" || here === 0)); // the stone is by Low Tansy
+  meter(left(), sim.took(index * 10));
+  choices(picked(), ...known.map(act => {
+    const b = button(ACTS[act][0], () => pickTarget(act)), cost = costOf(act);
+    b.append(el("small", String(cost), { ariaLabel: `, takes ${cost} strength` }));
+    if (tired(act)) { b.disabled = true; b.title = `You need ${cost} strength. You have ${left()}.`; }
     return b;
-  }), back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"));
+  }), button(turn.length ? "End turn" : "Stay silent", endTurn, "main"), back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"));
 }
 
-const tired = act => sim.strength(choosing * 10) < (sim.costs[named(act)] || 0);
-// which valley an old act happened in. Silence counts as wherever you are
-const actedIn = act => { const on = targets(act)[0]; return named(act) === "silence" ? here : on ? sim.map.valleys.findIndex(v => v.name === on || v.towns.includes(on)) : 0; };
-function meter(left, taken = 0) {
+// Each act costs a little more than it would have if you'd done nothing else this turn.
+const costOf = (act, before = turn.length) => sim.costs[named(act)] + sim.extra * before;
+const left = () => turn.reduce((strength, act, i) => strength - costOf(act, i), sim.strength(choosing * 10));
+const tired = act => left() < costOf(act);
+// "storm:Low Tansy" turns into "sent a storm to Low Tansy", or "Send a storm to Low Tansy" if it hasn't happened yet
+function did(act, tense = 1) {
+  const kind = named(act), on = targets(act), where = on[0] || sim.map.valleys[0].name, verb = ACTS[kind][tense];
+  if (kind === "mountain") return `${verb} between ${on[0]} and ${on[1]}`;
+  return ["silence", "lift"].includes(kind) ? verb : `${verb} ${{ shake: "", river: "in " }[kind] ?? "to "}${where}`;
+}
+// What you've picked for this turn. Tap one to take it back.
+function picked() {
+  if (!turn.length) return null;
+  const list = el("div", null, { id: "turn" });
+  list.append(el("span", "This turn:"), ...turn.map((act, i) => { const todo = did(act, 0), b = button(`${todo} ×`, () => { turn.splice(i, 1); choose(choosing); }); b.setAttribute("aria-label", `Take back: ${todo}`); b.style.borderColor = ACT_COLOR[named(act)]; return b; }));
+  return list;
+}
+function meter(strength, taken = 0) {
   $("strength").hidden = false;
-  $("strength").replaceChildren(`Strength ${left} of 10${taken ? `. Digging took ${taken}` : ""}`, el("span"));
-  $("strength").lastChild.append(...Array.from({ length: 10 }, (_, i) => el("i", null, { className: i < left ? "full" : "" })));
+  $("strength").replaceChildren(`Strength ${strength} of 10${taken ? `. Digging took ${taken}` : ""}`, el("span"));
+  $("strength").lastChild.append(...Array.from({ length: 10 }, (_, i) => el("i", null, { className: i < strength ? "full" : "" })));
 }
 
 // Storms and mountains need somewhere to go.
 function pickTarget(act) {
+  if (tired(act)) return;
   const alive = TOWNS.filter(town => town && atlas.alive[town][choosing * 10]), back = button("Never mind", () => choose(choosing), "plain");
   const dry = pair => { say("Which side goes dry?", "The rain won't get past the mountain. The other side keeps it."); choices(...pair.map((name, i) => button(name, () => doAct(`mountain:${name}/${pair[1 - i]}`))), back); };
   if (act === "storm") { if (!alive.length) { say("Nobody lives here.", "A storm needs a village."); return choices(back); } say("Which village?", "The storm stays over the one you pick."); return choices(...alive.map(name => button(name, () => doAct(`storm:${name}`))), back); }
@@ -244,13 +264,19 @@ function over() {
   choices(button(`Go back to year ${index * 10 + 1}`, () => { show(index * 10); choose(index); }, "main"), button("Start a new world", () => beginWorld(Math.floor(Math.random() * 100000), [])));
 }
 
+// Add an act to this turn. Nothing happens until you end it.
 function doAct(act) {
   if (choosing === null) return;
-  if (tired(act)) return say("You're too tired for that.", "Do something smaller, or stay silent and rest.");
+  if (tired(act)) return say("You're too tired for that.", turn.length ? "Take something back, or end your turn." : "Do something smaller, or stay silent and rest.");
+  turn.push(act); closeBook();
+  choose(choosing);
+}
+function endTurn() {
+  if (choosing === null) return;
   taught = true;
   const from = choosing * 10;
-  acts = [...acts.slice(0, choosing), act];
-  choosing = null; closeBook();
+  acts = [...acts.slice(0, choosing), turn.join(";") || "silence"];
+  choosing = turnOf = null; turn = []; closeBook();
   newHistory(); show(from + 1, { animate: true }); play();
 }
 function play() { playing = true; choosing = null; yearStart = clock; idle(); }
@@ -414,7 +440,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("book").hidd
 
 // --- the opening: one short life, and then the rest of you ---
 function startOpening() {
-  seed = OPENING_SEED; acts = ["shake"]; looking = null; choosing = null; playing = false; leaveFar();
+  seed = OPENING_SEED; acts = ["shake"]; looking = null; choosing = turnOf = null; turn = []; playing = false; leaveFar();
   here = 0; newHistory(); paint.setLand(0);
   const wedding = hist.inYear(1).find(e => e.details.occasion === "marry" && e.details.hosts && hist.houses.get(e.details.house)?.fell?.year === 1 && e.details.ways.where === "indoors");
   const me = wedding?.details.hosts.find(n => hist.people.get(n).died?.year === 1);
@@ -471,7 +497,7 @@ function pullBack() {
 function reveal_() { document.body.classList.remove("opening"); $("top").hidden = false; $("time").hidden = false; $("bottom").hidden = false; $("title").hidden = true; }
 
 function beginWorld(newSeed, newActs, where = 0) {
-  opening = looking = null; playing = false; choosing = null; camMove = null; seed = newSeed; acts = newActs;
+  opening = looking = null; playing = false; choosing = turnOf = null; turn = []; camMove = null; seed = newSeed; acts = newActs;
   leaveFar(); here = where; paint.setLand(here); paint.home(); newHistory(); reveal_();
   show(acts.length * 10); choose(acts.length);
 }
@@ -573,7 +599,7 @@ canvas.addEventListener("pointerup", e => {
   if (isFar()) { const mark = moved < 9 && far.k === 1 && markAt(from); if (mark) attempt(() => select(mark.n)); return; }
   attempt(() => {
     if (opening) { if (opening.step === "lamps" && moved < 14) lightLamp(); return; }
-    if (choosing !== null && last[1] - from[1] > 120 && Math.abs(last[0] - from[0]) < 90 && held < 1.2) return doAct("rain");
+    if (choosing !== null && last[1] - from[1] > 120 && Math.abs(last[0] - from[0]) < 90 && held < 1.2) return doAct(inValley("rain"));
     if (moved > 10) return;
     const t = under(from);
     if (!t) return closeBook();
@@ -608,7 +634,7 @@ function tick(dt) {
   }
   if (touch && !touch.done && touch.moved < 12 && !looking && !isFar()) {
     const held = clock - touch.at;
-    if (choosing !== null && !opening && held > .35) { fx.hold = { at: touch.from, u: clamp((held - .35) / 1, 0, 1) }; if (held > 1.35) { touch.done = true; fx.hold = null; attempt(() => doAct("shake")); } }
+    if (choosing !== null && !opening && held > .35) { fx.hold = { at: touch.from, u: clamp((held - .35) / 1, 0, 1) }; if (held > 1.35) { touch.done = true; fx.hold = null; attempt(() => doAct(inValley("shake"))); } }
     if (opening?.step === "stamp") { opening.stamp += dt; fx.hold = { at: touch.from, u: clamp(opening.stamp / 1.8, 0, 1) }; }
   }
   if (opening) {
@@ -624,8 +650,8 @@ function tick(dt) {
     else if (far.facing != null && globe.turnTo(far.facing, calm ? 1 : dt)) far.facing = null;
     const step = calm ? 1 : dt / 2.4;
     far.k = far.to > far.k ? Math.min(far.to, far.k + step) : Math.max(far.to, far.k - step);
-    if (isFar()) { const k = far.k; globe.live(far.scene, calm ? 1 : clock, { k: k * k * (3 - 2 * k), u: calm ? .6 : clamp(since * 1000 / (far.scene.act ? ACT_YEAR_MS : YEAR_MS), 0, 1), here, still: calm }); }
-    else { farButton(); if (scene.year !== year) show(year); else { say(caption()); warn(); } idle(); } // you're down
+    if (isFar()) { const k = far.k; globe.live(far.scene, calm ? 1 : clock, { k: k * k * (3 - 2 * k), u: calm ? .6 : clamp(since * 1000 / (far.scene.acts.length ? ACT_YEAR_MS : YEAR_MS), 0, 1), here, still: calm }); }
+    else { farButton(); if (scene.year !== year) show(year); else { say(caption(), atlas.elsewhere(here, year)); warn(); } idle(); } // you're down
     return nextYear(since);
   }
   fx.still = calm; fx.moving = !!camMove;
@@ -643,7 +669,7 @@ function tick(dt) {
   nextYear(since);
 }
 function nextYear(since) {
-  const acted = isFar() ? far.scene.act : fx.act;
+  const acted = isFar() ? far.scene.acts.length : fx.act;
   if (playing && since * 1000 > (acted ? ACT_YEAR_MS : YEAR_MS)) attempt(() => { if (!atlas.anyone(year)) over(); else if (year >= acts.length * 10) { stop(false); choose(acts.length); } else show(year + 1, { animate: true }); });
 }
 
@@ -664,7 +690,7 @@ try {
   globe = new Globe(paint, sim.map);
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("orrow")); } catch { /* nothing saved */ }
-  const wanted = new URLSearchParams(location.search), ok = list => list.every(a => named(a) in sim.costs && targets(a).every(t => sim.map.valleys.some(v => v.name === t || v.towns.includes(t))));
+  const wanted = new URLSearchParams(location.search), ok = list => list.flatMap(split).every(a => named(a) in sim.costs && targets(a).every(t => sim.map.valleys.some(v => v.name === t || v.towns.includes(t))));
   const real = n => sim.map.valleys[n] ? Number(n) : 0; // a valley that exists
   const asked = wanted.has("seed") ? { seed: Number(wanted.get("seed")), acts: (wanted.get("acts") || "").split(",").filter(Boolean) } : null;
   // a finished painting behind the title

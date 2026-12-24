@@ -71,10 +71,11 @@
       <button type="button" data-act="storm">Send a storm</button>
       <button type="button" data-act="river">Melt the river</button>
       <button type="button" data-act="mountain">Raise a mountain</button>
-      <button type="button" data-act="silence">Stay silent</button>
+      <button type="button" id="end">Stay silent</button>
       <button type="button" id="cancel" hidden>Never mind</button>
     </div>
     <p id="strength" class="soft"></p>
+    <div id="turn" class="controls" hidden></div>
     <div id="targets" class="controls" role="group" aria-labelledby="targetsTitle" hidden>
       <span id="targetsTitle"></span>
       <span class="controls" id="targetButtons"></span>
@@ -134,6 +135,7 @@ def village_in(year, valley):
         "villages": [asdict(village) for village in villages],
         "warnings": famine.warnings(people, villages),
         "strength": powers.strength_in(log, year),
+        "anyone": any(person.status == "alive" for person in villager.rebuild(log, year)),
     })
 `;
 const MEALS = ["gathered food", "ate", "lost food to rot"];
@@ -146,13 +148,15 @@ const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.plac
 const $ = id => document.getElementById(id);
 const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone", storm: "a storm", river: "melting the river", mountain: "raising a mountain" };
 let DEATHS = [], COST = {}; // filled in from villager.py and powers.py
-let before = null; // the people, villages and strength just before the act being chosen
+let EXTRA = 0;
+let before = null; // the people, villages and strength just before the turn being chosen
+let turn = [], turnOf = null; // the acts picked for that turn so far, and which turn they're for
 let python, log = [], diedIn = {}, timer = null;
-let seed = 1, acts = [];
+let seed = 1, acts = []; // acts has one string for each turn, like "rain;storm:Low Tansy"
 let valleys = [], valley = null; // from planet.py, and the one on the page
 const isHere = event => valley.towns.includes(event.place) || (event.place === "Orrow" && [undefined, valley.name].includes(event.details.valley));
 const openDead = new Set(); // villages whose list of the dead is open
-let choosing = 0; // which act the buttons set: acts.length is the next one, lower means going back
+let choosing = 0; // which turn the buttons are for: acts.length is the next one, lower means going back
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -274,10 +278,15 @@ function linkTo(event, text) {
   return button;
 }
 
+const turnName = written => names.format(written.split(";").map(actName));
+// Each act costs a little more than it would have if you'd done nothing else this turn.
+const costOf = (kind, already = turn.length) => COST[kind] + EXTRA * already;
+const strengthLeft = () => turn.reduce((left, act, i) => left - costOf(act.split(":")[0], i), before.strength);
+
 // "storm:Low Tansy" turns into "a storm on Low Tansy"
 function actName(act) {
   const [kind, targets] = act.split(":");
-  const [first, second] = targets?.split("/") ?? [];
+  const [first, second] = targets?.split("/") ?? (["silence", "lift"].includes(kind) ? [] : [valleys[0].name]);
   return ACT_NAMES[kind] + (second ? ` between ${first} and ${second}` : first ? ` on ${first}` : "");
 }
 
@@ -350,7 +359,7 @@ function step() {
 }
 
 // Run the village again from the start with the current acts, then show the given year.
-function replay(year) {
+function replay(year, turnToChoose = acts.length) {
   stop();
   log = JSON.parse(python.globals.get("start")(seed, JSON.stringify(acts)));
   const deaths = log.filter(event => DEATHS.includes(event.what) && isHere(event));
@@ -366,37 +375,48 @@ function replay(year) {
     return mark;
   }));
   $("village").hidden = false;
-  choosing = acts.length;
+  choosing = turnToChoose;
   draw();
   drawActs();
   say(`Seed ${seed}: ${log.length} events over ${last} years.`);
 }
 
 function drawActs() {
+  if (turnOf !== choosing) { turn = []; turnOf = choosing; }
   const year = choosing * 10 + 1;
   const goingBack = choosing < acts.length;
   const later = acts.length - choosing - 1;
   before = JSON.parse(python.globals.get("village_in")(choosing * 10, valley.name));
-  const here = livingVillages().length;
+  const here = livingVillages().length, left = strengthLeft();
   $("question").textContent = here === 0
-    ? `Nobody is left in ${valley.name} by year ${year - 1}. Pick another valley, go back to an earlier act, or start a new world.`
+    ? `Nobody is left in ${valley.name} by year ${year - 1}. Pick another valley, go back to an earlier turn, or start a new world.`
     : goingBack
-    ? `You're back before year ${year}, when you chose ${actName(acts[choosing])}. What do you do instead?` +
-      (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
-    : `It's about to be year ${year}. What do you do in ${valley.name}? Ten years pass after you act.`;
+    ? `You're back before year ${year}, when you chose ${turnName(acts[choosing])}. What do you do instead?` +
+      (later ? ` This erases the ${later === 1 ? "turn" : `${later} turns`} after it.` : "")
+    : `It's about to be year ${year}. What do you do in ${valley.name}? Pick as much as you have the strength for, in any valley, then end your turn and let ten years go by.`;
   $("famine").textContent = famineLine(before.warnings);
   $("famine").hidden = !before.warnings.length;
-  $("strength").textContent = `Strength: ${before.strength} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind, cost]) => `${cost} for ${ACT_NAMES[kind]}`).join(", ")}. Silence brings it back.${tookStrength(choosing * 10)}`;
+  $("strength").textContent = `Strength: ${left} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind]) => `${costOf(kind)} for ${ACT_NAMES[kind]}`).join(", ")}. Some comes back every turn, and more if you stay silent.${tookStrength(choosing * 10)}`;
   for (const button of document.querySelectorAll("[data-act]")) {
     const kind = button.dataset.act;
-    button.disabled = here === 0 || COST[kind] > before.strength || (kind === "mountain" && here < 2);
+    button.disabled = here === 0 || costOf(kind) > left || (kind === "mountain" && here < 2);
     button.hidden = kind === "lift" && valley !== valleys[0]; // the stone is in the first valley
   }
+  $("end").textContent = turn.length ? "End turn" : "Stay silent";
+  $("end").disabled = here === 0 && !turn.length && !before.anyone;
+  $("turn").hidden = !turn.length;
+  $("turn").replaceChildren(el("span", "This turn:"), ...turn.map((act, i) => {
+    const button = el("button", `${actName(act)} ×`);
+    button.type = "button";
+    button.setAttribute("aria-label", `Take back ${actName(act)}`);
+    button.onclick = () => { turn.splice(i, 1); drawActs(); };
+    return button;
+  }));
   $("targets").hidden = true;
   $("cancel").hidden = !goingBack;
   $("pastRow").hidden = acts.length === 0;
   $("past").replaceChildren(...acts.map((act, i) => {
-    const button = el("button", `Year ${i * 10 + 1}: ${actName(act)}`);
+    const button = el("button", `Year ${i * 10 + 1}: ${turnName(act)}`);
     button.type = "button";
     button.setAttribute("aria-pressed", String(i === choosing));
     button.onclick = () => choose(i, i * 10);
@@ -410,7 +430,7 @@ function tookStrength(year) {
   return digs.length ? ` Digging took ${digs.reduce((sum, event) => sum + event.details.takes, 0)} this time (${names.format(digs.map(event => event.who))}).` : "";
 }
 
-// Point the act buttons at one of your acts and show the village as it was just before it.
+// Point the act buttons at one of your turns and show the village as it was just before it.
 function choose(index, year) {
   stop();
   choosing = index;
@@ -423,7 +443,7 @@ function livingVillages() {
   return before.villages.map(village => village.name).filter(name => before.people.some(p => p.village === name && p.status === "alive"));
 }
 
-// A storm needs a village, and a mountain needs two. The others happen to the whole valley, except silence, which is everywhere.
+// A storm needs a village, and a mountain needs two. The others happen to the whole valley.
 function pickTarget(kind) {
   const names = livingVillages();
   if (kind === "storm") return askTarget("Where does the storm go?", names.map(name => [name, `storm:${name}`]));
@@ -431,7 +451,7 @@ function pickTarget(kind) {
     const pairs = names.flatMap(dry => names.filter(other => other !== dry).map(other => [dry, other]));
     return askTarget("Where does it stand, and who loses their rain?", pairs.map(([dry, other]) => [`Between ${dry} and ${other}, and ${dry} goes dry`, `mountain:${dry}/${other}`]));
   }
-  doAct(kind === "silence" || valley === valleys[0] ? kind : `${kind}:${valley.name}`);
+  doAct(valley === valleys[0] ? kind : `${kind}:${valley.name}`);
 }
 
 function askTarget(question, options) {
@@ -446,9 +466,16 @@ function askTarget(question, options) {
   $("targetButtons").firstChild.focus();
 }
 
+// Add an act to this turn. Nothing happens until you end it.
 function doAct(act) {
+  turn.push(act);
+  drawActs();
+}
+
+function endTurn() {
   const start = choosing * 10;
-  acts = [...acts.slice(0, choosing), act];
+  acts = [...acts.slice(0, choosing), turn.join(";") || "silence"];
+  turnOf = null;
   replay(start);
   play();
 }
@@ -481,9 +508,10 @@ for (const button of document.querySelectorAll("[data-act]")) {
     pickTarget(button.dataset.act);
   });
 }
+$("end").onclick = () => attempt(endTurn);
 $("cancel").onclick = () => choose(acts.length, acts.length * 10);
 $("year").oninput = () => { stop(); draw(); };
-$("valley").onchange = () => attempt(() => { valley = valleys[$("valley").value]; replay(Number($("year").value)); });
+$("valley").onchange = () => attempt(() => { valley = valleys[$("valley").value]; replay(Number($("year").value), choosing); });
 $("routine").onchange = () => drawEvents(Number($("year").value));
 // a typed seed starts its village straight away, so nobody acts on the old one by mistake
 $("seed").onchange = () => {
@@ -494,6 +522,7 @@ $("seedForm").onsubmit = event => {
   attempt(() => {
     seed = $("seed").valueAsNumber;
     acts = [];
+    turnOf = null;
     replay(0);
   });
 };
@@ -515,6 +544,7 @@ try {
   valley = valleys[0];
   $("valley").replaceChildren(...valleys.map((v, i) => { const option = el("option", v.name); option.value = i; return option; }));
   DEATHS = JSON.parse(python.runPython("json.dumps(villager.DEATHS)"));
+  EXTRA = python.runPython("powers.EXTRA");
   COST = JSON.parse(python.runPython("json.dumps(powers.COST)"));
   // the painted page links here with ?seed=1604&acts=shake,rain
   const asked = new URLSearchParams(location.search);

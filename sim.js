@@ -95,6 +95,7 @@ export async function loadSim() {
   const constant = code => JSON.parse(python.runPython(`json.dumps(${code})`));
   return {
     costs: constant("powers.COST"), // what each act takes out of you
+    extra: constant("powers.EXTRA"), // and how much more for each act before it in the same turn
     DEATHS: constant("villager.DEATHS"),
     ACTS: constant("villager.ACTS"),
     map: JSON.parse(python.runPython("the_map()")),

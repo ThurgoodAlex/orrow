@@ -30,7 +30,7 @@ It only reads the log, so it can't change history.
 
 ## Watch it in the plain view
 
-`index.html` lets you play the planet. Send rain, shake, raise a mountain or stay silent, watch the next ten years, then act again or go back and choose differently. It runs the simulation (`villager.py` and the files it imports) in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
+`index.html` lets you play the planet. A turn is ten years. Send rain, shake or raise a mountain as often as you have the strength for, in any valley, or stay silent. Then end your turn, watch the ten years go by, and act again or go back and choose differently. It runs the simulation (`villager.py` and the files it imports) in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
 
 ```
 python -m http.server 8000 --bind 127.0.0.1
@@ -43,6 +43,10 @@ Then open http://localhost:8000. Reload the page after you save `villager.py` to
 `planet.py` is the map: the valleys, who lives in them, and how far apart they are. Each valley lives through every year by itself, and nobody in it can see the others. They only find out what happened somewhere else when a letter gets there, one valley per year.
 
 `news.py` sends and delivers the letters. `letters.py` decides who writes, what they write about, and what people make of it. What a village does when its news is out of date goes in `act_on_old_news()`, which is still empty.
+
+## Turns and strength
+
+`powers.py` has what each act costs, how much strength comes back each turn, and how a turn is written. In a link, `;` goes between the acts of one turn and `,` goes between turns: `world.html?seed=1604&acts=rain;storm:Low Tansy,silence`.
 
 ## Ages
 

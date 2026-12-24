@@ -663,6 +663,7 @@ export class Painter {
     }
     for (const grave of scene.graves) this.targets.push({ type: "grave", name: grave.name, x: grave.x, y: this.ground(grave.x, grave.y) - 4, r: 6 });
 
+    for (const n of scene.watch || []) for (const [x, y] of this.watchPos(n)) this.watchFire(g, x, y, fx.still ? 0 : t);
     if (fx.lamps) this.lamps(g, fx.lamps, t);
     if (fx.souls) for (const s of fx.souls) { const u = clamp(fx.u, 0, 1); lamp(g, s.x + Math.sin(u * 8 + s.x) * 5, this.ground(s.x, s.y) - 16 - u * 74, 2.6, 1 - u); }
     if (fx.births) for (const s of fx.births) { const u = clamp(fx.u, 0, 1), z = this.ground(s.x, s.y); g.strokeStyle = `rgba(255,226,150,${1 - u})`; g.lineWidth = 3 * (1 - u) + .5; g.beginPath(); g.ellipse(s.x, z - 8, 12 + u * 32, 6 + u * 15, 0, 0, 7); g.stroke(); }
@@ -687,6 +688,18 @@ export class Painter {
     if (fx.hold) { const [x, y] = fx.hold.at; for (let i = 0; i < 3; i++) { g.strokeStyle = `rgba(255,210,122,${.8 - i * .22})`; g.lineWidth = 3; g.beginPath(); g.ellipse(x, y, (24 + i * 16) * fx.hold.u + 6, (12 + i * 8) * fx.hold.u + 3, 0, 0, 7); g.stroke(); } }
   }
 
+  // Three fires around the edge of a village that's watching for a war.
+  watchPos(n) {
+    const [x, y] = this.towns[n], [a, b] = this.wide ? [150, 84] : [84, 78], bank = this.river(y) + (east(n) ? 34 : -34) * this.land.river;
+    return [-2.5, -.6, 1.75].map(turn => { const px = x + Math.cos(turn) * a; return [clamp(east(n) ? Math.max(px, bank) : Math.min(px, bank), 16, this.W - 16), y + Math.sin(turn) * b]; });
+  }
+  watchFire(g, x, y, t) {
+    const z = this.ground(x, y), s = this.size(y), beat = i => Math.sin(t * (7 + i * 2.3) + x + i * 2);
+    disc(g, x, z - 8 * s, (24 + beat(0) * 2) * s, "rgba(255,170,80,.16)"); disc(g, x, z - 8 * s, 13 * s, "rgba(255,190,90,.22)");
+    for (const lean of [-1, 1]) dab(g, x - lean * 7 * s, z, x + lean * 5 * s, z - 4 * s, 3 * s, "#5A3420");
+    oval(g, x + beat(1) * s, z - 10 * s, 5 * s, (9 + beat(2)) * s, "#F58A2C"); oval(g, x + beat(2) * .6 * s, z - 7 * s, 2.8 * s, 5 * s, "#FFF0B0");
+    for (let i = 0; i < 3; i++) { const u = (t * .25 + i / 3 + hash(i, x | 0)) % 1; disc(g, x + beat(3) * 2 + u * 8, z - (18 + u * 34) * s, 1.4 * s, `rgba(255,200,120,${.8 * (1 - u)})`); }
+  }
   lamps(g, { x, y, lit, of }, t) {
     const z = this.ground(x, y);
     for (const d of [-58, 0, 58]) dab(g, x + d, z + 26, x + d, z - 44 + Math.abs(d) * .1, 2.2, "#4A3038");
