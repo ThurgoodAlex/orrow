@@ -13,7 +13,18 @@ It's done when:
 
 The full spec is the [Orrow world guide](https://claude.ai/artifact/QEpKPhCFHfXd77evruuQV3).
 
-## Watch it in the browser
+## Play it
+
+`world.html` is the painted world. It starts at a wedding, and then you're the planet. You act, look back at what really happened, and read people's diaries. Start the server below, then open http://localhost:8000/world.html.
+
+- `paint.js` paints the valley and the old paintings underneath.
+- `story.js` works out the stories, sayings and diaries from the event log.
+- `sim.js` runs the Python in the browser.
+- `world.js` ties them together: the opening, acting, looking back.
+
+It only reads the log, so it can't change history.
+
+## Watch it in the plain view
 
 `index.html` lets you play the planet. Send rain, shake or stay silent, watch the next ten years, then act again or go back and choose differently. It runs `villager.py` and `customs.py` in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
 

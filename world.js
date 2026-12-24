@@ -1,0 +1,457 @@
+// Runs the painted page: loads the simulation, turns each year into a scene for paint.js,
+// and handles acting, letting years pass, looking back, diaries and the opening.
+import { loadSim } from "./sim.js";
+import { History, TOWNS, short } from "./story.js";
+import { Painter, clamp, mix, smooth, hash } from "./paint.js";
+
+const $ = id => document.getElementById(id);
+const OPENING_SEED = 1604; // a wedding in year 1, under a roof that a shake brings down
+const YEAR_MS = 2300, ACT_YEAR_MS = 5200, RUB_LIFE = 13;
+const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], silence: ["Stay silent", "stayed silent"], lift: ["Lift the stone", "lifted the stone"] };
+const ACT_COLOR = { rain: "#8cc8e8", shake: "#f08aa0", silence: "#b7a9cc", lift: "#7fe8c6" };
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const canvas = $("paint");
+let sim, paint, hist, seed = OPENING_SEED, acts = [];
+let year = 0, scene = null, playing = false, clock = 0, yearStart = 0;
+let choosing = null; // which act the buttons set, or null while just watching
+let looking = null, opening = null, hover = null, chosen = null, taught = false;
+let fx = { fade: 1 }, camMove = null, broken = false;
+
+function el(tag, text, attrs = {}) { const node = Object.assign(document.createElement(tag), attrs); if (text !== undefined && text !== null) node.textContent = text; return node; }
+const button = (text, onclick, className = "") => el("button", text, { type: "button", onclick: () => attempt(onclick), className });
+function say(text, small = "") { $("line").replaceChildren(text, ...(small ? [el("small", small)] : [])); }
+function choices(...nodes) { $("choices").replaceChildren(...nodes.filter(Boolean)); }
+function attempt(action) {
+  try { return action(); } catch (error) { console.error(error); playing = false; say("Something broke in the simulation or the painting.", `${error.message}. The plain view may show more.`); }
+}
+
+// --- from a year in the log to a scene to paint ---
+function place(at) {
+  const p = paint, t = at.town ?? 0;
+  if (at.house || at.door) { const h = hist.houses.get(at.house || at.door), [x, y] = p.housePos(h.town, h.slot); return at.door ? [x - 27, y + 9] : [x, y]; }
+  if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
+  if (at.stones) return p.stones;
+  if (at.graves !== undefined) { const [x, y] = p.graveyard[at.graves]; return [x + 18, y + 26]; }
+  if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (at.bank ? 50 : -50), y]; }
+  if (at.green !== undefined) return p.greenPos(at.green, at.n);
+  if (at.edge !== undefined) { const [x, y] = p.towns[at.edge], side = at.edge ? -1 : 1; return [x + side * (p.wide ? 118 : 62), y + 24 - (at.n % 3) * 26]; }
+  return p.towns[t];
+}
+
+function buildScene(at, extra = {}) {
+  const state = hist.stateAt(at), living = state.people.filter(p => p.status === "alive"), rooms = new Map();
+  for (const p of living) { if (!rooms.has(p.house)) rooms.set(p.house, []); rooms.get(p.house).push(p); }
+  const houses = [...hist.houses.values()].filter(h => h.built <= at).map(h => { const [x, y] = paint.housePos(h.town, h.slot); return { ...h, x, y, people: rooms.get(h.n)?.length || 0, fallen: h.fell && h.fell.year <= at ? at - h.fell.year : null }; });
+  const byNumber = new Map(houses.map(h => [h.n, h]));
+  const dry = TOWNS.map(town => { let bad = 0, n = 0; for (let y = Math.max(1, at - 4); y <= at; y++) for (const e of hist.inYear(y)) if (e.who === "the weather" && e.place === town) { n++; if (e.what === "was bad") bad += y > at - 2 ? 1.25 : .8; } return n ? clamp(bad / n - .22, 0, 1) : .1; });
+  const towns = TOWNS.map(town => ({ settled: true, alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
+  const buried = [0, 0], graves = [];
+  for (const p of hist.people.values()) if (p.died && p.died.year <= at) graves.push({ name: p.name, town: p.town, year: p.died.year, age: at - p.died.year, how: p.died.what });
+  graves.sort((a, b) => a.year - b.year); // the yard holds 48, so the oldest stones wear away first
+  const kept = TOWNS.flatMap((_, t) => graves.filter(g => g.town === t).slice(-48)).map(g => { const [x, y] = paint.gravePos(g.town, buried[g.town]++); return { ...g, x, y }; });
+  const stories = hist.storiesIn(at, state), spots = stories.map(story => { const [x, y] = place(story.at); return { id: story.id, story, x, y, r: story.at.house ? 34 : story.custom ? 32 : 19 }; });
+  const [low, cut] = state.villages, now = hist.scenesOf(at);
+  const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
+  const made = { year: at, state, houses, dry, towns, people, graves: kept, spots, now, stoneUp: now.act === "lifted the stone",
+    scars: houses.filter(h => h.fallen !== null && h.fallen < 45).map(h => ({ x: h.x, y: h.y, fresh: 1 - h.fallen / 45 })),
+    marks: spots.filter(s => s.story.mark).map(s => ({ x: s.x, y: s.y, kind: s.story.mark })),
+    met: low.met !== null, trust: Math.min(low.trust, cut.trust), fear: [low.fear, cut.fear], ...extra };
+  if (now.party) gather(made, now.party);
+  return made;
+}
+
+// Weddings, feasts and songs happen out in the world, where the log says they were held.
+function gather(made, event) {
+  const d = event.details, town = TOWNS.indexOf(event.place), where = d.ways.where, sing = d.occasion === "sing to the stone";
+  const [x, y] = sing ? paint.stones : where === "by the river" ? place({ bank: town }) : where === "indoors" && hist.houses.get(d.house) ? (([a, b]) => [a, b + 20])(place({ house: d.house })) : place({ green: town, n: 0 });
+  const guests = made.people.filter(p => TOWNS[town] === event.place && hist.people.get(p.name).town === town && (sing ? made.state.people.find(q => q.name === p.name).customs.sing !== undefined : true));
+  guests.sort((a, b) => d.hosts.includes(b.name) - d.hosts.includes(a.name));
+  guests.slice(0, sing ? 9 : 10).forEach((p, i, all) => {
+    const host = !sing && i < d.hosts.length && d.hosts.includes(p.name), a = i / all.length * 6.283;
+    const px = host ? x - 7 + i * 14 : x + Math.cos(a) * (sing ? 50 : 42), py = host ? y + 8 : y + 6 + Math.sin(a) * (sing ? 27 : 19);
+    p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0 };
+  });
+  if (!sing) made.party = { x, y, wedding: d.occasion === "marry" };
+}
+
+function show(to, { animate = false } = {}) {
+  year = to;
+  scene = buildScene(year);
+  scene.chosen = chosen;
+  paint.paint(scene);
+  const lasting = { fade: animate && !calm ? 0 : 1 };
+  const spot = n => { const h = scene.houses.find(h => h.n === n); return h && { x: h.x, y: h.y }; };
+  if (animate) {
+    const n = scene.now;
+    Object.assign(lasting, { act: n.act, souls: n.died.map(spot).filter(Boolean), births: n.born.map(spot).filter(Boolean), dust: n.fell.map(spot).filter(Boolean) });
+    if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: 1 - from }; }
+  }
+  fx = lasting; yearStart = clock;
+  $("slider").value = year; $("year").textContent = `Year ${year}`;
+  const alive = scene.people.length;
+  $("slider").setAttribute("aria-valuetext", `Year ${year}, ${alive} alive`);
+  if (!looking && !opening) say(hist.caption(year));
+}
+
+function newHistory() {
+  const log = sim.run(seed, acts), cache = new Map();
+  hist = new History(log, sim.DEATHS, y => { if (!cache.has(y)) cache.set(y, sim.worldIn(y)); return cache.get(y); });
+  const last = acts.length * 10;
+  $("slider").max = last; $("slider").disabled = $("play").disabled = last === 0;
+  const at = y => `${100 * y / Math.max(last, 1)}%`, deadly = new Set(log.filter(e => sim.DEATHS.includes(e.what) && e.what !== "died of old age").map(e => e.year));
+  $("marks").replaceChildren(...[...deadly].map(y => { const i = el("i"); i.style.left = at(y); return i; }), ...acts.map((act, i) => { const b = el("b"); b.style.left = at(i * 10 + 1); b.style.background = ACT_COLOR[act]; return b; }));
+  try { localStorage.setItem("orrow", JSON.stringify({ seed, acts })); } catch { /* private window: nothing is saved */ }
+}
+
+// --- acting, and letting years pass ---
+function idle() { // what the buttons offer when nothing else is going on
+  if (looking || opening) return;
+  $("play").textContent = playing ? "Pause" : "Play";
+  if (playing) return choices(button("Skip to the end", () => { stop(); show(acts.length * 10); choose(acts.length); }));
+  if (choosing !== null) return choose(choosing);
+  if (year >= acts.length * 10) return choose(acts.length);
+  const index = Math.max(0, Math.ceil(year / 10) - 1);
+  choices(button(`Go back and choose again in year ${index * 10 + 1}`, () => { show(index * 10); choose(index); }));
+}
+
+function choose(index) {
+  stop(false);
+  choosing = index;
+  const back = index < acts.length, later = acts.length - index - 1, empty = !scene.people.length;
+  if (back) say(`Year ${index * 10 + 1} is about to begin. Last time you ${ACTS[acts[index]][1]}. What do you do instead?`, later ? `This erases ${later === 1 ? "the act" : `the ${later} acts`} after it.` : "");
+  else say(hist.caption(year), empty ? "There's nobody left. You can go back and choose differently, or start a new world in the menu." : taught ? "What do you do? Ten years pass after you act." : "What do you do? Ten years pass after you act. You can also swipe down for rain, or press and hold to shake.");
+  $("play").textContent = "Play";
+  choices(...Object.entries(ACTS).map(([act, [label]]) => button(label, () => doAct(act))), back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"));
+}
+
+function doAct(act) {
+  if (choosing === null) return;
+  taught = true;
+  const from = choosing * 10;
+  acts = [...acts.slice(0, choosing), act];
+  choosing = null; closeBook();
+  newHistory(); show(from + 1, { animate: true }); play();
+}
+function play() { playing = true; choosing = null; yearStart = clock; idle(); }
+function stop(refresh = true) { playing = false; $("play").textContent = "Play"; if (refresh) idle(); }
+
+$("play").onclick = () => attempt(() => {
+  if (looking) leaveLook();
+  if (playing) return stop();
+  if (year >= acts.length * 10) show(0);
+  play();
+});
+$("slider").oninput = () => attempt(() => { if (looking) leaveLook(); playing = false; choosing = null; show(Number($("slider").value)); idle(); });
+
+// --- looking back ---
+function moveCamera(to, ms = 900, done) {
+  if (calm) { paint.cam = to; paint.paint(scene); done?.(); return; }
+  const from = { ...paint.cam }, out = to.z < from.z;
+  // going out, the wide view waits underneath and the close one melts into it
+  if (out) { paint.paint(scene, to); paint.paint(scene, from); }
+  camMove = { from, to, out, u: 0, ms, done };
+}
+
+function lookBack(story, viewer = null) {
+  stop(false); choosing = null; closeBook();
+  const spotNow = story.origin || story.at, [x, y] = place(spotNow), state = scene.state;
+  const seen = viewer ? hist.told(story, viewer, year, state) : { kind: story.kind, variant: story.variant || (story.alone ? "alone" : ""), text: story.truth };
+  looking = { story, viewer, seen, x, y, rubs: [], near: 0, told: false, open: 0, want: 0, picture: null };
+  fx = { fade: 1, quiet: true };
+  $("line").classList.remove("truth");
+  const they = viewer ? `You're looking as ${short(viewer)} now.` : `${story.custom ? `${story.title}. ` : ""}They say: “${hist.sayings(story, year, state)}”`;
+  say(they, "Rub the painting where the circle is.");
+  lookChoices();
+  const z = paint.wide ? 2.1 : 1.7;
+  moveCamera(paint.frame(x, paint.ground(x, y) + 34, z), 900, () => {
+    if (!looking || looking.story !== story) return;
+    const then = buildScene(Math.max(0, story.year), { spots: [], marks: [] });
+    if (story.kind === "fall") then.houses = then.houses.map(h => h.fell === story.event || (story.custom && h.fallen === 0) ? { ...h, fallen: h.n === hist.houses.get(story.origin?.house ?? story.house)?.n ? 0 : h.fallen } : h);
+    looking.picture = paint.oldPainting(then, { ...seen, x, y, cast: story.who.length + 3 }, year - story.year);
+    looking.picture.work(calm ? 1e5 : 30);
+  });
+}
+
+function lookChoices() {
+  const { story, viewer, want } = looking;
+  choices(
+    button(want ? "Cover it up" : "Uncover it all", () => { looking.want = want ? 0 : 1; if (!want) reveal(); else lookChoices(); }),
+    looking.told && !viewer && story.event && button("Trace it back", () => traceBack(story)),
+    viewer ? button("See what really happened", () => lookBack(story)) : button("See it as someone else", () => chooseEyes(story)),
+    button("Return to the present", () => leaveLook(), "main"));
+}
+
+function reveal() {
+  if (!looking.told) { looking.told = true; const { viewer, seen } = looking; say(viewer ? `${short(viewer)}: “${seen.text}”` : seen.text, viewer ? (seen.kind === "none" ? "There's nothing here for them to find." : "This is only what they were told.") : "The present paints itself back when you stop."); }
+  lookChoices();
+}
+
+function leaveLook() {
+  if (!looking) return;
+  looking = null; closeBook();
+  moveCamera({ x: paint.W / 2, y: paint.H / 2, z: 1 }, 700);
+  say(hist.caption(year)); idle();
+}
+
+function rub(x, y, n) {
+  for (let i = 0; i < n; i++) looking.rubs.push({ x: x + (Math.random() - .5) * 26, y: y + (Math.random() - .5) * 22, r: 27 + Math.random() * 17, a: Math.random() * 3, t: clock + Math.random() * 1.4 });
+  if (looking.rubs.length > 800) looking.rubs.splice(0, looking.rubs.length - 800);
+  const [fx0, fy0] = paint.screen(looking.x, paint.ground(looking.x, looking.y));
+  if (Math.hypot(x - fx0, (y - fy0) * 1.2) < 130 && ++looking.near > 11 && !looking.told) reveal();
+}
+
+// --- the book: diaries, stories, the trace and the menu ---
+let returnFocus = null;
+function openBook(label, ...nodes) {
+  const book = $("book");
+  if (book.hidden) returnFocus = document.activeElement;
+  book.setAttribute("aria-label", label); book.replaceChildren(...nodes.filter(Boolean)); book.hidden = false; book.scrollTop = 0; book.focus({ preventScroll: true });
+  $("storiesButton").setAttribute("aria-expanded", label === "Stories"); $("menuButton").setAttribute("aria-expanded", label === "Menu");
+}
+function closeBook() {
+  if ($("book").hidden) return;
+  $("book").hidden = true; chosen = null; if (scene) scene.chosen = null;
+  $("storiesButton").setAttribute("aria-expanded", false); $("menuButton").setAttribute("aria-expanded", false);
+  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+}
+const closer = () => button("Close", closeBook, "plain");
+const rows = nodes => { const box = el("div", null, { className: "rows" }); box.append(...nodes); return box; };
+
+function openDiary(name) {
+  if (playing) stop();
+  const d = hist.diary(name, year, scene.state), facts = el("dl", null, { className: "facts" });
+  for (const [k, v] of d.alive ? [["Loves", d.loves], ["Fears", d.fears], ["Thinks", d.thinks]] : [["Thought", d.thinks]]) facts.append(el("dt", k), el("dd", v));
+  const pages = el("ul", null, { className: "diary" });
+  for (const e of d.entries) { const li = el("li"); li.append(el("span", `Year ${e.year}`), el("q", e.text)); pages.append(li); }
+  const buttons = el("div", null, { className: "buttons" });
+  if (d.alive && scene.spots.length) buttons.append(button("Look back through their eyes", () => theirStories(name), "main"));
+  buttons.append(closer());
+  openBook(`${d.name}'s diary`, el("h2", d.name), el("p", `${d.alive ? `Age ${d.age}` : d.end} ${d.alive ? "· " : ""}${d.where} · ${d.came}`, { className: "soft" }), facts, pages, buttons);
+  chosen = name; scene.chosen = name;
+}
+
+function theirStories(name) {
+  openBook("Look back", el("h2", `Looking back as ${short(name)}`), el("p", "They only see what they were told.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story, name)))), closer());
+}
+
+function chooseEyes(story) {
+  // one person from each house, so the versions differ as much as they can
+  const seen = new Set(), named = [], all = scene.state.people.filter(p => p.status === "alive");
+  for (const p of all.sort((a, b) => (TOWNS.indexOf(a.village) !== story.town) - (TOWNS.indexOf(b.village) !== story.town))) { const t = hist.told(story, p.name, year, scene.state).text; if (!seen.has(t) && named.length < 8) { seen.add(t); named.push(p.name); } }
+  openBook("Whose eyes?", el("h2", "Whose eyes?"), el("p", named.length ? "Each of them would find something different here." : "There's nobody left to ask.", { className: "soft" }), rows(named.map(name => button(`${short(name)}, house ${hist.people.get(name).house}`, () => lookBack(story, name)))), closer());
+}
+
+function traceBack(story) {
+  const steps = el("ol"), start = story.event, up = [start, ...hist.because(start)];
+  for (const e of up) steps.append(el("li", `Year ${e.year}: ${hist.phrase(e)}${story.act && e === start ? `, the year ${hist.phrase(story.act)}` : ""}`));
+  openBook("Trace", el("h2", "Traced back"), el("p", "Each line happened because of the one below it.", { className: "soft" }), steps, closer());
+}
+
+function openStories() {
+  if (playing) stop();
+  const names = town => scene.state.people.filter(p => p.status === "alive" && p.village === town).map(p => button(`${short(p.name)}, ${p.age}`, () => openDiary(p.name)));
+  openBook("Stories", el("h2", "Stories"), el("p", scene.spots.length ? "What they talk about this year. Pick one to look underneath." : "Nothing has left a mark on them yet.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story)))),
+    ...TOWNS.flatMap(town => [el("h2", town), rows(names(town).length ? names(town) : [el("p", "Nobody lives here now.", { className: "soft" })])]), closer());
+}
+
+function openMenu() {
+  if (playing) stop();
+  const form = el("form"), label = el("label", "Seed"), input = el("input", null, { id: "seed", type: "number", min: 0, max: 4294967295, step: 1, required: true, value: seed });
+  label.append(input); form.append(label, el("button", "New world", { type: "submit" }));
+  form.onsubmit = e => { e.preventDefault(); attempt(() => { closeBook(); beginWorld(input.valueAsNumber, []); }); };
+  const link = el("a", "Open this world in the plain view", { href: `index.html?seed=${seed}&acts=${acts.join(",")}` }), p = el("p"); p.append(link);
+  openBook("Menu", el("h2", "Menu"), form, el("p", "The same seed and the same acts always give the same history.", { className: "soft" }), p, rows([button("Play the opening again", () => { closeBook(); startOpening(); })]), closer());
+}
+$("storiesButton").onclick = () => attempt(() => $("book").getAttribute("aria-label") === "Stories" && !$("book").hidden ? closeBook() : openStories());
+$("menuButton").onclick = () => attempt(() => $("book").getAttribute("aria-label") === "Menu" && !$("book").hidden ? closeBook() : openMenu());
+addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("book").hidden) closeBook(); else if (looking) leaveLook(); } });
+
+// --- the opening: one short life, and then the rest of you ---
+function startOpening() {
+  seed = OPENING_SEED; acts = ["shake"]; looking = null; choosing = null; playing = false;
+  newHistory();
+  const wedding = hist.inYear(1).find(e => e.details.occasion === "marry" && e.details.hosts && hist.houses.get(e.details.house)?.fell?.year === 1 && e.details.ways.where === "indoors");
+  const me = wedding?.details.hosts.find(n => hist.people.get(n).died?.year === 1);
+  if (!me) return beginWorld(seed, []); // the rules changed and this seed no longer has that wedding
+  const with_ = hist.inYear(1).filter(e => e.what === "died in the collapse" && hist.people.get(e.who).house === wedding.details.house && e.who !== me).map(e => e.who);
+  opening = { me, wedding, partner: wedding.details.hosts.find(n => n !== me), guests: with_, step: "lamps", lit: 0, of: 7, stamp: 0, dark: 0 };
+  document.body.classList.add("opening"); $("title").hidden = true; $("bottom").hidden = false; $("top").hidden = true; $("time").hidden = true;
+  const h = hist.houses.get(wedding.details.house), [x, y] = paint.housePos(h.town, h.slot);
+  Object.assign(opening, { x, y });
+  show(0);
+  scene = buildScene(0, { dusk: 1, spots: [], marks: [] });
+  const party = [me, opening.partner, ...with_, ...scene.people.filter(p => hist.people.get(p.name).town === h.town).map(p => p.name)];
+  [...new Set(party)].slice(0, 13).forEach((name, i) => { const p = scene.people.find(q => q.name === name), a = (i - 2) / 11 * 6.283, px = i < 2 ? x - 6 + i * 13 : x + Math.cos(a) * 46, py = i < 2 ? y + 17 : y + 21 + Math.sin(a) * 15; p.home = [px, py]; p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.05, step: 0 }; });
+  scene.chosen = me;
+  paint.cam = paint.frame(x, paint.ground(x, y) + 24, paint.wide ? 2.7 : 2.1);
+  paint.paint(scene); fx = { fade: 1, quiet: true };
+  lampBeat();
+}
+const age = () => hist.stateAt(0).people.find(p => p.name === opening.me).age;
+function lampBeat() {
+  const left = opening.of - opening.lit;
+  say(`Your name is ${short(opening.me)}. You're ${age()}, and tonight you're getting married.`, left === opening.of ? "Tap the lamps to light them." : `${left} left to light.`);
+  choices(button("Light a lamp", lightLamp), button("Skip the opening", () => beginWorld(OPENING_SEED, []), "plain"));
+}
+function lightLamp() { if (opening?.step !== "lamps") return; if (++opening.lit >= opening.of) vows(); else lampBeat(); }
+function vows() {
+  const w = opening.wedding.details.ways;
+  opening.step = "vows";
+  say(`You marry ${short(opening.partner)} ${w.where}, ${w.when}, ${w.how}. ${new Intl.ListFormat("en").format(opening.guests.map(short))} squeeze in to watch.`);
+  choices(button("Start the dancing", () => { opening.step = "stamp"; say("Everyone's dancing. The whole house is moving.", "Stamp your feet. Press and hold anywhere."); choices(button("Stamp", () => { opening.auto = true; })); }, "main"));
+}
+function collapse() {
+  opening.step = "fall"; opening.at = clock; choices();
+  say("The floor moves.");
+  fx.dust = [{ x: opening.x, y: opening.y }]; fx.u = 0;
+}
+function afterFall() {
+  opening.step = "dark";
+  const end = hist.people.get(opening.me).died, others = opening.guests.map(short);
+  say(`${short(opening.me)} died in the collapse in year ${end.year}. So did ${new Intl.ListFormat("en").format(others)}.`);
+  choices(button("Open your eyes", pullBack, "main"));
+}
+function pullBack() {
+  opening.step = "rise"; opening.at = clock; choices();
+  scene = buildScene(1, { spots: [], dusk: 0 }); for (const p of scene.people) delete p.at; scene.party = null;
+  fx = { fade: 1, quiet: true, dust: [] };
+  paint.paint(scene);
+  say(`You're not ${short(opening.me)}.`);
+  moveCamera({ x: paint.W / 2, y: paint.H / 2, z: 1 }, 6500, () => {
+    say(`You're what ${short(opening.me)} was standing on.`, "You felt someone stamp, and you moved. You didn't mean anything by it.");
+    choices(button("Let the years pass", () => { opening = null; reveal_(); show(1, { animate: false }); play(); }, "main"));
+  });
+}
+function reveal_() { document.body.classList.remove("opening"); $("top").hidden = false; $("time").hidden = false; $("bottom").hidden = false; $("title").hidden = true; }
+
+function beginWorld(newSeed, newActs) {
+  opening = looking = null; playing = false; choosing = null; camMove = null; seed = newSeed; acts = newActs;
+  paint.home(); newHistory(); reveal_();
+  show(acts.length * 10); choose(acts.length);
+}
+
+// --- touching the painting ---
+let touch = null;
+const point = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * paint.W, (e.clientY - r.top) / r.height * paint.H]; };
+function under([sx, sy]) {
+  const [x, y] = paint.world(sx, sy), reach = matchMedia("(pointer: coarse)").matches ? 9 : 2;
+  let best = null, near = 1;
+  for (const t of paint.targets || []) { const d = Math.hypot(x - t.x, (y - t.y) * (t.type === "spot" ? 1.5 : 1)) / (t.r + reach) + (t.type === "spot" ? .25 : 0); if (d < near) { near = d; best = t; } }
+  return best;
+}
+canvas.addEventListener("pointerdown", e => {
+  if (!scene || touch) return;
+  const p = point(e); canvas.setPointerCapture(e.pointerId);
+  touch = { id: e.pointerId, from: p, last: p, at: clock, moved: 0 };
+  if (looking?.picture) rub(...p, 3);
+});
+canvas.addEventListener("pointermove", e => {
+  if (!scene) return;
+  const p = point(e);
+  if (!touch) { if (!looking && !opening) { const t = under(p); hover = t?.type === "spot" ? t.id : null; scene.hover = hover; canvas.classList.toggle("pointing", !!t); canvas.title = t ? (t.type === "spot" ? scene.spots.find(s => s.id === t.id)?.story.title || "" : short(t.name)) : ""; } return; }
+  if (e.pointerId !== touch.id) return;
+  touch.moved = Math.max(touch.moved, Math.hypot(p[0] - touch.from[0], p[1] - touch.from[1]));
+  if (looking?.picture) { const n = Math.max(1, Math.ceil(Math.hypot(p[0] - touch.last[0], p[1] - touch.last[1]) / 14)); for (let i = 1; i <= n; i++) rub(mix(touch.last[0], p[0], i / n), mix(touch.last[1], p[1], i / n), 2); }
+  touch.last = p;
+});
+canvas.addEventListener("pointercancel", () => { touch = null; fx.hold = null; });
+canvas.addEventListener("pointerup", e => {
+  if (!touch || e.pointerId !== touch.id) return;
+  const { from, last, at, moved, done } = touch, held = clock - at; touch = null; fx.hold = null;
+  if (done || looking) return;
+  attempt(() => {
+    if (opening) { if (opening.step === "lamps" && moved < 14) lightLamp(); return; }
+    if (choosing !== null && last[1] - from[1] > 120 && Math.abs(last[0] - from[0]) < 90 && held < 1.2) return doAct("rain");
+    if (moved > 10) return;
+    const t = under(from);
+    if (!t) return closeBook();
+    if (t.type === "spot") lookBack(scene.spots.find(s => s.id === t.id).story); else openDiary(t.name);
+  });
+});
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+
+// --- every frame ---
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!scene || broken || document.hidden) { frame.last = now; return; }
+  const dt = Math.min(.1, (now - (frame.last || now)) / 1000); frame.last = now; clock += dt;
+  try { tick(dt); } catch (error) { broken = true; console.error(error); say("The painting stopped.", `${error.message}. The plain view still works.`); }
+}
+function tick(dt) {
+  const since = clock - yearStart;
+  if (fx.fade < 1) fx.fade = Math.min(1, fx.fade + dt / .7);
+  if (!opening) {
+    const u = clamp(since / 2, 0, 1); fx.u = u;
+    const swell = clamp(since / .5, 0, 1) * clamp((3.8 - since) / 1, 0, 1);
+    fx.rain = fx.act === "sent rain" ? swell : 0; fx.silence = fx.act === "stayed silent" ? swell : 0;
+    fx.quake = fx.act === "shook the ground" && !calm ? clamp(1.6 - since, 0, 1) : 0;
+  }
+  if (camMove) {
+    camMove.u = Math.min(1, camMove.u + dt * 1000 / camMove.ms);
+    const { from, to, u, done } = camMove, k = smooth(u), z = from.z * (to.z / from.z) ** k, w = Math.abs(to.z - from.z) < .01 ? k : (1 / z - 1 / from.z) / (1 / to.z - 1 / from.z);
+    paint.cam = { x: mix(from.x, to.x, w), y: mix(from.y, to.y, w), z };
+    if (camMove.out) fx.fade = 1 - u; // the wide painting shows through as the close one goes
+    else if (!camMove.half && u > .5) { camMove.half = true; paint.paint(scene, to); fx.fade = 0; }
+    if (u >= 1) { if (camMove.out) { paint.paint(scene, to); fx.fade = 1; } paint.cam = { ...to }; camMove = null; done?.(); }
+  }
+  if (touch && !touch.done && touch.moved < 12 && !looking) {
+    const held = clock - touch.at;
+    if (choosing !== null && !opening && held > .35) { fx.hold = { at: touch.from, u: clamp((held - .35) / 1, 0, 1) }; if (held > 1.35) { touch.done = true; fx.hold = null; attempt(() => doAct("shake")); } }
+    if (opening?.step === "stamp") { opening.stamp += dt; fx.hold = { at: touch.from, u: clamp(opening.stamp / 1.8, 0, 1) }; }
+  }
+  if (opening) {
+    if (opening.auto && opening.step === "stamp") opening.stamp += dt;
+    if (opening.step === "lamps" || opening.step === "vows" || opening.step === "stamp") fx.lamps = { x: opening.x, y: opening.y, lit: opening.lit, of: opening.of };
+    if (opening.step === "stamp") { fx.quake = calm ? 0 : clamp(opening.stamp / 1.8, 0, 1) * .5; if (opening.stamp > 1.8) { if (touch) touch.done = true; fx.hold = null; collapse(); } for (const p of scene.people) if (p.home) { p.at.x = p.home[0] + Math.sin(clock * 3 + p.seed) * 3; p.at.hop = Math.sin(clock * 5 + p.seed) ** 2 * 2; } }
+    if (opening.step === "fall") { const u = clock - opening.at; fx.u = u / 2.4; fx.quake = calm ? 0 : clamp(2.4 - u, 0, 1); fx.dark = clamp((u - .7) / 1.6, 0, 1); if (u > 1.2) fx.lamps = null; if (u > 2.8) afterFall(); }
+    if (opening?.step === "rise") { fx.dark = clamp(1 - (clock - opening.at) / 2.2, 0, 1); fx.quake = 0; }
+  } else if (scene.party) fx.lamps = { ...scene.party, lit: 7, of: 7 }; else fx.lamps = null;
+  fx.still = calm; fx.moving = !!camMove;
+  if (looking) fx.lamps = null;
+  paint.live(scene, calm ? 1 : clock, fx);
+  if (looking?.picture) {
+    const l = looking, [sx, sy] = paint.screen(l.x, paint.ground(l.x, l.y));
+    l.picture.work();
+    l.open += (l.want - l.open) * Math.min(1, dt * 1.7 + (calm ? 1 : 0)); if (!l.want && l.open < .01) l.open = 0;
+    l.rubs = l.rubs.filter(r => clock - r.t < RUB_LIFE);
+    if (!l.told) { const g = paint.g; g.setTransform(paint.Q, 0, 0, paint.Q, 0, 0); g.strokeStyle = `rgba(255,210,122,${.65 + .3 * Math.sin(clock * 4)})`; g.lineWidth = 3; g.setLineDash([9, 9]); g.beginPath(); g.ellipse(sx, sy, 104, 66, 0, 0, 7); g.stroke(); g.setLineDash([]); }
+    if (l.rubs.length || l.open) paint.uncover(l.picture.image, l.rubs, clock, l.open ? { x: sx, y: sy, r: l.open * paint.W * 1.15 } : null, RUB_LIFE);
+  }
+  canvas.classList.toggle("rubbing", !!looking);
+  if (playing && since * 1000 > (fx.act ? ACT_YEAR_MS : YEAR_MS)) attempt(() => { if (year >= acts.length * 10) { stop(false); choose(acts.length); } else show(year + 1, { animate: true }); });
+}
+
+let resizing;
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => attempt(() => {
+  if (!paint) return;
+  paint.resize(); camMove = null;
+  if (opening) { const step = opening.step; if (["rise", "dark", "fall"].includes(step)) { opening = null; reveal_(); show(1); play(); } else startOpening(); return; }
+  if (looking) { looking = null; }
+  if (scene) { show(year); idle(); }
+}), 150); });
+
+// --- start ---
+try {
+  paint = new Painter(canvas);
+  sim = await loadSim();
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("orrow")); } catch { /* nothing saved */ }
+  const wanted = new URLSearchParams(location.search), ok = list => list.every(a => a in ACTS);
+  const asked = wanted.has("seed") ? { seed: Number(wanted.get("seed")), acts: (wanted.get("acts") || "").split(",").filter(Boolean) } : null;
+  // a finished painting behind the title
+  seed = OPENING_SEED; hist = null; acts = []; const keep = saved; const store = JSON.stringify(saved);
+  newHistory(); if (saved) localStorage.setItem("orrow", store); show(0);
+  if (asked && Number.isInteger(asked.seed) && asked.seed >= 0 && ok(asked.acts)) beginWorld(asked.seed, asked.acts);
+  else {
+    $("loading").textContent = "Something is alive under this valley."; $("begin").hidden = false;
+    $("start").onclick = () => attempt(startOpening);
+    $("skip").onclick = () => attempt(() => beginWorld(OPENING_SEED, []));
+    if (keep?.acts?.length && ok(keep.acts)) $("begin").prepend(button("Continue your world", () => beginWorld(keep.seed, keep.acts), "main"));
+  }
+  requestAnimationFrame(frame);
+} catch (error) {
+  console.error(error);
+  $("loading").textContent = `Couldn't start: ${error.message}`;
+}
+if (new URLSearchParams(location.search).has("debug")) window.orrow = { get hist() { return hist; }, get scene() { return scene; }, get paint() { return paint; }, get looking() { return looking; }, get year() { return year; }, show: y => { choosing = null; stop(false); show(y); idle(); }, lookBack, openDiary, void: hash };
