@@ -3,6 +3,9 @@ from dataclasses import dataclass, field
 # what each act looks like in the log
 ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent"}
 
+# every way a life can end in the log
+DEATHS = ["starved", "died of old age", "died in the collapse"]
+
 @dataclass
 class Person:
     name: str
@@ -15,6 +18,7 @@ class Person:
     last_shake: int | None = None
     belief: str = "unsure"
     grudge: int = 0  # how many rains it takes to be forgiven
+    house: int = 0
     memories: list = field(default_factory=list)
 
 @dataclass
@@ -46,7 +50,7 @@ def check_rules(log):
     for event in log:
         if event.who in dead:
             problems.append(f"Year {event.year}: {event.who} is dead but did {event.what} after dying")
-        if event.what == "starved" or event.what == "died of old age":
+        if event.what in DEATHS:
             dead.append(event.who)
         if event.caused_by is not None and event.caused_by >= event.id:
             problems.append(f"Year {event.year}: {event.what} came before its cause")
@@ -59,7 +63,7 @@ def rebuild(log, until=None):
         if until is not None and event.year > until:
             break
         if event.what == "settled" or event.what == "was born":
-            people[event.who] = Person(event.who, event.details["age"], event.details["food"], kind=event.details["kind"])
+            people[event.who] = Person(event.who, event.details["age"], event.details["food"], kind=event.details["kind"], house=event.details["house"])
         elif event.who in people:
             people[event.who].food += event.details.get("food", 0)
             people[event.who].grudge += event.details.get("grudge", 0)
@@ -74,7 +78,7 @@ def rebuild(log, until=None):
             if event.what == "lost food due to earthquake":
                 people[event.who].last_shake = event.id
                 people[event.who].memories.append(event.id)
-        if event.what == "starved" or event.what == "died of old age":
+        if event.what in DEATHS:
             people[event.who].status = "dead"
         if event.who == "the weather":
             for person in people.values():
@@ -93,11 +97,14 @@ def run(seed, acts=("silence",) * 10):
     names = ["Tamsin", "Toby", "Wren", "Rory", "Milo", "Luna", "Jasper", "Ivy", "Finn", "Eloise", "Dahlia", "Caspian", "Aurora", "Bram", "Celeste", "Dorian", "Elara", "Felix", "Gideon", "Hazel"]
     people = []
     for name in names:
-        people.append(Person(name, rng.randint(18, 50), rng.randint(3, 10), kind=rng.choice([True, False])))
+        # four to a house, in order: the first four in house 1, the next four in house 2
+        people.append(Person(name, rng.randint(18, 50), rng.randint(3, 10), kind=rng.choice([True, False]), house=len(people) // 4 + 1))
+    houses = [1, 2, 3, 4, 5]  # the ones still standing
+    newest_house = 5
 
     log = []
     for person in people:
-        log.append(Event(id = len(log), year = 0, place = "Low Tansy", who = person.name, what = "settled", details = {"age": person.age, "food": person.food, "kind": person.kind}))
+        log.append(Event(id = len(log), year = 0, place = "Low Tansy", who = person.name, what = "settled", details = {"age": person.age, "food": person.food, "kind": person.kind, "house": person.house}))
 
     def show(event):
         if event.caused_by is None:
@@ -116,6 +123,19 @@ def run(seed, acts=("silence",) * 10):
             act_event = Event(id = len(log), year = year, place = "Low Tansy", who = "the planet", what = ACTS[act])
             log.append(act_event)
 
+        # collapse
+        if acting and act == "shake" and alive:
+            fallen = rng.choice(sorted({person.house for person in alive}))
+            houses.remove(fallen)
+            fall = Event(id = len(log), year = year, place = "Low Tansy", who = f"house {fallen}", what = "fell", caused_by = act_event.id)
+            log.append(fall)
+            for person in alive:
+                if person.house == fallen:
+                    person.status = "dead"
+                    log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "died in the collapse", caused_by = fall.id))
+                    print(f"Year {year}: {person.name} died in the collapse at {person.age}")
+            alive = [person for person in alive if person.status == "alive"]
+
         # weather
         weather = rng.choice(["good", "bad", "bad"])
         weather_cause = None
@@ -126,8 +146,17 @@ def run(seed, acts=("silence",) * 10):
         log.append(weather_choice)
         if weather == "good" and 0 < len(alive) < 20:
             baby = Person(f"{rng.choice(names)} of year {year}", 0, 5, kind=rng.choice([True, False]))
+            # join the fullest house that has room, so babies don't end up living alone
+            living_in = [person.house for person in alive]
+            with_room = [house for house in houses if living_in.count(house) < 4]
+            if not with_room:
+                newest_house += 1
+                houses.append(newest_house)
+                with_room = [newest_house]
+                log.append(Event(id = len(log), year = year, place = "Low Tansy", who = f"house {newest_house}", what = "was built", caused_by = weather_choice.id))
+            baby.house = max(with_room, key=living_in.count)
             people.append(baby)
-            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = baby.name, what = "was born", caused_by = weather_choice.id, details = {"age": baby.age, "food": baby.food, "kind": baby.kind}))
+            log.append(Event(id = len(log), year = year, place = "Low Tansy", who = baby.name, what = "was born", caused_by = weather_choice.id, details = {"age": baby.age, "food": baby.food, "kind": baby.kind, "house": baby.house}))
 
         for person in alive:
             # age
@@ -230,7 +259,7 @@ def run(seed, acts=("silence",) * 10):
 
     print("\nWhy they died:")
     for event in log:
-        if event.what == "starved":
+        if event.what in DEATHS and event.caused_by is not None:
             event_id = event.id
             while event_id is not None:
                 show(log[event_id])

@@ -36,13 +36,38 @@ def check_acts(log, acts):
     return problems
 
 
+def check_houses(log):
+    """A shake brings down one house, and exactly the people living in it die."""
+    problems = []
+    fallen = []
+    for event in log:
+        if event.what == "shook the ground":
+            before = [p for p in villager.rebuild(log, event.year - 1) if p.status == "alive"]
+            falls = [e for e in log if e.caused_by == event.id and e.what == "fell"]
+            if len(falls) != (1 if before else 0):
+                problems.append(f"Year {event.year}: a shake brought down {len(falls)} houses")
+            for fall in falls:
+                lived_there = [p.name for p in before if fall.who == f"house {p.house}"]
+                died = [e.who for e in log if e.caused_by == fall.id]
+                if not died or died != lived_there:
+                    problems.append(f"Year {event.year}: {fall.who} fell on the wrong people")
+        elif event.what == "fell":
+            fallen.append(event.who)
+        elif event.what == "was born":
+            home = event.details["house"]
+            housemates = [p for p in villager.rebuild(log, event.year - 1) if p.status == "alive" and p.house == home]
+            if f"house {home}" in fallen or len(housemates) > 3:
+                problems.append(f"Year {event.year}: {event.who} was born into a house with no room")
+    return problems
+
+
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
     bad_seeds = 0
     for seed in range(count):
         acts = pick_acts(seed)
         log, people = quiet_run(seed, acts)
-        problems = villager.check_rules(log) + check_acts(log, acts)
+        problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log)
         if villager.rebuild(log) != people:
             problems.insert(0, "the village rebuilt from the log doesn't match the real one")
         if (log, people) != quiet_run(seed, acts):
