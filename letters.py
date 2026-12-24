@@ -59,7 +59,10 @@ def act_on_old_news(village, alive, year, rng, log, add):
     """
     for sender in village.believes:
         if village.believes[sender] == "war":
-            add(year, village.name, village.name, f"lit watch fires because of the war in {sender}", None, {})
+            for event in log:
+                if event.place == village.name and event.what.startswith(f"got word from {sender} that it went to war"):
+                    letter = event
+            add(year, village.name, village.name, f"lit watch fires because of the war in {sender}", letter.id, {})
 
 # ---- writing ----
 
