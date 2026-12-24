@@ -1,7 +1,9 @@
 from dataclasses import dataclass, field
 
+import customs
+
 # what each act looks like in the log
-ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent"}
+ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent", "lift": "lifted the stone"}
 
 # every way a life can end in the log
 DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid"]
@@ -42,7 +44,9 @@ class Person:
     grudge: int = 0  # how many rains it takes to be forgiven
     house: int = 0
     village: str = "Low Tansy"
+    married_to: str | None = None
     memories: list = field(default_factory=list)
+    customs: dict = field(default_factory=dict)  # what each custom is about, and the event where they took it up
 
 # what one village feels about the other
 @dataclass
@@ -118,6 +122,11 @@ def rebuild(log, until=None):
             if event.what == "lost food due to earthquake":
                 people[event.who].last_shake = event.id
                 people[event.who].memories.append(event.id)
+            if event.what.startswith("married"):
+                people[event.who].married_to = other
+                people[other].married_to = event.who
+            if "topic" in event.details:
+                customs.take(people[event.who], event)
         if event.what in DEATHS:
             people[event.who].status = "dead"
         if event.who == "the weather":
@@ -289,6 +298,12 @@ def run(seed, acts=("silence",) * 10):
     for person in people:
         log.append(Event(id = len(log), year = 0, place = person.village, who = person.name, what = "settled", details = {"age": person.age, "food": person.food, "kind": person.kind, "house": person.house}))
 
+    # customs get their own random numbers, so they never change the weather or who lives
+    custom_rng = Random(seed + 1000000)
+    def add(year, place, who, what, caused_by, details):
+        return record(log, year, place, who, what, caused_by, details)
+    customs.old_songs(people, log, add)
+
     def show(event):
         if event.caused_by is None:
             print(f"Year {event.year}: {event.who} {event.what}")
@@ -297,11 +312,26 @@ def run(seed, acts=("silence",) * 10):
             print(f"Year {event.year}: {event.who} {event.what}, because {cause.who} {cause.what}")
 
     for year in range(1, len(acts) * 10 + 1):
-        # act
         acting = year % 10 == 1
+
+        # customs: weddings, names, burials, feasts and songs
+        held = {}
+        customs_before = {}
+        for village in villages:
+            alive = [person for person in living(people) if person.village == village.name]
+            customs_before[village.name] = customs.customs_of(alive, log)
+            held[village.name] = customs.hold_occasions(alive, year, village.name, acting, custom_rng, log, add)
+
+        # act
         if acting:
             act = acts[year // 10]
             act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act])
+            if act == "lift":
+                # moving the stone answers the song, if anyone sang this year
+                for songs in held.values():
+                    for event in songs:
+                        if event.details["occasion"] == "sing to the stone" and event.place == customs.STONE_VILLAGE:
+                            act_event.caused_by = event.id
             log.append(act_event)
 
         alive_in = {}  # who was alive in each village when the year began
@@ -471,6 +501,15 @@ def run(seed, acts=("silence",) * 10):
                     if person.status == "alive" and person.belief != "forgetful":
                         person.belief = "forgetful"
                         log.append(Event(id = len(log), year = year, place = village.name, who = person.name, what = f"felt forgotten when {starved[0].name} starved", caused_by = act_event.id, details = {"belief": "forgetful"}))
+
+        # customs: what people make of the year, and what they pass on
+        for village in villages:
+            alive = [person for person in living(people) if person.village == village.name]
+            customs.make_sense(alive, held[village.name], year, village.name, custom_rng, log, add)
+        customs.cross_river(people, year, custom_rng, log, add)
+        for village in villages:
+            alive = [person for person in living(people) if person.village == village.name]
+            customs.forget(customs_before[village.name], alive, year, village.name, log, add)
 
     print("\nEvent Log:")
     for event in log:

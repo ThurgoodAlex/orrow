@@ -61,6 +61,7 @@
     <div class="controls">
       <button type="button" data-act="rain">Send rain</button>
       <button type="button" data-act="shake">Shake</button>
+      <button type="button" data-act="lift">Move the stone</button>
       <button type="button" data-act="silence">Stay silent</button>
       <button type="button" id="cancel" hidden>Never mind</button>
     </div>
@@ -119,7 +120,7 @@ const names = new Intl.ListFormat("en");
 const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.place}|${event.what}|${event.caused_by}`;
 
 const $ = id => document.getElementById(id);
-const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence" };
+const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone" };
 let DEATHS = []; // filled in from villager.py
 let python, log = [], diedIn = {}, timer = null;
 let seed = 1, acts = [];
@@ -364,13 +365,16 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const response = await fetch("villager.py", { cache: "no-store" });
-  if (!response.ok) throw new Error(`villager.py wasn't found (${response.status}).`);
-  const source = await response.text();
+  const files = ["villager.py", "customs.py"];
+  const sources = await Promise.all(files.map(async file => {
+    const response = await fetch(file, { cache: "no-store" });
+    if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);
+    return response.text();
+  }));
   const { loadPyodide } = await import(`${PYODIDE}pyodide.mjs`);
   python = await loadPyodide({ indexURL: PYODIDE });
   python.setStdout({ batched: () => {} }); // run() prints thousands of lines we don't need here
-  python.FS.writeFile("villager.py", source);
+  files.forEach((file, i) => python.FS.writeFile(file, sources[i]));
   python.runPython(GLUE);
   DEATHS = JSON.parse(python.runPython("json.dumps(villager.DEATHS)"));
   seed = $("seed").valueAsNumber;

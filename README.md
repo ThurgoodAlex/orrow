@@ -15,7 +15,7 @@ The full spec is the [Orrow world guide](https://claude.ai/artifact/QEpKPhCFHfXd
 
 ## Watch it in the browser
 
-`index.html` lets you play the planet. Send rain, shake or stay silent, watch the next ten years, then act again or go back and choose differently. It runs `villager.py` in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
+`index.html` lets you play the planet. Send rain, shake or stay silent, watch the next ten years, then act again or go back and choose differently. It runs `villager.py` and `customs.py` in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
 
 ```
 python -m http.server 8000 --bind 127.0.0.1

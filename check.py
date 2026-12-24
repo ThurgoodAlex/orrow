@@ -54,7 +54,7 @@ def check_houses(log):
                 problems.append(f"Year {event.year}: a shake brought down the wrong number of houses")
         elif event.what == "fell":
             lived_there = [name for name, home in homes.items() if (event.place, event.who) == (home[0], f"house {home[1]}")]
-            died = [e.who for e in log if e.caused_by == event.id]
+            died = [e.who for e in log if e.caused_by == event.id and e.what in villager.DEATHS]
             if not died or died != lived_there:
                 problems.append(f"Year {event.year}: {event.who} fell on the wrong people")
             fallen.update(homes[name] for name in lived_there)
@@ -104,10 +104,49 @@ def check_villages(log):
     return problems
 
 
+def check_customs(log):
+    """Every custom has a real reason behind it, and people do things the way their customs say."""
+    problems = []
+    keeps = {}  # each person's customs, as topic: event
+    for event in log:
+        details = event.details
+        wrong = None
+        if "ways" in details:
+            for custom_id in details["kept"]:
+                custom = log[custom_id].details
+                if custom_id not in [kept for host in details["hosts"] for kept in keeps.get(host, {}).values()]:
+                    wrong = "followed a custom that none of the hosts keep"
+                if custom["way"] != details["ways"][custom["topic"].split()[-1]]:
+                    wrong = f"didn't {custom['custom']}, though they always do"
+        if "topic" in details:
+            mine = keeps.setdefault(event.who, {})
+            if "custom" not in details:
+                mine.pop(details["topic"], None)
+            else:
+                if event.caused_by is None and details["story"] != "old":
+                    wrong = f"took up a custom ({details['custom']}) for no reason"
+                if "teacher" in details:
+                    learned = log[event.caused_by]
+                    if keeps.get(details["teacher"], {}).get(details["topic"]) != learned.id:
+                        wrong = f"learned a custom from {details['teacher']}, who doesn't keep it"
+                    if learned.details["custom"] != details["custom"] or learned.details["began"] != details["began"]:
+                        wrong = "learned a different custom from the one they were shown"
+                # following the causes back always reaches the event where the custom began
+                step = event
+                while step.id > details["began"] and step.caused_by is not None and "teacher" in step.details:
+                    step = log[step.caused_by]
+                if step.id != details["began"] and step.caused_by != details["began"] and step.caused_by != log[details["began"]].caused_by:
+                    wrong = "has a custom that can't be traced back to its start"
+                mine[details["topic"]] = event.id
+        if wrong:
+            problems.append(f"Year {event.year}: {event.who} {wrong}")
+    return problems
+
+
 def check_seed(seed):
     acts = pick_acts(seed)
     log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log) + check_villages(log)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log) + check_villages(log) + check_customs(log)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):
