@@ -2,7 +2,7 @@
 // and handles acting, letting years pass, looking back, diaries and the opening.
 import { loadSim } from "./sim.js";
 import { History, TOWNS, short } from "./story.js";
-import { Painter, clamp, mix, smooth, hash } from "./paint.js";
+import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
 const $ = id => document.getElementById(id);
 const OPENING_SEED = 12540; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
@@ -32,10 +32,11 @@ function place(at) {
   if (at.house || at.door) { const h = hist.houses.get(at.house || at.door), [x, y] = p.housePos(h.town, h.slot); return at.door ? [x - 27, y + 9] : [x, y]; }
   if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
   if (at.stones) return p.stones;
+  if (at.mine !== undefined) return p.minePos(at.mine);
   if (at.graves !== undefined) { const [x, y] = p.graveyard[at.graves]; return [x + 18, y + 26]; }
-  if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (at.bank ? 50 : -50), y]; }
+  if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (east(at.bank) ? 50 : -50), y]; }
   if (at.green !== undefined) return p.greenPos(at.green, at.n);
-  if (at.edge !== undefined) { const [x, y] = p.towns[at.edge], side = at.edge ? -1 : 1; return [x + side * (p.wide ? 118 : 62), y + 24 - (at.n % 3) * 26]; }
+  if (at.edge !== undefined) { const [x, y] = p.towns[at.edge], side = east(at.edge) ? -1 : 1; return [x + side * (p.wide ? 118 : 62), y + 24 - (at.n % 3) * 26]; }
   return p.towns[t];
 }
 
@@ -44,15 +45,23 @@ function buildScene(at, extra = {}) {
   for (const p of living) { if (!rooms.has(p.house)) rooms.set(p.house, []); rooms.get(p.house).push(p); }
   const houses = [...hist.houses.values()].filter(h => h.built <= at).map(h => { const [x, y] = paint.housePos(h.town, h.slot); return { ...h, x, y, people: rooms.get(h.n)?.length || 0, fallen: h.fell && h.fell.year <= at ? at - h.fell.year : null }; });
   const byNumber = new Map(houses.map(h => [h.n, h]));
+  // Ninefold never sleeps ten nights in one place, so its tents shift a little each year
+  for (const h of houses) if (h.town === 2 && h.fallen === null) { h.x += (hash(h.n, at) - .5) * 20; h.y += (hash(at, h.n) - .5) * 10; }
   const dry = TOWNS.map(town => { let bad = 0, n = 0; for (let y = Math.max(1, at - 4); y <= at; y++) for (const e of hist.inYear(y)) if (e.who === "the weather" && e.place === town) { n++; if (e.what === "was bad") bad += y > at - 2 ? 1.25 : .8; } return n ? clamp(bad / n - .22, 0, 1) : .1; });
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
-  const towns = TOWNS.map(town => ({ settled: true, left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
-  const buried = [0, 0], graves = [];
+  const village = town => { // the habit, and the mine if they have one
+    const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
+    return { habit: v?.habit || null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
+  };
+  const towns = TOWNS.map(town => ({ settled: state.people.some(p => p.village === town) || hist.emptied(TOWNS.indexOf(town), at) !== null, ...village(town), left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
+  const buried = TOWNS.map(() => 0), graves = [];
   for (const p of hist.people.values()) if (p.died && p.died.year <= at) graves.push({ name: p.name, town: p.town, year: p.died.year, age: at - p.died.year, how: p.died.what });
   graves.sort((a, b) => a.year - b.year); // the yard holds 48, so the oldest stones wear away first
   const kept = TOWNS.flatMap((_, t) => graves.filter(g => g.town === t).slice(-48)).map(g => { const [x, y] = paint.gravePos(g.town, buried[g.town]++); return { ...g, x, y }; });
   const stories = hist.storiesIn(at, state), spots = stories.map(story => { const [x, y] = place(story.at); return { id: story.id, story, x, y, r: story.at.house ? 34 : story.custom ? 32 : 19 }; });
-  const [low, cut] = state.villages, now = hist.scenesOf(at);
+  // trust and fear were one number for each village at first, and are now kept for each neighbor
+  const feels = (from, to) => { const v = state.villages.find(v => v.name === from); return v?.feelings ? v.feelings[to] || { trust: 0, fear: 0, met: null } : v; };
+  const low = feels(TOWNS[0], TOWNS[1]), cut = feels(TOWNS[1], TOWNS[0]), now = hist.scenesOf(at);
   const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
   const made = { year: at, state, houses, dry, towns, people, graves: kept, spots, now, stoneUp: now.act === "lifted the stone",
     scars: houses.filter(h => h.fallen !== null && h.fallen < 45).map(h => ({ x: h.x, y: h.y, fresh: 1 - h.fallen / 45 })),
@@ -66,7 +75,7 @@ function buildScene(at, extra = {}) {
 function gather(made, event) {
   const d = event.details, town = TOWNS.indexOf(event.place), where = d.ways.where, sing = d.occasion === "sing to the stone";
   const [x, y] = sing ? paint.stones : where === "by the river" ? place({ bank: town }) : where === "indoors" && hist.houses.get(d.house) ? (([a, b]) => [a, b + 20])(place({ house: d.house })) : place({ green: town, n: 0 });
-  const guests = made.people.filter(p => TOWNS[town] === event.place && hist.people.get(p.name).town === town && (sing ? made.state.people.find(q => q.name === p.name).customs.sing !== undefined : true));
+  const guests = made.people.filter(p => TOWNS[town] === event.place && made.state.people.find(q => q.name === p.name).village === event.place && (sing ? made.state.people.find(q => q.name === p.name).customs.sing !== undefined : true));
   guests.sort((a, b) => d.hosts.includes(b.name) - d.hosts.includes(a.name));
   guests.slice(0, sing ? 9 : 10).forEach((p, i, all) => {
     const host = !sing && i < d.hosts.length && d.hosts.includes(p.name), a = i / all.length * 6.283;
@@ -86,7 +95,7 @@ function show(to, { animate = false } = {}) {
   if (animate) {
     const n = scene.now;
     Object.assign(lasting, { act: n.act, souls: n.died.map(spot).filter(Boolean), births: n.born.map(spot).filter(Boolean), dust: n.fell.map(spot).filter(Boolean) });
-    if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: 1 - from }; }
+    if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: TOWNS.indexOf(n.raid.what.slice(7)) }; }
   }
   fx = lasting; yearStart = clock;
   $("slider").value = year; $("year").textContent = `Year ${year}`;
@@ -103,7 +112,7 @@ function newHistory() {
   const at = y => `${100 * y / Math.max(last, 1)}%`, deadly = new Set(log.filter(e => sim.DEATHS.includes(e.what) && e.what !== "died of old age").map(e => e.year));
   // a tall mark, with a name on it, for the year a village emptied
   const ends = hist.empties;
-  const emptied = ends.map(({ year: y, town }, i) => { const u = el("u", `${TOWNS[town]} died out`); u.style.left = at(y); u.classList.toggle("left", y > last / 2); u.classList.toggle("up", i === 1 && y - ends[0].year < last * .4); return u; });
+  const emptied = ends.map(({ year: y, town }, i) => { const u = el("u", `${TOWNS[town]} died out`); u.style.left = at(y); u.classList.toggle("left", y > last / 2); u.classList.toggle("up", i % 2 === 1 && y - ends[i - 1].year < last * .4); return u; });
   $("strip").className = ends.length ? emptied.some(u => u.classList.contains("up")) ? "ends two" : "ends" : "";
   $("marks").replaceChildren(...[...deadly].map(y => { const i = el("i"); i.style.left = at(y); return i; }), ...acts.map((act, i) => { const b = el("b"); b.style.left = at(i * 10 + 1); b.style.background = ACT_COLOR[act]; return b; }), ...emptied);
   try { localStorage.setItem("orrow", JSON.stringify({ seed, acts })); } catch { /* private window: nothing is saved */ }
@@ -135,7 +144,7 @@ function choose(index) {
 // Nobody is left anywhere, so there's nothing left to act on.
 function over() {
   stop(false); choosing = null;
-  const end = TOWNS.map((_, t) => hist.emptied(t, year)).reduce((a, b) => a.year > b.year ? a : b), index = Math.max(0, Math.ceil(end.year / 10) - 1);
+  const end = TOWNS.map((_, t) => hist.emptied(t, year)).filter(Boolean).reduce((a, b) => a.year > b.year ? a : b), index = Math.max(0, Math.ceil(end.year / 10) - 1);
   say(year === end.year ? hist.caption(year) : `Nobody lives on you now. ${short(end.last.who)} was the last, in year ${end.year}.`, "This world is empty. You can go back and choose differently, or start again somewhere new.");
   choices(button(`Go back to year ${index * 10 + 1}`, () => { show(index * 10); choose(index); }, "main"), button("Start a new world", () => beginWorld(Math.floor(Math.random() * 100000), [])));
 }
@@ -254,7 +263,7 @@ function chooseEyes(story) {
   // one person from each house, so the versions differ as much as they can
   const seen = new Set(), named = [], all = scene.state.people.filter(p => p.status === "alive");
   for (const p of all.sort((a, b) => (TOWNS.indexOf(a.village) !== story.town) - (TOWNS.indexOf(b.village) !== story.town))) { const t = hist.told(story, p.name, year, scene.state).text; if (!seen.has(t) && named.length < 8) { seen.add(t); named.push(p.name); } }
-  openBook("Whose eyes?", el("h2", "Whose eyes?"), el("p", named.length ? "Each of them would find something different here." : "There's nobody left to ask.", { className: "soft" }), rows(named.map(name => button(`${short(name)}, house ${hist.people.get(name).house}`, () => lookBack(story, name)))), closer());
+  openBook("Whose eyes?", el("h2", "Whose eyes?"), el("p", named.length ? "Each of them would find something different here." : "There's nobody left to ask.", { className: "soft" }), rows(named.map(name => button(`${short(name)}, house ${hist.homeIn(name, year).house}`, () => lookBack(story, name)))), closer());
 }
 
 function traceBack(story) {
@@ -267,7 +276,7 @@ function openStories() {
   if (playing) stop();
   const names = town => scene.state.people.filter(p => p.status === "alive" && p.village === town).map(p => button(`${short(p.name)}, ${p.age}`, () => openDiary(p.name)));
   openBook("Stories", el("h2", "Stories"), el("p", scene.spots.length ? "What they talk about this year. Pick one to look underneath." : "Nothing has left a mark on them yet.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story)))),
-    ...TOWNS.flatMap(town => [el("h2", town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
+    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
 }
 
 function openMenu() {
