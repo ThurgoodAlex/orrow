@@ -82,11 +82,11 @@ function buildScene(at, extra = {}) {
 }
 
 // Two lines of people, facing each other across the river or the plains.
-function lineUp(made, { pair, fighters }) {
+function lineUp(made, { pair, sides, fighters }) {
   const [x, y] = paint.battlefield(pair), river = pair.includes(1), village = name => TOWNS.indexOf(made.state.people.find(q => q.name === name).village);
-  for (const town of pair) {
-    const side = (town === 1 || (!river && town === 0)) ? 1 : -1;
-    made.people.filter(p => !p.at && village(p.name) === town && (Array.isArray(fighters) ? fighters.includes(p.name) : p.age >= 16 && p.age <= 60 && !p.sick)).slice(0, 10).forEach((p, i) => {
+  for (const army of sides) {
+    const town = army[0], side = (town === 1 || (!river && town === 0)) ? 1 : -1, lines = army.map(t => made.people.filter(p => !p.at && village(p.name) === t && (Array.isArray(fighters) ? fighters.includes(p.name) : p.age >= 16 && p.age <= 60 && !p.sick)).slice(0, Math.ceil(10 / army.length)));
+    lines.flat().forEach((p, i) => {
       const py = y - 26 + (i % 5) * 13, px = (river ? paint.river(py) : x) + side * ((river ? 30 : 17) + Math.floor(i / 5) * 17 + (i % 2) * 5);
       p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side;
     });
