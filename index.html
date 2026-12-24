@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Low Tansy</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#ccc, #444); --soft: light-dark(#666, #aaa); --bad: light-dark(#b3261e, #ff8a80); }
+  body { font: 16px/1.45 system-ui, sans-serif; max-width: 1000px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 0; }
+  h2 { font-size: 1.05rem; margin: 0 0 8px; }
+  button, input { font: inherit; }
+  header, .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  header { justify-content: space-between; }
+  #seed { width: 7em; }
+  #status { color: var(--soft); min-height: 1.5em; margin: 8px 0; }
+  #status.error { color: var(--bad); }
+  .timeline { flex: 1 1 280px; }
+  #year { width: 100%; margin: 0; }
+  #marks { position: relative; height: 10px; margin: 0 8px; }
+  #marks span { position: absolute; width: 3px; height: 10px; margin-left: -1px; background: var(--bad); }
+  .hint, .soft { color: var(--soft); font-size: .9rem; }
+  #now { font-size: 1.15rem; margin: 16px 0; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 24px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  ul, ol { margin: 8px 0; padding-left: 20px; }
+  .death { color: var(--bad); }
+  .why { font-size: .85rem; padding: 0 6px; margin-left: 4px; }
+  details { margin-top: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Low Tansy</h1>
+  <form id="seedForm">
+    <label>Seed <input id="seed" type="number" step="1" min="0" max="4294967295" value="1" required></label>
+    <button id="runButton" disabled>Run</button>
+  </form>
+</header>
+<p id="status" role="status">Loading Python…</p>
+
+<div id="village" hidden>
+  <div class="controls">
+    <button id="play" type="button">Play</button>
+    <div class="timeline">
+      <input id="year" type="range" min="0" value="0" aria-label="Year">
+      <div id="marks" aria-hidden="true"></div>
+    </div>
+  </div>
+  <div class="hint">Red marks are years when someone died. The arrow keys move one year at a time.</div>
+  <p id="now"></p>
+  <main>
+    <section>
+      <h2>Villagers</h2>
+      <div id="people"></div>
+    </section>
+    <section>
+      <h2>What happened</h2>
+      <label class="soft"><input id="routine" type="checkbox"> Show harvests, meals and rot</label>
+      <ul id="events"></ul>
+    </section>
+  </main>
+</div>
+
+<script type="module">
+// villager.py does all the simulating. This page only asks it for two things,
+// the log from run(seed) and the villagers from rebuild(log, year), and draws them.
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const GLUE = `
+import json
+from dataclasses import asdict
+import villager
+
+log = []
+
+def start(seed):
+    global log
+    log, _ = villager.run(seed)
+    return json.dumps([asdict(event) for event in log])
+
+def village_in(year):
+    return json.dumps([asdict(person) for person in villager.rebuild(log, year)])
+`;
+const ROUTINE = ["gathered food", "ate", "lost food to rot"];
+const DEATHS = ["starved", "died of old age"];
+
+const names = new Intl.ListFormat("en");
+const isRefusal = event => event.what.startsWith("refused to feed");
+
+const $ = id => document.getElementById(id);
+let python, log = [], diedIn = {}, timer = null;
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function say(text, isError = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", isError);
+}
+
+function sentence(event) {
+  const food = event.details.food;
+  const amount = ROUTINE.includes(event.what) ? ` (${food > 0 ? "+" : ""}${food} food)` : "";
+  return `${event.who} ${event.what}${amount}`;
+}
+
+// Follow caused_by back to the first cause.
+function causes(event) {
+  const chain = [];
+  for (let id = event.caused_by; id !== null; id = log[id].caused_by) chain.push(log[id]);
+  return chain;
+}
+
+function drawPeople(people, year) {
+  const alive = people.filter(p => p.status === "alive");
+  const dead = people.filter(p => p.status === "dead");
+  const box = $("people");
+  const deadWasOpen = box.querySelector("details")?.open;
+  box.replaceChildren();
+
+  if (alive.length) {
+    const table = el("table");
+    const head = table.createTHead().insertRow();
+    for (const [title, cls] of [["Name"], ["Age", "num"], ["Food", "num"], ["Thinks you are"]]) {
+      const th = el("th", title, cls);
+      th.scope = "col";
+      head.append(th);
+    }
+    const body = table.createTBody();
+    for (const p of alive) {
+      const row = body.insertRow();
+      row.append(el("td", p.name), el("td", p.age, "num"), el("td", p.food, "num"), el("td", p.belief));
+    }
+    box.append(table);
+  } else {
+    box.append(el("p", "Nobody is left alive."));
+  }
+
+  if (dead.length) {
+    const details = el("details");
+    details.open = Boolean(deadWasOpen);
+    const list = el("ul");
+    for (const p of dead) list.append(el("li", `${p.name}, year ${diedIn[p.name]}, aged ${p.age}`));
+    details.append(el("summary", `Dead (${dead.length})`), list);
+    box.append(details);
+  }
+  return alive.length;
+}
+
+function drawEvents(year) {
+  const list = $("events");
+  list.replaceChildren();
+  // Refusals to the same person share one line, so they don't bury everything else.
+  const refusers = {};
+  for (const event of log) {
+    if (event.year !== year || !isRefusal(event)) continue;
+    (refusers[event.details.to] ??= []).push(event.who);
+  }
+  for (const event of log) {
+    if (event.year !== year) continue;
+    const together = isRefusal(event) ? refusers[event.details.to] : null;
+    if (together && together[0] !== event.who) continue;
+    if (ROUTINE.includes(event.what) && !$("routine").checked) continue;
+    const item = el("li");
+    item.append(el("span", together ? `${names.format(together)} ${event.what}` : sentence(event), DEATHS.includes(event.what) ? "death" : ""));
+    const chain = causes(event);
+    if (chain.length) {
+      const button = el("button", "Why?", "why");
+      button.type = "button";
+      button.setAttribute("aria-expanded", "false");
+      const trace = el("ol");
+      trace.hidden = true;
+      for (const cause of chain) trace.append(el("li", `Because ${sentence(cause)} in year ${cause.year}`));
+      button.onclick = () => {
+        trace.hidden = !trace.hidden;
+        button.setAttribute("aria-expanded", String(!trace.hidden));
+      };
+      item.append(button, trace);
+    }
+    list.append(item);
+  }
+  if (!list.children.length) list.append(el("li", "Nothing to tell."));
+}
+
+function draw() {
+  const year = Number($("year").value);
+  const people = JSON.parse(python.globals.get("village_in")(year));
+  const alive = drawPeople(people, year);
+  $("now").textContent = `Year ${year}: ${alive} alive`;
+  $("year").setAttribute("aria-valuetext", `Year ${year}, ${alive} alive`);
+  drawEvents(year);
+}
+
+function stop() {
+  clearInterval(timer);
+  timer = null;
+  $("play").textContent = "Play";
+}
+
+function step() {
+  const slider = $("year");
+  if (Number(slider.value) >= Number(slider.max)) return stop();
+  slider.value = Number(slider.value) + 1;
+  draw();
+}
+
+function runSeed(seed) {
+  stop();
+  log = JSON.parse(python.globals.get("start")(seed));
+  const deaths = log.filter(event => DEATHS.includes(event.what));
+  diedIn = Object.fromEntries(deaths.map(event => [event.who, event.year]));
+
+  const last = log.at(-1).year;
+  $("year").max = last;
+  $("year").value = 0;
+  $("marks").replaceChildren(...[...new Set(deaths.map(event => event.year))].map(year => {
+    const mark = el("span");
+    mark.style.left = `${100 * year / last}%`;
+    return mark;
+  }));
+  $("village").hidden = false;
+  draw();
+  say(`Seed ${seed}: ${log.length} events over ${last} years.`);
+}
+
+$("play").onclick = () => {
+  if (timer) return stop();
+  if ($("year").value === $("year").max) { $("year").value = 0; draw(); }
+  $("play").textContent = "Pause";
+  timer = setInterval(step, 800);
+};
+$("year").oninput = () => { stop(); draw(); };
+$("routine").onchange = () => drawEvents(Number($("year").value));
+$("seedForm").onsubmit = event => {
+  event.preventDefault();
+  try {
+    runSeed($("seed").valueAsNumber);
+  } catch (error) {
+    console.error(error);
+    say(`villager.py stopped with an error: ${error.message}`, true);
+  }
+};
+
+try {
+  if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
+  const response = await fetch("villager.py", { cache: "no-store" });
+  if (!response.ok) throw new Error(`villager.py wasn't found (${response.status}).`);
+  const source = await response.text();
+  const { loadPyodide } = await import(`${PYODIDE}pyodide.mjs`);
+  python = await loadPyodide({ indexURL: PYODIDE });
+  python.setStdout({ batched: () => {} }); // run() prints thousands of lines we don't need here
+  python.FS.writeFile("villager.py", source);
+  python.runPython(GLUE);
+  runSeed($("seed").valueAsNumber);
+  $("runButton").disabled = false;
+} catch (error) {
+  console.error(error);
+  say(`Couldn't start: ${error.message}`, true);
+}
+</script>
+</body>
+</html>
