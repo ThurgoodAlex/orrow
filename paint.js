@@ -93,6 +93,7 @@ export class Painter {
         if (east(town) ? side < 52 : side > -52) continue;
         if (camp ? Math.abs(x - cx) > 94 || Math.abs(y - cy) > 60 : Math.abs(x - plains[0]) < 112 && Math.abs(y - plains[1]) < 66) continue; // Ninefold's tents stand close together
         if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 70 || this.nearGraves(x, y, 14)) continue;
+        if ([0, 1, 2].some(t => { const [mx, my] = this.minePos(t); return Math.abs(x - mx) < 54 && y > my - 10 && y < my + 60; })) continue; // keep the mines in sight
         if (slots.some(s => Math.abs(s[0] - x) < (camp ? 40 : 68) && Math.abs(s[1] - y) < (camp ? 30 : 54))) continue;
         slots.push([x, y]);
       }
@@ -116,7 +117,7 @@ export class Painter {
     });
     return this.greens[town][n % this.greens[town].length];
   }
-  minePos(town) { const m = this.mountain; return [m[0] + [-78, 34, -22][town] * (this.wide ? 1 : .6), m[1] + [44, 40, 34][town]]; }
+  minePos(town) { const m = this.mountain; return [m[0] + [-78, 34, -22][town] * (this.wide ? 1 : .6), m[1] + [34, 32, 24][town]]; }
   nearGraves(x, y, pad) { return this.graveyard.some(([gx, gy]) => x > gx - 34 - pad && x < gx + 74 + pad && y > gy - 22 - pad && y < gy + 74 + pad); }
   gravePos(town, i) { const [x, y] = this.graveyard[town], per = 6; return [x - 22 + (i % per) * 14 + (Math.floor(i / per) % 2) * 5, y - 10 + (Math.floor(i / per) % 8) * 11]; }
   screen(x, y) { const { cam: c, W, H } = this; return [(x - c.x) * c.z + W / 2, (y - c.y) * c.z + H / 2]; }
@@ -154,6 +155,7 @@ export class Painter {
       if (Math.abs(x - this.river(y)) < 30 || noise(x * .018 + 30, y * .025) < .42 || this.height(x, y) > .85) continue;
       if (this.towns.some((p, n) => Math.hypot((x - p[0]) / (n && !this.wide ? .75 : 1), (y - p[1]) * 1.5) < (n === 2 ? 105 : 150))) continue;
       if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 62 || this.nearGraves(x, y, 18)) continue;
+      if ([0, 1, 2].some(t => { const [mx, my] = this.minePos(t); return Math.abs(x - mx) < 34 && y > my - 12 && y < my + 34; })) continue;
       if (this.fields.some(f => Math.abs(x - f[0]) < 100 && Math.abs(y - f[1]) < 44)) continue;
       list.push([x, y, .85 + hash(i, 14) * .7, i]);
     }

@@ -5,7 +5,7 @@ import { History, TOWNS, short } from "./story.js";
 import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
 const $ = id => document.getElementById(id);
-const OPENING_SEED = 12540; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
+const OPENING_SEED = 8042; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
 const YEAR_MS = 2300, ACT_YEAR_MS = 5200, RUB_LIFE = 13;
 const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], silence: ["Stay silent", "stayed silent"], lift: ["Lift the stone", "lifted the stone"], storm: ["Send a storm", "sent a storm"], river: ["Melt the river", "melted the river"], mountain: ["Raise a mountain", "raised a mountain"] };
 const named = act => act.split(":")[0], targets = act => (act.split(":")[1] || "").split("/").filter(Boolean); // "storm:Low Tansy", "mountain:Cutter's Rest/Low Tansy"
@@ -33,7 +33,7 @@ function place(at) {
   if (at.house || at.door) { const h = hist.houses.get(at.house || at.door), [x, y] = p.housePos(h.town, h.slot); return at.door ? [x - 27, y + 9] : [x, y]; }
   if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
   if (at.stones) return p.stones;
-  if (at.mine !== undefined) return p.minePos(at.mine);
+  if (at.mine !== undefined) { const [x, y] = p.minePos(at.mine); return [x + (at.beside ? 34 : 0), y + (at.beside ? 14 : 0)]; }
   if (at.graves !== undefined) { const [x, y] = p.graveyard[at.graves]; return [x + 18, y + 26]; }
   if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (east(at.bank) ? 50 : -50), y]; }
   if (at.green !== undefined) return p.greenPos(at.green, at.n);

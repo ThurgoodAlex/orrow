@@ -55,7 +55,7 @@ DOES = {"marry": "marries", "name a baby": "names a baby", "bury the dead": "bur
 STORIES = ["true", "mixed up", "luck", "sacred"]
 
 # what people take as a sign, with the most shocking first
-BAD_SIGNS = ["fell", "died in a raid", "starved"]
+BAD_SIGNS = ["fell", "died of the sickness", "died in a raid", "starved"]
 GOOD_SIGNS = ["lifted the stone", "sent rain", "trusted"]  # they trust the other village more after it sends them food
 
 SINGING = "sing"  # the topic for whether someone sings to the stone at all
