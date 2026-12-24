@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import ages
 import customs
+import planet
 
 ENOUGH_TO_START = 6   # both villages need this many grown-ups to go to war
 ENOUGH_TO_FIGHT = 3   # with fewer than this, a village has lost
@@ -175,7 +176,7 @@ def talk(one, two, homes, start, year, rng, add, feel):
 
 
 def battle(villages, one, two, homes, start, year, rng, add, loot):
-    field = "at the river" if customs.CUTTERS in (one.name, two.name) else "on the plains"
+    field = "at the river" if planet.across_river(one.name, two.name) else "on the plains"
     # each village fights beside whoever is at war with its enemy
     sides = []
     for village, enemy in [(one, two), (two, one)]:

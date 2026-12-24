@@ -12,14 +12,16 @@ from multiprocessing import Pool
 import ages
 import beliefs
 import famine
+import letters
+import planet
 import powers
 import settling
 import villager
 
 
-def quiet_run(seed, acts):
+def quiet_run(seed, acts, mail=None):
     with contextlib.redirect_stdout(io.StringIO()):
-        return villager.run(seed, acts)
+        return villager.run(seed, acts, mail=mail)
 
 
 def pick_acts(seed):
@@ -27,11 +29,16 @@ def pick_acts(seed):
     picker = random.Random(seed)
     acts = picker.choices(list(villager.ACTS), k=picker.randint(1, 12))
     for i, act in enumerate(acts):
-        places = picker.sample(["Low Tansy", "Cutter's Rest", settling.NEW_VILLAGE], 2)
-        if act == "storm":
+        # two out of three acts are in the first valley, where the most can happen
+        valley = picker.choice(planet.VALLEYS) if picker.random() < 1 / 3 else planet.HOME
+        places = [name for name in (valley.west_bank, valley.east_bank, valley.plains) if name is not None]
+        picker.shuffle(places)
+        if act == "storm" or act == "mountain" and len(places) < 2:
             acts[i] = f"storm:{places[0]}"
-        if act == "mountain":
-            acts[i] = f"mountain:{'/'.join(places)}"
+        elif act == "mountain":
+            acts[i] = f"mountain:{places[0]}/{places[1]}"
+        elif act not in ("silence", "lift") and valley is not planet.HOME:
+            acts[i] = f"{act}:{valley.name}"
     return acts
 
 
@@ -47,7 +54,7 @@ def check_acts(log, acts):
         expected.append((i * 10 + 1, f"was too tired to {powers.TRIED[kind]}" if tired else villager.ACTS[kind]))
         strength += powers.SILENT_REST if tired or kind == "silence" else -powers.COST[kind]
         taken = sum(event.details.get("takes", 0) for event in log if i * 10 < event.year <= i * 10 + 10)
-        strength = max(0, min(powers.MOST_STRENGTH, strength + powers.REST) - taken)
+        strength = max(0, min(powers.MOST_STRENGTH, strength + powers.REST) - min(taken, powers.MOST_TAKEN))
     if logged != expected:
         problems.append("the acts in the log aren't the ones that were played")
     for event in log:
@@ -572,10 +579,65 @@ def check_famine(log):
     return problems
 
 
+def check_letters(log, mail):
+    """No village knows anything about another valley before a letter could have got there, and every letter gets there once."""
+    problems = []
+    arrived = {}  # each letter's event and who got it, and the year they did
+    knows = set()  # (village, a village it knows about)
+    homes = {}  # everyone alive, and their village
+    for event in log:
+        details = event.details
+        wrong = None
+        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+            homes[event.who] = event.place
+        elif event.what in villager.DEATHS:
+            homes.pop(event.who)
+        if event.what.startswith("was settled again by"):
+            knows = {pair for pair in knows if pair[0] != event.place}
+        if "sender" in details:
+            sent = log[event.caused_by]
+            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + planet.distance(sent.place, event.place):
+                wrong = "got a letter too early, too late, or from the wrong village"
+            if planet.VALLEY_OF[sent.place] is planet.VALLEY_OF[event.place]:
+                wrong = "got a letter from its own valley"
+            if (sent.id, event.place) in arrived:
+                wrong = "got the same letter twice"
+            arrived[sent.id, event.place] = event.year
+            if "knows" in details:
+                knows.add((event.place, details["knows"]))
+            if not details.get("unread") and event.place not in homes.values():
+                wrong = "read a letter with nobody there"
+        elif "words" in details and not any(place == event.place for place, other in knows):
+            wrong = "wrote a letter without knowing anybody"
+        # nothing else may reach across the hills
+        elif event.caused_by is not None and event.place in planet.VALLEY_OF:
+            cause = log[event.caused_by]
+            there = planet.VALLEY_OF[cause.place].name if cause.place in planet.VALLEY_OF else cause.details.get("valley")
+            hears = event.what == "began to hear the planet"  # a child can hear you from anywhere
+            if there not in (None, planet.VALLEY_OF[event.place].name) and not hears:
+                wrong = f"{event.what}, because of something in another valley"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.place} {wrong}")
+    last = log[-1].year
+    if sorted((letter.event.id, letter.to) for letter in mail if letter.arrives <= last) != sorted(arrived):
+        problems.append("a letter got lost, or came from nowhere")
+    return problems
+
+
+def check_valley(log, people, name):
+    """Everything that has to be true inside one valley."""
+    people = [person for person in people if planet.VALLEY_OF[person.village].name == name]
+    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_famine]
+    return check_houses(log, people) + [problem for check in checks for problem in check(log)]
+
+
 def check_seed(seed):
     acts = pick_acts(seed)
-    log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log) + check_wars(log) + check_ages(log) + check_famine(log)
+    mail = []
+    log, people, villages = quiet_run(seed, acts, mail)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_letters(log, mail)
+    for name, valley_log in planet.logs_by_valley(log).items():
+        problems += check_valley(valley_log, people, name)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):

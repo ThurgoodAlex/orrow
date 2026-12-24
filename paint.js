@@ -21,9 +21,18 @@ const oval = (g, x, y, a, b, color) => { g.fillStyle = color; g.beginPath(); g.e
 const poly = (g, points, color) => { g.fillStyle = color; g.beginPath(); points.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); g.fill(); };
 const lamp = (g, x, y, r, a = 1) => { disc(g, x, y, r * 4.5, `rgba(255,206,110,${.16 * a})`); disc(g, x, y, r * 2.2, `rgba(255,214,130,${.35 * a})`); disc(g, x, y, r, `rgba(255,243,196,${a})`); };
 
+// What makes each valley look like itself, in the order planet.py lists them. shift moves the hills and woods,
+// river is how wide it runs, peak is how tall the mountain is, and snow is how much of the ground it covers.
+export const LANDS = [
+  { shift: 0, river: 1, peak: 1, snow: 0, grass: [124, 162, 94], wood: [64, 120, 98], water: [54, 130, 154], leaves: null, sky: null, stones: true },
+  { shift: 41, river: 1.75, peak: .62, snow: 0, grass: [138, 176, 122], wood: [70, 138, 124], water: [70, 158, 168], leaves: ["#2F6E6E", "#4A9284", "#9CCBA0"], sky: [150, 206, 204] },
+  { shift: 83, river: .8, peak: 1.3, snow: 1, grass: [150, 164, 150], wood: [66, 104, 118], water: [92, 142, 178], leaves: ["#28485A", "#3E6674", "#B9CCD2"], sky: [178, 176, 214] },
+  { shift: 127, river: .9, peak: 1.05, snow: 0, grass: [196, 158, 88], wood: [134, 112, 74], water: [70, 124, 132], leaves: ["#8A4A30", "#B4682F", "#E2A548"], sky: [236, 176, 128] },
+  { shift: 171, river: 1.1, peak: .72, snow: 0, grass: [146, 160, 108], wood: [116, 112, 122], water: [74, 116, 158], leaves: ["#7A4866", "#B26C8C", "#EFBACB"], sky: [206, 162, 190] },
+];
+
 const CLOTHES = ["#B8506A", "#3F8A9A", "#D8963F", "#6A5A9A", "#5E8A5A", "#C46A4A", "#4A6A9A", "#A8788A"];
-export const LOW_TANSY = "Low Tansy";
-// Villages by number: 0 Low Tansy, 1 Cutter's Rest, 2 Ninefold. Only Cutter's Rest is east of the river.
+// Villages by number: 0 on the west bank (Low Tansy), 1 on the east bank (Cutter's Rest), 2 on the plains (Ninefold).
 export const east = town => town === 1;
 
 const STRIDE = 3; // how far each foot swings
@@ -36,8 +45,12 @@ export class Painter {
     this.old = document.createElement("canvas"); // the base before the newest one, for cross-fades
     this.mask = document.createElement("canvas");
     this.cam = { x: 0, y: 0, z: 1 };
+    this.land = LANDS[0];
     this.resize();
   }
+
+  // Which valley to paint, by its number. Houses, fields and graves are placed again to suit it.
+  setLand(n) { if (this.land !== LANDS[n]) { this.land = LANDS[n]; this.resize(); } }
 
   resize() {
     const cw = Math.max(280, this.canvas.clientWidth), ch = Math.max(280, this.canvas.clientHeight), aspect = cw / ch;
@@ -64,15 +77,15 @@ export class Painter {
   home() { this.cam = { x: this.W / 2, y: this.H / 2, z: 1 }; }
 
   // --- the shape of the land ---
-  river(y) { const D = this.depth; return this.wide ? this.W * .56 + Math.sin(y * .013) * 26 - (y - D * .4) * .1 : this.W * .6 + Math.sin(y * .011) * 24 - (y - D * .4) * .16; }
+  river(y) { const D = this.depth; const turn = this.land.shift * .7; return this.wide ? this.W * .56 + Math.sin(y * .013 + turn) * 26 - (y - D * .4) * .1 : this.W * .6 + Math.sin(y * .011 + turn) * 24 - (y - D * .4) * .16; }
   bump(x, y, p, a, b) { return Math.exp(-((x - p[0]) ** 2) / (a * a) - ((y - p[1]) ** 2) / (b * b)); }
   height(x, y) {
     const { W, towns, mountain: m } = this;
     const flat = 1 - .88 * Math.max(this.bump(x, y, towns[0], 190, 105), this.bump(x, y, towns[1], 150, 95), .8 * this.bump(x, y, towns[2], 105, 62));
     const bank = Math.abs(x - this.river(y));
-    let h = (noise(x * .012 + 3, y * .019 + 8) * .5 + noise(x * .04, y * .055 + 2) * .22) * flat + .1 * (1 - flat);
+    let h = (noise(x * .012 + 3 + this.land.shift, y * .019 + 8) * .5 + noise(x * .04 + this.land.shift, y * .055 + 2) * .22) * flat + .1 * (1 - flat);
     const up = Math.max(0, 1 - Math.hypot((x - m[0]) / 175, (y - m[1]) / 78)); // one tall silver mountain
-    h += 2.35 * up ** 1.35 * (.82 + .36 * noise(x * .05, y * .07));
+    h += 2.35 * this.land.peak * up ** 1.35 * (.82 + .36 * noise(x * .05, y * .07));
     h += .7 * this.bump(x, y, [m[0] - 150, 6], 80, 30) * (.7 + .5 * noise(x * .05, y * .07));
     h += .55 * this.bump(x, y, [W * .34, 0], 210, 30) * (.6 + .7 * noise(x * .04, y * .08));
     return h * clamp((bank - 8) / 42, .02, 1);
@@ -157,7 +170,7 @@ export class Painter {
       const h = this.height(x, y), slope = (h - this.height(x - 9, y)) * 5;
       const far = this.towns.map(p => Math.hypot(x - p[0], (y - p[1]) * 1.5)), town = Math.min(far[0], far[1]);
       list.push({ x, y, h, slope, town, camp: far[2], side: x < this.river(y) ? 0 : 1, bank: Math.abs(x - this.river(y)), a, k: hash(i, j + 9),
-        light: (hash(i, j + .5) - .5) * 30, w: (9 + a * 5) * k * 1.08, len: (7 + b * 8) * k, turn: (noise(x * .02, y * .03) - .5) * 1.4, wood: noise(x * .018 + 30, y * .025) });
+        light: (hash(i, j + .5) - .5) * 30, w: (9 + a * 5) * k * 1.08, len: (7 + b * 8) * k, turn: (noise(x * .02, y * .03) - .5) * 1.4, wood: noise(x * .018 + 30 + this.land.shift, y * .025) });
     }
     return this.grids[key] = list;
   }
@@ -167,8 +180,8 @@ export class Painter {
     const list = [], { W, depth: D } = this;
     for (const t of [0, 1, 2]) this.housePos(t, 1);
     for (let i = 0; i < 620; i++) {
-      const x = hash(i, 11) * W, y = 14 + hash(i, 12) * (D + 10);
-      if (Math.abs(x - this.river(y)) < 30 || noise(x * .018 + 30, y * .025) < .42 || this.height(x, y) > .85) continue;
+      const x = hash(i, 11 + this.land.shift) * W, y = 14 + hash(i, 12 + this.land.shift) * (D + 10);
+      if (Math.abs(x - this.river(y)) < 30 || noise(x * .018 + 30 + this.land.shift, y * .025) < .42 || this.height(x, y) > .85) continue;
       if (this.towns.some((p, n) => Math.hypot((x - p[0]) / (n && !this.wide ? .75 : 1), (y - p[1]) * 1.5) < (n === 2 ? 105 : 150))) continue;
       if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 62 || this.nearGraves(x, y, 18)) continue;
       if ([0, 1, 2].some(t => { const [mx, my] = this.minePos(t); return Math.abs(x - mx) < 34 && y > my - 12 && y < my + 34; })) continue;
@@ -192,6 +205,7 @@ export class Painter {
     g.fillStyle = "#3a4258"; g.fillRect(0, 0, W, H);
     const [x0, y0] = [cam.x - W / 2 / cam.z - 24, cam.y - H / 2 / cam.z - 24], [x1, y1] = [cam.x + W / 2 / cam.z + 24, cam.y + H / 2 / cam.z + 24];
     const seen = (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
+    const { land } = this, bed = 15 * land.river;
     const dry = scene.dry, dryAll = (dry[0] + dry[1]) / 2, dusk = scene.dusk || 0;
     const wild = scene.towns.map(t => t.left === null ? 0 : smooth(t.left / 45)); // how far each empty village has grown over
     const camp = scene.towns[2]?.settled ? 1 - wild[2] : 0; // ground worn bare by Ninefold's tents
@@ -201,6 +215,7 @@ export class Painter {
       if (!seen(x, y)) continue;
       const n = noise(x * .008, y * .024), u = y / (TOP * 1.12) + (n - .5) * .32, a = (n - .5) * 1.4 - .08, len = 12 + hash(i, j + 5) * 14;
       let c = u < .45 ? mixC([84, 132, 166], [168, 176, 190], u / .45) : mixC([168, 176, 190], [250, 206, 160], (u - .45) / .55);
+      if (land.sky) c = mixC(c, land.sky, .42);
       c = mixC(c, u < .5 ? [176, 160, 150] : [236, 184, 128], dryAll * .55);
       c = mixC(c, u < .6 ? [44, 34, 84] : [196, 96, 92], dusk * .85).map(v => v + (hash(i, j + 60) - .5) * 18);
       dab(g, x - Math.cos(a) * len, y - Math.sin(a) * len, x + Math.cos(a) * len, y + Math.sin(a) * len, 14, rgb(c));
@@ -209,20 +224,21 @@ export class Painter {
     for (const k of this.cells(cam.z > 1.4)) {
       const y = TOP + k.y - k.h * 56;
       if (!seen(k.x, y)) continue;
-      const d = dry[k.side], water = k.bank < 15 - d * 6 + (scene.flood ? 40 + 34 * noise(k.x * .03, k.y * .05) : 0) * (k.h < .5 ? 1 : 0);
+      const d = dry[k.side], water = k.bank < bed - d * 6 + (scene.flood ? 40 + 34 * noise(k.x * .03, k.y * .05) : 0) * (k.h < .5 ? 1 : 0);
       let r, G, b, w = k.w;
-      if (water) { [r, G, b] = k.a > .8 ? [120, 190, 196] : [54, 130, 154]; }
-      else if (k.bank < 17) { [r, G, b] = [176, 150, 116]; }
+      if (water) { [r, G, b] = k.a > .8 ? mixC(land.water, [240, 255, 240], .36) : land.water; }
+      else if (k.bank < bed + 2) { [r, G, b] = [176, 150, 116]; }
       else {
         const wood = k.wood > .42 && k.h < .8;
-        [r, G, b] = wood ? [64, 120, 98] : [124, 162, 94];
+        [r, G, b] = wood ? land.wood : land.grass;
         [r, G, b] = mixC([r, G, b], wood ? [112, 116, 82] : [188, 158, 96], d * .75);
         const bare = 1 - scene.towns[k.side ? 1 : k.camp < k.town ? 2 : 0].woods / 10; // forests cut down for iron
         if (bare) [r, G, b] = mixC([r, G, b], [164, 128, 96], bare * (wood ? .75 : .3));
-        if (k.town < 170) [r, G, b] = mixC([r, G, b], [204, 170, 116], .5 * (1 - k.town / 170) + .06).map((v, i) => mix(v, [92, 142, 88][i], wild[k.side] * .6 * (1 - k.town / 170))); // grass takes back an empty village
+        if (k.town < 170 && scene.towns[k.side].settled) [r, G, b] = mixC([r, G, b], [204, 170, 116], .5 * (1 - k.town / 170) + .06).map((v, i) => mix(v, [92, 142, 88][i], wild[k.side] * .6 * (1 - k.town / 170))); // grass takes back an empty village
         if (camp && k.camp < 105) [r, G, b] = mixC([r, G, b], [204, 170, 116], camp * .5 * (1 - k.camp / 105));
         [r, G, b] = mixC([r, G, b], [120, 86, 134], smooth((k.h - .55) / .34));
         [r, G, b] = mixC([r, G, b], [238, 232, 247], smooth((k.h - 1.3) / .3));
+        if (land.snow) [r, G, b] = mixC([r, G, b], [232, 236, 248], smooth((k.h * .9 + noise(k.x * .03, k.y * .05 + 7) - .52) / .34) * .82 * Math.min(1, k.town / 150));
         const s = k.slope;
         if (s > 0) { r += s * 140; G += s * 84; b += s * 50; } else { r += s * 70; G += s * 74; b += s * 34; }
         w *= 1 - d * .34; // worn land is thin and scratchy
@@ -268,7 +284,7 @@ export class Painter {
       if (town.digs && n < 2) this.pits(items, g, n, town.digs);
     });
     for (const grave of scene.graves) items.push([grave.y, () => this.grave(g, grave)]);
-    for (let i = 0; i < 7; i++) {
+    if (land.stones) for (let i = 0; i < 7; i++) { // the singing stones only stand by Low Tansy
       const a = i / 7 * 6.283, x = this.stones[0] + Math.cos(a) * 34, y = this.stones[1] + Math.sin(a) * 19, z = this.ground(x, y), h = 17 + hash(i, 3) * 8;
       const up = scene.stoneUp && i === 5 ? 22 : 0;
       items.push([y, () => {
@@ -341,7 +357,7 @@ export class Painter {
   }
 
   tree(g, x, y, z, i, dry, dusk) {
-    const green = dry > .6 ? ["#7A7550", "#8E8656", "#BBA766"] : dry > .3 ? ["#4C6E54", "#637E54", "#A3AA68"] : ["#2F6656", "#3F7A58", i % 4 ? "#80AE72" : "#C9B45A"];
+    const green = dry > .6 ? ["#7A7550", "#8E8656", "#BBA766"] : this.land.leaves ? this.land.leaves : dry > .3 ? ["#4C6E54", "#637E54", "#A3AA68"] : ["#2F6656", "#3F7A58", i % 4 ? "#80AE72" : "#C9B45A"];
     const [low, mid, top, shine] = dusk > .5 ? ["#1E3444", "#2A4A54", "#3F6A6A", "#5A8478"] : [green[0], green[1], green[2], "rgba(238,232,170,.55)"];
     oval(g, x + 2, y + 1, z * .8, z * .24, "rgba(30,30,50,.28)");
     dab(g, x, y, x, y - z, 2.8, "#3A2A3E");
@@ -620,7 +636,7 @@ export class Painter {
     this.look(g, cam, ...quake);
 
     for (let i = 0; i < 26; i++) { // light on the river
-      const y = (hash(i, 41) * this.depth + t * 14) % this.depth, x = this.river(y) + (hash(i, 42) - .5) * 18, z = this.ground(x, y);
+      const y = (hash(i, 41) * this.depth + t * 14) % this.depth, x = this.river(y) + (hash(i, 42) - .5) * 18 * this.land.river, z = this.ground(x, y);
       dab(g, x, z, x + 1, z + 6, 2, `rgba(214,240,236,${.5 * Math.sin((t * .5 + hash(i, 43)) % 1 * 3.14)})`);
     }
     const dusk = scene.dusk || 0;
@@ -854,4 +870,4 @@ export class Painter {
   clothes(seed) { return CLOTHES[Math.floor(hash(seed, 3) * CLOTHES.length)]; }
 }
 
-export { clamp, mix, smooth, hash };
+export { clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp };
