@@ -328,7 +328,7 @@ def start_custom(alive, held, signs, year, place, rng, log, add):
 def pass_on(teller, learner, topic, words, drifts, year, place, log, add):
     """One person picks up a custom from another."""
     learned = log[teller.customs[topic]]
-    custom = {key: value for key, value in learned.details.items() if key not in ("occasion_id", "through")}
+    custom = {key: value for key, value in learned.details.items() if key not in ("occasion_id", "through", "carried_by")}
     if drifts:
         custom = drift(custom, teller, log)
     custom["teacher"] = teller.name
@@ -420,10 +420,10 @@ def forget(before, alive, year, place, log, add):
             lost = knew
         else:
             continue
-        # the last thing that happened to those people this year: a death, or a change of mind
+        # the last thing that happened to those people this year: a death, a change of mind, or setting out for another valley
         names = [p.name for p in lost]
         topic = old.details["topic"]
-        ends = [event for event in events_in(log, year) if event.who in names and (is_death(event) or event.details.get("topic") == topic)]
+        ends = [event for event in events_in(log, year) if event.who in names and (is_death(event) or "away" in event.details or event.details.get("topic") == topic)]
         add(year, place, place, what, ends[-1].id, {"lost": custom, "began": old.details["began"]})
 
 

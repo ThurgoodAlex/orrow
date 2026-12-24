@@ -5,13 +5,17 @@ Now and then a village sends someone to look. If the traveler finds people, the 
 other, and from then on each one writes when something big happens: you acted there, a war began or
 ended, or they learned to work metal.
 
+People go over the hills too, to trade, to get away from a famine, to marry or to fight. That's in
+trade.py and marches.py, and it starts from what the letters here say.
+
 All of it goes through send() and deliver() in news.py, so it takes a year for each valley in between.
 Until a letter arrives, a village only has old news, and it believes that. A village where everyone
 has died doesn't write to say so. Its friends keep writing to it.
 
-Hearing about you changes what some people think you are. A war that's far away only changes
-village.believes for now, which is what this village last heard: "war" or "peace". What a village
-does about it, when what it believes is out of date, goes in act_on_old_news().
+Hearing about you changes what some people think you are. Hearing about a war changes
+village.believes, which is what this village last heard about the sender: "war" or "peace". What a
+village does about it, when what it believes is out of date, is in act_on_old_news(). If the war is
+with this very village, marches.py has the rest.
 """
 import beliefs
 import customs
@@ -55,13 +59,15 @@ def live_through(village, alive, act, year, rng, log, mail, add):
 def act_on_old_news(village, alive, year, rng, log, add):
     """What a village does because of what it last heard, whether or not it's still true.
 
-    Nothing yet. village.believes has "war" or "peace" for each faraway village it has news of.
+    village.believes has "war" or "peace" for each faraway village it has news of.
     """
     for sender in village.believes:
         if village.believes[sender] == "war":
-            for event in log:
-                if event.place == village.name and event.what.startswith(f"got word from {sender} that it went to war"):
+            words = (f"got word from {sender} that it went to war", f"got word from {sender} that it took up arms")
+            for event in reversed(log):  # the newest letter about it
+                if event.place == village.name and event.what.startswith(words):
                     letter = event
+                    break
             add(year, village.name, village.name, f"lit watch fires because of the war in {sender}", letter.id, {})
 
 # ---- writing ----
@@ -130,7 +136,7 @@ def read(village, alive, event, year, rng, log, mail, add):
     else:
         details["words"] = event.details.get("words", f"it {event.what}")
         what = f"got word from {sender} that {details['words']}"
-        # villages only write about their own wars, so this is whether the sender is at war
+        # villages only write about their own wars and raids on them, so this is whether the sender is at war
         details["believes"] = news.update_belief(event, village.believes.get(sender, "peace"))
     got = add(year, village.name, village.name, what, event.id, details)
     if "knows" in details:

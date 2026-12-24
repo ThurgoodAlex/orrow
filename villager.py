@@ -5,12 +5,15 @@ import ages
 import beliefs
 import customs
 import famine
+import journeys
 import letters
+import marches
 import planet
 import powers
 import settling
 import silver
 import surprises
+import trade
 import war
 
 # what each act looks like in the log
@@ -22,6 +25,8 @@ PLANET_LOSSES = ["lost food due to earthquake", "lost food in the storm"]
 
 # every way a life can end in the log
 DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine", "died of the sickness", "died in battle"]
+# someone who died in another valley. Nobody at home knows
+DIED_AWAY = "died far from home"
 
 # the villages, and who lives there at the start. The first two share a valley, and planet.py has the map and the rest
 VILLAGES = {
@@ -102,6 +107,8 @@ class Village:
     begging: int | None = None  # the event where they ran low on food, until they have enough again
     knows: dict = field(default_factory=dict)  # each faraway village they know about, and the event where they found out
     believes: dict = field(default_factory=dict)  # "war" or "peace" for a faraway village, whichever they heard last
+    foes: dict = field(default_factory=dict)  # each faraway village they're at war with, and the event where they decided to be
+    supply: int | None = None  # the last time traders from another valley brought metal they can use
 
 @dataclass
 class Event:
@@ -135,7 +142,7 @@ def check_rules(log):
     for event in log:
         if event.who in dead:
             problems.append(f"Year {event.year}: {event.who} is dead but did {event.what} after dying")
-        if event.what in DEATHS:
+        if event.what in DEATHS or event.what == DIED_AWAY:
             dead.append(event.who)
         if event.caused_by is not None and event.caused_by >= event.id:
             problems.append(f"Year {event.year}: {event.what} came before its cause")
@@ -149,12 +156,20 @@ def rebuild(log, until=None):
             break
         if event.what == "settled" or event.what == "was born":
             people[event.who] = Person(event.who, event.details["age"], event.details["food"], kind=event.details["kind"], house=event.details["house"], village=event.place)
+            if "away" in event.details:
+                came_over(people[event.who], event)
         elif event.who in people:
             people[event.who].food += event.details.get("food", 0)
             people[event.who].grudge += event.details.get("grudge", 0)
             if "belief" in event.details:
                 people[event.who].belief = event.details["belief"]
                 people[event.who].believed_since = event.id
+            if event.what.startswith(journeys.AWAY):
+                people[event.who].status = "traveling"
+            if event.what.startswith("came home from "):
+                people[event.who].status = "alive"
+                people[event.who].age += event.details["years"]
+                people[event.who].house = event.details["house"]
             if event.what.startswith("moved to "):
                 people[event.who].house = event.details["house"]
                 people[event.who].village = event.place
@@ -164,7 +179,7 @@ def rebuild(log, until=None):
                 people[other].food -= event.details.get("food", 0)
             if event.what.startswith("stole food"):
                 people[other].last_robbed = event.id
-            if event.what in ("lost food to raiders", "lost food in the siege"):
+            if event.what in ("lost food to raiders", "lost food in the siege", "lost food to the army"):
                 people[event.who].last_robbed = event.id
             if event.what.startswith("fed") or event.what.startswith("sent food"):
                 people[event.who].last_gift = event.id
@@ -189,7 +204,7 @@ def rebuild(log, until=None):
                 people[event.who].had_sickness = True
             if event.what == "began to hear the planet":
                 people[event.who].hears = event.id
-        if event.what in DEATHS:
+        if event.what in DEATHS or event.what == DIED_AWAY and event.who in people:
             people[event.who].status = "dead"
         if event.who == "the weather":
             for person in people.values():
@@ -216,6 +231,14 @@ def rebuild_villages(log, until=None):
             village.habit = village.habit_since = None
             village.knows = {}
             village.believes = {}
+            village.foes = {}
+            village.supply = None
+        if "foe" in event.details:
+            village.foes[event.details["foe"]] = event.id
+        if "no_foe" in event.details:
+            del village.foes[event.details["no_foe"]]
+        if "supply" in event.details:
+            village.supply = event.id
         if "knows" in event.details:
             village.knows[event.details["knows"]] = event.id
         if "believes" in event.details and "sender" in event.details:
@@ -259,6 +282,14 @@ def rebuild_villages(log, until=None):
             if event.who == village.name:
                 village.last_dig = event.id
     return list(villages.values())
+
+
+# someone from another valley. What they still have with them came over the hills too
+def came_over(person, arrival):
+    person.grudge = arrival.details["grudge"]
+    person.had_sickness = arrival.details["had_sickness"]
+    person.married_to = arrival.details["married_to"]
+    person.hears = arrival.id if arrival.details["hears"] else None
 
 
 def record(log, year, place, who, what, caused_by=None, details=None):
@@ -423,6 +454,10 @@ def visit(log, rng, year, village, other, here, there, hunger, add, change):
 class World:
     log: list = field(default_factory=list)   # everything that happens, in every valley
     mail: list = field(default_factory=list)  # every letter ever sent
+    road: list = field(default_factory=list)  # the same, for everyone who ever set out to another valley
+    travelers: dict = field(default_factory=dict)  # who is with each of them, by the event where they set out
+    armies: list = field(default_factory=list)
+    trips: list = field(default_factory=list)  # every journey, for a page that wants to draw them
     newest_house: int = 0
     last_act: Event | None = None  # wherever it happened
     turn: powers.Turn = field(default_factory=powers.Turn)  # what you're doing in these ten years
@@ -431,9 +466,9 @@ class World:
 # each of the acts is one turn of ten years, so the number of turns decides how long the run is
 # powers.py explains how to write a turn with several acts in it, and an act that needs a target
 # print_all also prints every villager every year and the whole log, which is slow in the browser
-# mail is only for a page that wants to see the letters: hand it an empty list, and it gets filled
-def run(seed, acts=("silence",) * 10, print_all=False, mail=None):
-    world = World(mail=[] if mail is None else mail)
+# mail and trips are only for a page that wants to see what's on its way: hand it empty lists, and they get filled
+def run(seed, acts=("silence",) * 10, print_all=False, mail=None, trips=None):
+    world = World(mail=[] if mail is None else mail, trips=[] if trips is None else trips)
     log = world.log
 
     # Each valley lives by itself, and they take turns: every valley finishes a year before any starts the next.
@@ -448,8 +483,12 @@ def run(seed, acts=("silence",) * 10, print_all=False, mail=None):
             next(life)
 
     # in the same order as rebuild and rebuild_villages, which read the log from the start
-    arrived = {event.who: event.id for event in log if event.what in ("settled", "was born")}
-    people = sorted((person for valley in people for person in valley), key=lambda person: arrived[person.name])
+    arrived = {}
+    for event in log:
+        if event.what in ("settled", "was born"):
+            arrived.setdefault(event.who, event.id)
+    # someone who moved to another valley is a new Person there, so leave the old one out
+    people = sorted((person for valley in people for person in valley if person.status != "moved"), key=lambda person: arrived[person.name])
     villages = [village for valley in villages for village in valley]
     villages.sort(key=lambda village: village.name not in VILLAGES)  # the ones that were founded later go last
 
@@ -509,6 +548,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     # and so do the ages, so a world where nobody finds metal goes on just as it would have
     age_rng = Random(seed + 2000000)
     letter_rng = Random(seed + 3000000)
+    road_rng = Random(seed + 4000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -559,11 +599,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         crowd = record(log, year, village.name, village.name, "had more people than its fields could feed", births[-1].id if births else None)
         if place in houses:
             new = next(other for other in villages if other.name == place)
-            new.feelings = {}
-            new.habit = new.habit_since = None
-            new.knows = {}
-            new.believes = {}
-            start = record(log, year, place, place, f"was settled again by people from {village.name}", crowd.id)
+            start = settle_again(new, village.name, crowd.id, year)
         else:
             new = Village(place)
             villages.append(new)
@@ -586,6 +622,45 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             with_room = [world.newest_house]
             record(log, year, place, f"house {world.newest_house}", "was built", caused_by)
         return max(with_room, key=homes.count)
+
+    # new people in an empty village. Whatever the old ones felt and knew is gone
+    def settle_again(village, origin, caused_by, year):
+        village.feelings = {}
+        village.habit = village.habit_since = None
+        village.knows = {}
+        village.believes = {}
+        village.foes = {}
+        village.supply = None
+        return record(log, year, village.name, village.name, f"was settled again by people from {origin}", caused_by)
+
+    # everything that trade.py and marches.py need to know about one village this year
+    def here_in(village, year):
+        def think(village, other, what, caused_by, trust, fear):
+            return feel(log, year, village, other, what, caused_by, trust, fear)
+
+        # someone from another valley moves in, years older than when they left
+        def settle(old, caused_by, years, married_to):
+            person = Person(old.name, old.age + years, max(0, min(3, old.food)), kind=old.kind, village=village.name)
+            person.house = find_room(village.name, living_in(village.name), year, caused_by)
+            people.append(person)
+            arrival = record(log, year, village.name, person.name, "settled", caused_by, {
+                "age": person.age, "food": person.food, "kind": person.kind, "house": person.house, "away": old.village,
+                "grudge": old.grudge, "had_sickness": old.had_sickness, "married_to": married_to, "hears": old.hears is not None})
+            came_over(person, arrival)
+            return person, arrival
+
+        # someone who was away is back. They've eaten what they took with them
+        def come_home(person, caused_by, years, plunder):
+            home = find_room(village.name, living_in(village.name), year, caused_by)
+            food = min(beliefs.store_limit(village), 3 + plunder)
+            record(log, year, village.name, person.name, f"came home from {log[log[caused_by].details['returned']].details['marching_to']}", caused_by, {"house": home, "years": years, "food": food - person.food})
+            person.food = food
+            person.house = home
+            person.age += years
+            person.status = "alive"
+
+        return journeys.Here(village, lambda: living_in(village.name), year, road_rng, log, world, add, think, settle, come_home,
+                             lambda origin, caused_by: settle_again(village, origin, caused_by, year))
 
     # the same as feel, for the other files to use
     def change(village, other, what, caused_by, trust=0, fear=0):
@@ -875,6 +950,18 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
 
         powers.go_back_down(villages, year, log, add)
 
+        # whoever got here from another valley: traders, families, and armies
+        for village in villages:
+            here = here_in(village, year)
+            marches.on_the_road(here)
+            for arrived in journeys.arrivals(here):
+                if "army" in arrived.details:
+                    marches.army_comes(here, arrived)
+                elif "marched" in arrived.details:
+                    marches.army_returns(here, arrived)
+                else:
+                    trade.arrive(here, arrived)
+
         # the wars
         def take_food(village, here, there, attack):
             loot(log, year, village, here, there, attack)
@@ -973,20 +1060,34 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         for village in villages:
             ages.live_through(village, villages, homes, act_event if acting else None, year, age_rng, log, add, change)
 
+        # the letters that reached this valley, and the ones they write
+        for village in villages:
+            felt = act_event if acting and act != "nothing" else None
+            letters.live_through(village, living_in(village.name), felt, year, letter_rng, log, world.mail, add)
+
+        # what they do about it, and who sets out for another valley
+        for village in villages:
+            if not adults(living_in(village.name)):
+                continue
+            here = here_in(village, year)
+            trade.first_impressions(here)
+            for got in customs.events_in(log, year):
+                if got.place == village.name and got.what.startswith("got word from"):
+                    marches.hear(here, got, log[got.caused_by])
+                    trade.hear(here, got, log[got.caused_by])
+            marches.decide(here, act_event if acting and act != "nothing" else None)
+            trade.decide(here)
+
         # the villages that are running out of food. One that was founded this year has had no harvest yet
         homes = {village.name: living_in(village.name) for village in villages}
         for village in villages:
             if village.name in weathers:
                 cause = hunger.get(village.name, weathers[village.name])
                 famine.beg(village, villages, homes, TRADE_TRUST, cause.id, year, add)
+                trade.cry_for_help(here_in(village, year))
 
         if year % 10 == 0:
             prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
-
-        # the letters that reached this valley, and the ones they write
-        for village in villages:
-            felt = act_event if acting and act != "nothing" else None
-            letters.live_through(village, living_in(village.name), felt, year, letter_rng, log, world.mail, add)
         yield
 
 if __name__ == "__main__":

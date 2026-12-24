@@ -7,7 +7,8 @@ Stone    Everyone arrives here. You barely feel them.
 Bronze   Copper is in the mountain by Cutter's Rest and tin is in the riverbank by Low Tansy, so
          neither can make bronze without a friend on the other side. Ninefold has no metal of its own,
          and has to be sent some. They dig every twenty years, and it takes some of your strength.
-         Two faraway valleys have both metals too. High Candle and Thornapple are alone and have neither.
+         Two faraway valleys have both metals too. High Candle and Thornapple are alone and have neither,
+         so they only get bronze if traders bring it over the hills (trade.py). It lasts for SUPPLY_LASTS years.
 Iron     Iron is everywhere, but melting it burns whole forests, so they only bother when they have
          someone to fear. When the trees run out, the forges go cold.
 
@@ -27,6 +28,8 @@ FRIENDS = 10        # both villages need this much trust to start trading metal,
 OLD_NEIGHBORS = 10  # and must have known each other this many years
 BRONZE_CHANCE = 60  # one in this many years, once they could
 IRON_CHANCE = {BRONZE: 8, STONE: 40}  # it's harder to skip an age
+FAR_CHANCE = 5      # with metal from another valley, one in this many years they learn to use it
+SUPPLY_LASTS = 25   # how long a load of metal from another valley lasts
 TRADE_ENDS = 6      # with nobody sending metal, one in this many years is the last of the bronze
 
 DIG_EVERY = 20
@@ -73,6 +76,16 @@ def can_trade(village, other, homes, trust):
             and min(village.feelings[other.name].trust, other.feelings[village.name].trust) >= trust)
 
 
+def can_use(village, metal):
+    """Is this metal from another valley any use to them? Bronze always is, and ore is if it's the kind they're missing."""
+    return metal == "bronze" or metal is not None and village.name in ORE and metal != ORE[village.name]
+
+
+def has_supply(village, year, log):
+    """Do they still have metal that traders brought from another valley?"""
+    return village.supply is not None and year - log[village.supply].year <= SUPPLY_LASTS
+
+
 def suppliers(village, villages):
     """The villages that have what this one is missing, whether they're friends or not."""
     others = [other for other in villages if other is not village and other.name in ORE]
@@ -94,7 +107,9 @@ def why_friends(village, friend, log):
 
 
 def why_no_trade(village, homes, others, log):
-    """What ended the trade: a mountain, a flood, a war, an empty village, or lost trust."""
+    """What ended the trade: a mountain, a flood, a war, an empty village, or lost trust. Or the last load just ran out."""
+    if village.supply is not None and village.supply > village.age_since or not others:
+        return village.supply if village.supply is not None else village.age_since
     for other in others:
         if other.name in village.cut_off:
             return village.cut_off[other.name]
@@ -126,6 +141,8 @@ def rival(village, villages, homes, log):
         for event in reversed(log):
             if event.place == village.name and event.details.get("about") == other.name and (event.details.get("fear", 0) > 0 or event.details.get("trust", 0) < 0):
                 return event.id
+    if village.foes:
+        return next(iter(village.foes.values()))  # someone they can't even see
     return None
 
 
@@ -188,7 +205,7 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
 
     # iron
     if village.age == IRON:
-        after = BRONZE if friends else STONE
+        after = BRONZE if friends or has_supply(village, year, log) else STONE
         if village.habit == "keep small stores":
             become(village, after, "put out its forges to spare the trees", village.habit_since, year, log, add)
         elif village.woods == 0:
@@ -207,7 +224,7 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
 
     # bronze
     if village.age == BRONZE:
-        if not friends and one_in(rng, TRADE_ENDS):
+        if not friends and not has_supply(village, year, log) and one_in(rng, TRADE_ENDS):
             others = suppliers(village, villages) or [other for other in villages if other.name in ORE and other is not village]
             become(village, STONE, f"ran out of {missing(village)}", why_no_trade(village, homes, others, log), year, log, add)
         elif village.name in ORE and year % DIG_EVERY == 0:
@@ -216,6 +233,8 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
     friends = [other for other in friends if can_trade(village, other, homes, FRIENDS) and log[village.feelings[other.name].met].year <= year - OLD_NEIGHBORS]
     if friends and len(adults) >= SMITHS and one_in(rng, BRONZE_CHANCE):
         become(village, BRONZE, "learned to make bronze" if village.name in ORE else "was given bronze", why_friends(village, friends[0], log), year, log, add)
+    elif not friends and has_supply(village, year, log) and len(adults) >= SMITHS and one_in(rng, FAR_CHANCE):
+        become(village, BRONZE, "learned to make bronze" if village.name in ORE else "was given bronze", village.supply, year, log, add)
 
 
 # ---- fighting ----

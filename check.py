@@ -12,16 +12,26 @@ from multiprocessing import Pool
 import ages
 import beliefs
 import famine
-import letters
+import journeys
 import planet
 import powers
 import settling
 import villager
 
 
-def quiet_run(seed, acts, mail=None):
+def quiet_run(seed, acts, mail=None, trips=None):
     with contextlib.redirect_stdout(io.StringIO()):
-        return villager.run(seed, acts, mail=mail)
+        return villager.run(seed, acts, mail=mail, trips=trips)
+
+
+def is_gone(event):
+    """Did this person leave the valley, by dying or by setting out for another one?"""
+    return event.what in villager.DEATHS or event.what.startswith(journeys.AWAY)
+
+
+def moves_in(event):
+    """Did this person start living somewhere? They were born, they moved, or they came over the hills."""
+    return event.what in ("settled", "was born") or event.what.startswith(("moved to ", "came home from "))
 
 
 def pick_acts(seed):
@@ -132,8 +142,8 @@ def check_habits(log):
             homes[event.who] = (event.place, details["house"])
             belief[event.who] = "unsure"
             food[event.who] = details["food"]
-        elif event.who in homes:
-            if event.what.startswith("moved to "):
+        elif event.who in homes or event.what.startswith("came home from "):
+            if moves_in(event):
                 homes[event.who] = (event.place, details["house"])
             belief[event.who] = details.get("belief", belief[event.who])
             food[event.who] += details.get("food", 0)
@@ -170,7 +180,7 @@ def check_habits(log):
                 if sum(belief[name] == reason for name in here) <= len(here) / 2:
                     wrong = "took up a habit that most of them have no reason for"
             habits[event.place] = details["habit"]
-        if event.what in villager.DEATHS:
+        if is_gone(event):
             homes.pop(event.who)
         if wrong:
             problems.append(f"Year {event.year}: {event.who} {wrong}")
@@ -202,12 +212,12 @@ def check_houses(log, people):
             if not lived_there or sorted(died + [e.who for e in escaped]) != sorted(lived_there) or not all(good_reason(e, log) for e in escaped):
                 problems.append(f"Year {event.year}: {event.who} fell on the wrong people")
             fallen.update(homes[name] for name in lived_there)
-        elif event.what.startswith("moved to "):
+        elif moves_in(event):
             home = (event.place, event.details["house"])
             if home in fallen or list(homes.values()).count(home) > 3:
                 problems.append(f"Year {event.year}: {event.who} moved into a house with no room")
             homes[event.who] = home
-        elif event.what in villager.DEATHS:
+        elif is_gone(event):
             homes.pop(event.who, None)
     for person in people:
         if person.status == "alive" and homes[person.name] in fallen:
@@ -226,9 +236,9 @@ def check_villages(log):
         place = event.place
         wrong = None
         living = list(homes.values())
-        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+        if moves_in(event):
             homes[event.who] = place
-        elif event.what in villager.DEATHS:
+        elif is_gone(event):
             homes.pop(event.who)
         elif event.what.startswith("raided "):
             other = event.what[7:]
@@ -357,9 +367,9 @@ def check_wars(log):
         details = event.details
         place = event.place
         wrong = None
-        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+        if moves_in(event):
             homes[event.who] = place
-        elif event.what in villager.DEATHS:
+        elif is_gone(event):
             homes.pop(event.who)
         if "cut_off" in details:
             (cut_off.add if details["by"] is not None else cut_off.discard)((place, details["cut_off"]))
@@ -385,7 +395,8 @@ def check_wars(log):
             dead_in[event.id] = []
             lost[event.id] = {}
         elif event.what == "died in battle":
-            dead_in[event.caused_by].append(place)
+            if "surprised" not in log[event.caused_by].details:  # check_roads counts the ones against another valley
+                dead_in[event.caused_by].append(place)
         elif "fallen" in details:
             lost[event.caused_by][place] = details["fallen"]
             if (place, details["enemy"]) not in wars:
@@ -426,13 +437,13 @@ def check_customs(log):
                     wrong = f"took up a custom ({details['custom']}) for no reason"
                 if "teacher" in details:
                     learned = log[event.caused_by]
-                    if keeps.get(details["teacher"], {}).get(details["topic"]) != learned.id:
+                    if "carried_by" not in details and keeps.get(details["teacher"], {}).get(details["topic"]) != learned.id:
                         wrong = f"learned a custom from {details['teacher']}, who doesn't keep it"
                     if learned.details["custom"] != details["custom"] or learned.details["began"] != details["began"]:
                         wrong = "learned a different custom from the one they were shown"
                 # following the causes back always reaches the event where the custom began
                 step = event
-                while step.id > details["began"] and step.caused_by is not None and "teacher" in step.details:
+                while step.id > details["began"] and step.caused_by is not None and ("teacher" in step.details or "carried_by" in step.details):
                     step = log[step.caused_by]
                 if step.id != details["began"] and step.caused_by != details["began"] and step.caused_by != log[details["began"]].caused_by:
                     wrong = "has a custom that can't be traced back to its start"
@@ -454,7 +465,12 @@ def check_surprises(log):
         wrong = None
         if event.what in ("settled", "was born"):
             age[event.who] = event.year - event.details["age"]
-        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+            # what they brought with them from another valley
+            if event.details.get("had_sickness"):
+                caught.add(event.who)
+            if event.details.get("hears"):
+                hears.add(event.who)
+        if moves_in(event):
             homes[event.who] = event.place
         if event.what == "became sick":
             if event.who in caught or event.caused_by is None:
@@ -484,6 +500,7 @@ def check_ages(log):
     age = {}
     woods = {}
     trust = {}  # (village, the other village)
+    supply = {}  # the last year traders from another valley brought each village metal it can use
     homes = {}  # everyone alive, and their village
     for event in log:
         details = event.details
@@ -491,21 +508,24 @@ def check_ages(log):
         wrong = None
         now = age.get(place, ages.STONE)
         trees = woods.get(place, ages.MOST_WOODS)
-        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+        if moves_in(event):
             homes[event.who] = place
-        elif event.what in villager.DEATHS:
+        elif is_gone(event):
             homes.pop(event.who)
         if event.what.startswith("was settled again by"):
             trust = {pair: amount for pair, amount in trust.items() if pair[0] != place}
         if "about" in details:
             trust[place, details["about"]] = trust.get((place, details["about"]), 0) + details.get("trust", 0)
+        if "supply" in details:
+            supply[place] = event.year
         if "before" in details:
             if event.caused_by is None or details["age"] == now:
                 wrong = "changed age for no reason, or didn't change"
             if event.what.startswith(("learned to make bronze", "was given bronze")):
                 friends = [other for other in ages.ORE if ages.ORE[other] != ages.ORE.get(place) and other in homes.values()
                            and min(trust.get((place, other), 0), trust.get((other, place), 0)) >= ages.FRIENDS]
-                if not friends:
+                supplied = place in supply and event.year - supply[place] <= ages.SUPPLY_LASTS
+                if not friends and not supplied:
                     wrong = "made bronze without anyone to trade with"
             if event.what.startswith("learned to make iron") and trees < ages.ENOUGH_WOODS:
                 wrong = "made iron without enough trees"
@@ -586,14 +606,14 @@ def check_famine(log):
         if event.what in ("settled", "was born"):
             homes[event.who] = event.place
             food[event.who] = details["food"]
-        elif event.who in homes:
+        elif event.who in homes or event.what.startswith("came home from "):
             food[event.who] += details.get("food", 0)
             other = details.get("to") or details.get("from")
             if other is not None:
                 food[other] -= details.get("food", 0)
-            if event.what.startswith("moved to "):
+            if moves_in(event):
                 homes[event.who] = event.place
-            if event.what in villager.DEATHS:
+            if is_gone(event):
                 homes.pop(event.who)
         if "begging" in details:
             if details["begging"] == (event.place in begging):
@@ -603,30 +623,128 @@ def check_famine(log):
     return problems
 
 
-def check_letters(log, mail):
+def came_over_the_hills(event, log):
+    """Was this carried here from another valley by the people who got here this year?"""
+    if "returned" in event.details:
+        return True  # check_roads looks at these
+    if "carried_by" not in event.details:
+        return False
+    # the traders or the family can only bring something that was there before they left
+    way = log[event.details["carried_by"]]
+    if "sender" not in way.details:
+        way = log[way.caused_by]  # they found an empty village, and settled it
+    return way.year == event.year and way.place == event.place and "sender" in way.details and event.caused_by < log[way.caused_by].id
+
+
+def check_roads(log, trips):
+    """Everyone who sets out gets somewhere, on time, and nobody is in two places. Armies are slower than letters, and only turn back for a reason."""
+    problems = []
+    away = {}  # everyone who's on the road, and the journey they're on
+    food = {}
+    at_war = {}  # (village, a faraway village): the event where it went to war
+    heard = {}  # the same: "war" or "peace", whichever it heard last
+    last = log[-1].year
+    by_event = {trip.event: trip for trip in trips}
+    got_there = {event.caused_by: event for event in log if "returned" in event.details or "sender" in event.details and event.caused_by in by_event}
+    for trip in trips:
+        left = log[trip.event]
+        pace = journeys.ARMY_PACE if trip.kind == "army" else 1
+        years = planet.distance(trip.origin, trip.to) * pace
+        wrong = None
+        if trip.until is not None:
+            if trip.kind != "army" or trip.event in got_there or not trip.sent < trip.until < trip.arrives:
+                wrong = "turned back at the wrong time"
+        elif "army_of" in left.details and trip.ends == 0:
+            if trip.arrives - trip.sent != trip.begins * years:
+                wrong = "didn't take as long to walk back as it took to get there"
+        elif trip.arrives - trip.sent != years:
+            wrong = "walked at the wrong speed"
+        if trip.until is None and trip.arrives <= last and (trip.event not in got_there or got_there[trip.event].year != trip.arrives):
+            wrong = "never got there, or got there in the wrong year"
+        if wrong:
+            problems.append(f"Year {trip.sent}: the {trip.kind} from {trip.origin} to {trip.to} {wrong}")
+    for event in log:
+        details = event.details
+        pair = (event.place, details.get("foe") or details.get("no_foe") or details.get("sender"))
+        wrong = None
+        if event.what.startswith("was settled again by"):
+            at_war = {key: start for key, start in at_war.items() if key[0] != event.place}
+            heard = {key: news for key, news in heard.items() if key[0] != event.place}
+        if "believes" in details:
+            heard[pair] = details["believes"]
+        if event.what.startswith(journeys.AWAY):
+            if event.who in away:
+                wrong = "set out twice"
+            away[event.who] = event.caused_by
+        elif event.who in away:
+            if event.what == "settled":
+                if details.get("away") is None:
+                    wrong = "turned up from nowhere"
+                away.pop(event.who)
+            elif event.what.startswith("came home from "):
+                if log[event.caused_by].details["returned"] != away.pop(event.who):
+                    wrong = "came home with the wrong army"
+            elif event.what == villager.DIED_AWAY:
+                if log[event.caused_by].caused_by != away.pop(event.who):
+                    wrong = "died in a battle they weren't in"
+            else:
+                wrong = f"{event.what} while on the road"
+        if "foe" in details:
+            if pair in at_war or event.caused_by is None or planet.distance(*pair) == 0:
+                wrong = "went to war for no reason, or twice"
+            at_war[pair] = event.id
+        if "no_foe" in details and at_war.pop(pair, None) is None:
+            wrong = "made peace without a war"
+        if "marching_to" in details:
+            if (event.place, details["marching_to"]) not in at_war or sum(e.caused_by == event.id and e.what.startswith(journeys.AWAY) for e in log[event.id:event.id + 20]) != details["army"]:
+                wrong = "sent an army without a war, or lost count of it"
+        if "surprised" in details:
+            if details["surprised"] != (heard.get(pair) != "war"):
+                wrong = "was surprised by something it had heard about, or the other way around"
+            if details["winner"] not in pair:
+                wrong = "had a battle won by somebody who wasn't there"
+        if "marched" in details and event.place == details["army_of"]:
+            recall = log[event.caused_by]
+            if recall.details.get("called") != details["marched"] or event.year != 2 * recall.year - log[details["marched"]].year:
+                wrong = "turned back without a message, or before one could have caught up"
+        if event.what == "gave food to the traders":
+            food[event.caused_by] = food.get(event.caused_by, 0) - details["food"]
+        if event.what == "got food from the traders":
+            load = log[event.caused_by].caused_by
+            food[load] -= details["food"]
+            if food[load] < 0:
+                wrong = "got more food than the traders were given"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.who} {wrong}")
+    return problems
+
+
+def check_letters(log, mail, trips):
     """No village knows anything about another valley before a letter could have got there, and every letter gets there once."""
     problems = []
     arrived = {}  # each letter's event and who got it, and the year they did
     knows = set()  # (village, a village it knows about)
     homes = {}  # everyone alive, and their village
+    walks = {trip.event for trip in trips}
     for event in log:
         details = event.details
         wrong = None
-        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+        if moves_in(event):
             homes[event.who] = event.place
-        elif event.what in villager.DEATHS:
+        elif is_gone(event):
             homes.pop(event.who)
         if event.what.startswith("was settled again by"):
             knows = {pair for pair in knows if pair[0] != event.place}
         if "sender" in details:
             sent = log[event.caused_by]
-            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + planet.distance(sent.place, event.place):
+            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + planet.distance(sent.place, event.place) * (journeys.ARMY_PACE if "army" in sent.details else 1):
                 wrong = "got a letter too early, too late, or from the wrong village"
             if planet.VALLEY_OF[sent.place] is planet.VALLEY_OF[event.place]:
                 wrong = "got a letter from its own valley"
             if (sent.id, event.place) in arrived:
                 wrong = "got the same letter twice"
-            arrived[sent.id, event.place] = event.year
+            if sent.id not in walks:
+                arrived[sent.id, event.place] = event.year
             if "knows" in details:
                 knows.add((event.place, details["knows"]))
             if not details.get("unread") and event.place not in homes.values():
@@ -634,16 +752,17 @@ def check_letters(log, mail):
         elif "words" in details and not any(place == event.place for place, other in knows):
             wrong = "wrote a letter without knowing anybody"
         # nothing else may reach across the hills
-        elif event.caused_by is not None and event.place in planet.VALLEY_OF:
+        elif event.caused_by is not None and event.place in planet.VALLEY_OF and not came_over_the_hills(event, log):
             cause = log[event.caused_by]
             there = planet.VALLEY_OF[cause.place].name if cause.place in planet.VALLEY_OF else cause.details.get("valley")
-            hears = event.what == "began to hear the planet"  # a child can hear you from anywhere
+            # a child can hear you from anywhere, and then you can tell them where a custom really came from
+            hears = event.what == "began to hear the planet" or event.what.startswith("learned the real reason they ")
             if there not in (None, planet.VALLEY_OF[event.place].name) and not hears:
                 wrong = f"{event.what}, because of something in another valley"
         if wrong:
             problems.append(f"Year {event.year}: {event.place} {wrong}")
     last = log[-1].year
-    if sorted((letter.event.id, letter.to) for letter in mail if letter.arrives <= last) != sorted(arrived):
+    if sorted((letter.event.id, letter.to) for letter in mail if letter.arrives <= last and letter.to in planet.VALLEY_OF) != sorted(arrived):
         problems.append("a letter got lost, or came from nowhere")
     return problems
 
@@ -658,8 +777,9 @@ def check_valley(log, people, name):
 def check_seed(seed):
     acts = pick_acts(seed)
     mail = []
-    log, people, villages = quiet_run(seed, acts, mail)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_letters(log, mail)
+    trips = []
+    log, people, villages = quiet_run(seed, acts, mail, trips)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_letters(log, mail, trips) + check_roads(log, trips)
     for name, valley_log in planet.logs_by_valley(log).items():
         problems += check_valley(valley_log, people, name)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
