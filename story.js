@@ -61,6 +61,7 @@ export class History {
       }
     }
     this.last = log.length ? log[log.length - 1].year : 0;
+    this.ridges = log.filter(e => e.what === "raised a mountain").map(e => ({ year: e.year, pair: e.details.targets.map(name => TOWNS.indexOf(name)) })); // the first one lost its rain
     this.stories = this.findStories();
   }
 
@@ -73,9 +74,13 @@ export class History {
   because(event) { const chain = []; for (let id = event.caused_by; id !== null; id = this.log[id].caused_by) chain.push(this.log[id]); return chain; }
   effects(id) { return this.log.filter(e => e.caused_by === id); }
 
+  // What brought a house down: "shake" or "storm".
+  broughtBy(fall) { return this.log[fall.caused_by]?.what === "sent a storm" ? "storm" : "shake"; }
+
   // One event in plain words, told to the planet. "you" is always the planet.
   phrase(e) {
-    if (e.who === "the planet") return { "sent rain": "you sent rain", "shook the ground": "you shook", "stayed silent": "you stayed silent", "lifted the stone": "you lifted the stone" }[e.what] || `you ${e.what}`;
+    if (e.who === "the planet") return { "sent rain": "you sent rain", "shook the ground": "you shook", "stayed silent": "you stayed silent", "lifted the stone": "you lifted the stone" }[e.what] || `you ${e.what.replace(/^was /, "were ")}`;
+    if (e.who === "the river") return `the river ${e.what}`;
     if (e.who === "the weather") return `the harvest in ${e.place} ${e.what}`;
     if (e.what === "lost food due to earthquake") return `the shaking cost ${short(e.who)} food`;
     const none = e.what.match(/^had no food for (\d+)/);
@@ -90,8 +95,8 @@ export class History {
       const town = TOWNS.indexOf(e.place);
       if (e.what === "fell") {
         const dead = this.effects(e.id).filter(x => DEATHS.includes(x.what)).map(x => x.who), n = Number(e.who.slice(6));
-        found.push({ id: `fall${e.id}`, kind: "fall", event: e, year: e.year, town, at: { house: n }, who: dead, house: n, weight: 6 + dead.length, mark: null,
-          title: `Where ${e.who} stood`, truth: `Year ${e.year}. You shook, and ${e.who} came down${dead.length ? ` on ${some(dead, 5)}` : ". Everyone who lived there was outside"}.` });
+        found.push({ id: `fall${e.id}`, kind: "fall", event: e, year: e.year, town, storm: this.broughtBy(e) === "storm", at: { house: n }, who: dead, house: n, weight: 6 + dead.length, mark: null,
+          title: `Where ${e.who} stood`, truth: `Year ${e.year}. ${this.broughtBy(e) === "storm" ? "You sent a storm" : "You shook"}, and ${e.who} came down${dead.length ? ` on ${some(dead, 5)}` : ". Everyone who lived there was outside"}.` });
       }
       if (/^raided /.test(e.what)) {
         const victim = e.what.slice(7), to = TOWNS.indexOf(victim), dead = this.effects(e.id).filter(x => DEATHS.includes(x.what)), chain = this.because(e);
@@ -157,8 +162,8 @@ export class History {
       const kind = cause.what === "fell" ? "fall" : cause.what === "starved" ? "hunger" : /raid/.test(cause.what) ? "raid" : cause.what === "sent rain" ? "rain" : cause.what === "lifted the stone" ? "song" : "gift";
       const origin = kind === "song" ? { stones: true } : kind === "rain" ? { field: home } : house ? { house } : { edge: home, n: 0 };
       const also = act ? ` It happened to be the year ${this.phrase(act)}.` : "";
-      const lead = cause.what === "fell" ? `You shook, and ${cause.who} came down.` : `${cap(this.phrase(cause))}${chain[1] ? `, because ${this.phrase(chain[1])}` : ""}.`;
-      found.push({ ...base, kind, origin, year: first.year, act, from: /^raided /.test(cause.what) ? TOWNS.indexOf(cause.who) : home === 1 ? 0 : 1, variant: kind === "fall" && act?.details.occasion === "marry" ? "wedding" : "", who: cause.what === "fell" ? this.effects(cause.id).map(x => x.who) : [], truth: `Year ${cause.year}. ${lead}${also} The two had nothing to do with each other.` });
+      const lead = cause.what === "fell" ? `${this.broughtBy(cause) === "storm" ? "You sent a storm" : "You shook"}, and ${cause.who} came down.` : `${cap(this.phrase(cause))}${chain[1] ? `, because ${this.phrase(chain[1])}` : ""}.`;
+      found.push({ ...base, kind, storm: cause.what === "fell" && this.broughtBy(cause) === "storm", origin, year: first.year, act, from: /^raided /.test(cause.what) ? TOWNS.indexOf(cause.who) : home === 1 ? 0 : 1, variant: kind === "fall" && act?.details.occasion === "marry" ? "wedding" : "", who: cause.what === "fell" ? this.effects(cause.id).map(x => x.who) : [], truth: `Year ${cause.year}. ${lead}${also} The two had nothing to do with each other.` });
     }
   }
 
@@ -194,6 +199,7 @@ export class History {
     const tally = {};
     for (const p of living) tally[p.belief] = (tally[p.belief] || 0) + 1;
     const mood = Object.entries(tally).sort((a, b) => b[1] - a[1])[0][0], witnesses = living.filter(p => this.people.get(p.name).from <= story.year).length;
+    if (story.kind === "fall" && story.storm && witnesses) return { cruel: "The sky hates us. It chose that house.", kind: "That roof was always rotten.", forgetful: "Nobody was watching the sky for us.", unsure: "The wind came up. Nobody knows why.", "a rock": "Storms happen. It doesn't mean anything." }[mood];
     if (story.kind === "fall") return witnesses === 0 ? "There's always been a mound there." : { cruel: "The ground hates us. It chose that house.", kind: "That roof was always rotten.", forgetful: "Nobody was holding it up anymore.", unsure: "The ground moved. Nobody knows why.", "a rock": "Ground moves sometimes. It doesn't mean anything." }[mood];
     if (story.kind === "door" || story.kind === "hunger") return story.mourners || mood === "forgetful" ? "The planet forgot us that year." : mood === "cruel" ? "The planet took the harvest." : "There wasn't enough to go around. It was nobody's fault.";
     if (story.alone) return `${short(story.event.who)} was never careful with food.`;
@@ -226,7 +232,7 @@ export class History {
     if (story.kind === "fall") {
       if (belief === "cruel") return { text: `${start} It was angry, and it picked that roof.`, kind: "fall", variant: "cruel" };
       if (belief === "kind") return { text: `${start} The beams were rotten. It wasn't anyone's fault.`, kind: "fall", variant: "rotten" };
-      return { text: `${start} ${belief === "forgetful" ? "Nothing was holding us up that day." : "The ground moved, and nobody has ever told me why."}`, kind: "fall", variant: "rotten" };
+      return { text: `${start} ${belief === "forgetful" ? "Nothing was holding us up that day." : story.storm ? "The wind took the roof, and nobody has ever told me why." : "The ground moved, and nobody has ever told me why."}`, kind: "fall", variant: "rotten" };
     }
     if (story.kind === "door") {
       const keeper = short(story.keeper), victim = short(story.victim);
@@ -266,7 +272,16 @@ export class History {
       if (/^made peace with /.test(e.what) && near && !kid) add(e, `No more torches. ${e.what.slice(16)} came over with bread.`);
       if (/^blamed .* for taking/.test(e.what) && near && !kid) add(e, `Everybody's angry with ${e.what.slice(7).replace(/ for taking.*/, "")}. I think they were just in love.`);
       if (mine && e.what === "settled" && e.year === 0) add(e, "The water's good here. We're staying.", "Put the last beam up today. It's ours now.", "New place. I don't know the sounds yet.");
-      if (e.what === "fell" && near) add(e, kid ? "The floor jumped. I hid under the table." : "The ground shook. I still can't stand still without waiting for it.", `${cap(e.who)} is gone. I walked past it yesterday.`);
+      const storm = e.what === "fell" && this.broughtBy(e) === "storm";
+      if (storm && near) add(e, kid ? "The wind screamed all night. I hid under the table." : "The storm took a roof. I can still hear it.", `${cap(e.who)} is gone. There's a beam in the field.`);
+      if (mine && /^got out when/.test(e.what)) add(e, "I heard the beams go, and I ran.");
+      if (mine && /^lost food in the storm/.test(e.what)) add(e, "The wind got into the store. Half of it's in the river.");
+      if (mine && /planet was on their side/.test(e.what)) add(e, "The storm went around us. Somebody up there likes us. Or down there.");
+      if (mine && /^resented .* where no storm came/.test(e.what)) add(e, `The storm only came for us. ${e.what.slice(9).replace(/, where.*/, "")} didn't lose a single tile.`);
+      if (e.who === "the river" && e.what === "flooded" && (near || e.place === "Orrow")) add(e, kid ? "The river's in our house!" : "The river came up over the fields. We carried what we could.");
+      if (e.what === "raised a mountain" && d.targets?.includes(TOWNS[then.town])) add(e, "There's a mountain there now. There wasn't one yesterday.", "The ground stood up. I don't know how else to write it.");
+      if (mine && /^found a way over the mountain/.test(e.what)) add(e, "I found a way over the mountain. My feet are ruined.");
+      if (e.what === "fell" && near && !storm) add(e, kid ? "The floor jumped. I hid under the table." : "The ground shook. I still can't stand still without waiting for it.", `${cap(e.who)} is gone. I walked past it yesterday.`);
       if (mine && /^fed /.test(e.what)) add(e, `Gave ${short(d.to)} some of mine. We'll manage.`, `${short(d.to)} came to the door. I couldn't eat while they stood there.`);
       if (e.what === `fed ${name}`) add(e, `${short(e.who)} fed me. I won't forget it.`, `Ate because of ${short(e.who)}. I had to look at the floor.`);
       if (mine && /^refused/.test(e.what)) add(e, `Told ${short(d.to)} I had nothing. I had something.`, `${short(d.to)} asked. I counted what we had, and I said no.`);
@@ -312,6 +327,7 @@ export class History {
   caption(year) {
     const all = this.inYear(year), has = test => all.filter(e => test.test(e.what)), act = all.find(e => e.who === "the planet"), fell = has(/^fell$/), dead = all.filter(e => this.DEATHS.includes(e.what)), raids = has(/^raided /);
     if (year === 0) return "Two villages settle on you, one on each side of the river. You barely feel them.";
+    const power = this.powerCaption(year, act, dead, fell); if (power) return power;
     const living = new Set(this.stateAt(year).people.filter(p => p.status === "alive").map(p => p.village));
     const ended = this.empties.filter(s => s.year === year);
     if (ended.length) {
@@ -348,6 +364,26 @@ export class History {
     const gone = TOWNS.find((t, i) => this.emptied(i, year));
     if (gone && year % 3 === 0) return `${gone} is still empty. ${year - this.emptied(TOWNS.indexOf(gone), year).year < 15 ? "The lamps are out." : "You're growing over it."}`;
     return this.everyday(year).text;
+  }
+
+  // Storms, floods and new mountains, and what they left behind.
+  powerCaption(year, act, dead, fell) {
+    const on = act?.details.targets || [], has = test => this.inYear(year).filter(e => test.test(e.what));
+    if (act && /^was too tired/.test(act.what)) return `You were too tired${act.what.slice(13)}. Nothing happened, and nobody noticed.`;
+    if (!act || year % 10 !== 1) {
+      const over = has(/^found a way over the mountain/)[0], again = has(/^could reach .* again/)[0];
+      const down = this.inYear(year).some(e => e.who === "the river" && e.what === "went back down");
+      if (over) return `${short(over.who)} found a way over your mountain. People are visiting again.`;
+      if (down) return "The river went back down. The fields are black with mud, and things grow well in it.";
+      return again ? `${again.who} ${again.what}.` : "";
+    }
+    if (act.what === "sent a storm") {
+      const n = dead.filter(e => e.what === "died in the collapse").length, out = has(/^got out when/).length;
+      return `You sent a storm over ${on[0]}. ${fell.length ? `${fell.length === 1 ? "A house" : `${count(fell.length)} houses`} came down${n ? `, and ${died(n).toLowerCase()}` : out ? ", but everyone got out" : ""}.` : "The roofs held."}`;
+    }
+    if (act.what === "melted the river") return "You melted the river. It came up over the fields and took the crops, and left dark mud behind.";
+    if (act.what === "raised a mountain") return `You raised a mountain between ${on[0]} and ${on[1]}. The rain won't reach ${on[0]} now.`;
+    return "";
   }
 
   // An ordinary year has a wedding, a birth and a harvest all at once. Say whichever of them

@@ -190,7 +190,7 @@ export class Painter {
     for (const k of this.cells(cam.z > 1.4)) {
       const y = TOP + k.y - k.h * 56;
       if (!seen(k.x, y)) continue;
-      const d = dry[k.side], water = k.bank < 15 - d * 6;
+      const d = dry[k.side], water = k.bank < 15 - d * 6 + (scene.flood ? 40 + 34 * noise(k.x * .03, k.y * .05) : 0) * (k.h < .5 ? 1 : 0);
       let r, G, b, w = k.w;
       if (water) { [r, G, b] = k.a > .8 ? [120, 190, 196] : [54, 130, 154]; }
       else if (k.bank < 17) { [r, G, b] = [176, 150, 116]; }
@@ -227,6 +227,7 @@ export class Painter {
     this.crossing(g, scene);
 
     const items = [];
+    for (const ridge of scene.ridges || []) { const at = this.ridgePos(ridge); items.push([at[1], () => this.ridge(g, at, dusk)]); }
     scene.towns.forEach((town, n) => { if (!town.settled) return; if (n === 2) this.herd(items, g, town); else this.field(g, n, town); if (town.alive && town.habit) this.habit(items, g, n, scene); });
     this.saplings(scene).forEach(([x, y, z, i]) => items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, 0, dusk)]));
     for (const [x, y, z, i] of this.treeList()) items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, dry[x < this.river(y) ? 0 : 1], dusk)]);
@@ -254,9 +255,27 @@ export class Painter {
   }
 
   // What the villages feel about each other shows on the river: a bridge for trust, stakes for fear.
-  crossing(g, { met, trust, fear }) {
+  // Where a mountain goes when you raise it between two villages: on the side that loses its rain.
+  ridgePos([dry, other]) {
+    const { W, depth: D, wide } = this, y = wide ? D * .2 : D * .36, pair = [dry, other].sort().join();
+    if (pair === "0,2") return wide ? [W * .2, D * .16, .62] : [W * .27, D * .33, .7];
+    return [this.river(y) + (east(dry) ? 1 : -1) * (wide ? 62 : 48), y, wide ? .9 : .7, pair === "1,2" ? 1 : 0];
+  }
+  ridge(g, [x0, y, s, back], dusk) {
+    const x = x0 - back * 46, z = this.ground(x, y);
+    oval(g, x + 6 * s, z + 3, 66 * s, 11 * s, "rgba(40,24,50,.3)");
+    const peaks = [[-34, 62], [26, 74], [-6, 112]]; // the tallest is painted last, in front
+    for (const [dx, h] of peaks) for (let i = 0; i < 46; i++) {
+      const v = hash(i, h) ** .8, side = hash(i, h + 1) * 2 - 1, wide = (1 - v) * h * .5, px = x + (dx + side * wide) * s, pz = z - v * h * s, snow = v > .74, lit = side < .1;
+      const c = snow ? lit ? [246, 240, 250] : [188, 180, 220] : lit ? [168, 118, 150] : [86, 62, 112];
+      dab(g, px, pz - 6 * s, px + (lit ? -7 : 7) * s, pz + 7 * s, 9 * s, rgb(mixC(c.map(q => q + (hash(i, h + 2) - .5) * 26), [52, 34, 74], dusk * .5)));
+    }
+  }
+
+  crossing(g, { met, trust, fear, washed }) {
     const y = this.towns[0][1] + (this.wide ? 34 : -44), x = this.river(y), z = this.ground(x, y);
-    if (met && trust >= 10) {
+    if (washed) { for (const d of [-30, 30]) { dab(g, x + d, z + 6, x + d * .96, z - 9, 3, "#4A3038"); dab(g, x + d * 1.1, z - 3, x + d * .8, z - 7, 4, "#7A5044"); } } // the flood took the way across
+    else if (met && trust >= 10) {
       for (const d of [-20, -7, 7, 20]) dab(g, x + d, z + 9, x + d, z - 6, 3, "#4A3038");
       dab(g, x - 34, z - 3, x + 34, z - 3, 9, "#5E4040"); dab(g, x - 34, z - 6, x + 34, z - 6, 4.5, "#C89A72");
       for (let i = 0; i < 9; i++) dab(g, x - 32 + i * 8, z - 8, x - 33 + i * 8, z - 2, 1.2, "rgba(74,48,56,.7)");
@@ -381,7 +400,7 @@ export class Painter {
     else if (mine) { lamp(g, x - 14 * s, z - 11 * s, 2); dab(g, x + 13 * s, z + 5, x + 22 * s, z + 5, 7 * s, "#7A5044"); for (let i = 0; i < 3; i++) disc(g, x + (15 + i * 3) * s, z, 2.2 * s, "#E4E8F6"); disc(g, x + 14 * s, z + 9, 2 * s, "#3A2A3E"); disc(g, x + 21 * s, z + 9, 2 * s, "#3A2A3E"); }
   }
 
-  field(g, town, { harvest, alive, left }) {
+  field(g, town, { harvest, alive, left, soil }) {
     if (left !== null) harvest = "bad"; // nobody sows it
     if (left > 30) return;
     const [cx, cy] = this.fields[town], rows = clamp(3 + Math.ceil(alive / 5), 3, 7), wide = this.wide ? 82 : 58;
@@ -392,7 +411,8 @@ export class Painter {
         if (Math.abs(x - this.river(y)) < 34 || x < 12 || x > this.W - 12) continue;
         const z = this.ground(x, y);
         if (left !== null && hash(i + 40, r + town) < left / 30) { dab(g, x, z + 2, x + 3, z - 6, 3.4, ["#7FA866", "#A9BC6E", "#5E8A5A"][(i + r) % 3]); continue; } // weeds, then grass
-        dab(g, x - 6, z + 2, x + 7, z, 5, r % 2 ? "#8A6450" : "#9C7456");
+        dab(g, x - 6, z + 2, x + 7, z, soil ? 6 : 5, soil ? r % 2 ? "#4E3636" : "#5E4240" : r % 2 ? "#8A6450" : "#9C7456"); // a flood leaves dark, rich soil
+        if (soil) dab(g, x + 2, z + 1, x + 4, z - 5, 2.6, "#8DBB62");
         if (harvest === "good") for (let j = 0; j < 2; j++) dab(g, x - 4 + j * 6, z + 1, x + j * 6 + hash(i, j) * 3, z - 5 - hash(i + r, j) * 5, 4.2, ["#E9BC54", "#F4D582", "#A9A84C"][(i + j) % 3]);
         else if (hash(i, r) > .55) dab(g, x, z, x + 2, z - 5, 1.8, "#C2A46A");
       }
@@ -548,6 +568,13 @@ export class Painter {
       for (let i = 0; i < 26; i++) oval(g, i / 25 * W + Math.sin(t * .3 + i) * 12, 18 + hash(i, 3) * 44, 62, 24, `rgba(70,82,108,${.42 * a})`);
       for (let i = 0; i < W / 3.2; i++) { const x = hash(i, 1) * W * 1.1, y = (hash(i, 2) * H + t * (560 + hash(i, 5) * 180)) % H; dab(g, x, y, x - 4, y + 17, 1.5, `rgba(204,226,242,${.5 * a})`); }
     }
+    if (fx.storm) for (const town of fx.stormOn) { // it stays over the village you picked
+      const a = fx.storm, [sx, sy] = this.screen(this.towns[town][0], this.ground(...this.towns[town])), r = (town === 2 ? 105 : 190) * cam.z;
+      for (let i = 0; i < 34; i++) oval(g, sx + (hash(i, 1) - .5) * r * 2.1 + Math.sin(t * .8 + i) * 14, sy - 150 + hash(i, 2) * 52, 54, 22, `rgba(${40 + hash(i, 3) * 34 | 0},${42 + hash(i, 3) * 30 | 0},70,${.62 * a})`);
+      for (let i = 0; i < 150; i++) { const x = sx + (hash(i, 4) - .5) * r * 2, y = sy - 130 + (hash(i, 5) * 240 + t * 760) % 240; dab(g, x, y, x - 15, y + 20, 1.6, `rgba(210,226,244,${.5 * a})`); }
+      const beat = Math.floor(t * 1.1), u = t * 1.1 % 1;
+      if (!fx.still && u < .16) { let x = sx + (hash(beat, town) - .5) * r, y = sy - 120; for (let i = 0; i < 7; i++) { const nx = x + (hash(beat, i) - .5) * 34, ny = y + 20; dab(g, x, y, nx, ny, 3.4, `rgba(255,246,206,${a})`); x = nx; y = ny; } }
+    }
     if (fx.silence) { g.fillStyle = `rgba(28,20,52,${.34 * fx.silence})`; g.fillRect(0, 0, W, H); }
     if (fx.dark) { g.fillStyle = `rgba(18,10,26,${fx.dark})`; g.fillRect(0, 0, W, H); }
     if (fx.hold) { const [x, y] = fx.hold.at; for (let i = 0; i < 3; i++) { g.strokeStyle = `rgba(255,210,122,${.8 - i * .22})`; g.lineWidth = 3; g.beginPath(); g.ellipse(x, y, (24 + i * 16) * fx.hold.u + 6, (12 + i * 8) * fx.hold.u + 3, 0, 0, 7); g.stroke(); } }
@@ -616,7 +643,7 @@ export class Painter {
     return { image, work, get ready() { return l > 1; } };
   }
 
-  past(g, { kind, x, y, cast = 6, variant = "", house }) {
+  past(g, { kind, x, y, cast = 6, variant = "", storm = false }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
     const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], raid: ["#0E0A18", "#C8502E", "255,150,70"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
@@ -661,7 +688,8 @@ export class Painter {
         for (let i = 0; i < 13; i++) lamp(g, x - 50 + i * 8.3, z - 32 + Math.sin(i / 12 * 3.14) * 26, 1.8);
         fig(x + 52, y + 24, 5, "kneel", -1, 1.45);
       }
-      if (variant !== "rotten") { let a = x - 100, b = z + 28; for (let i = 0; i < 14; i++) { const u = a + 15, v = b + (hash(i, 7) - .5) * 13; dab(g, a, b, u, v, 5.5 - Math.abs(i - 7) * .6, "#120A10"); a = u; b = v; } }
+      if (storm) for (let i = 0; i < 120; i++) { const px = x + (hash(i, 21) - .5) * 330, py = z - 180 + hash(i, 22) * 220; dab(g, px, py, px - 18, py + 20, 1.6, "rgba(206,220,236,.5)"); }
+      else if (variant !== "rotten") { let a = x - 100, b = z + 28; for (let i = 0; i < 14; i++) { const u = a + 15, v = b + (hash(i, 7) - .5) * 13; dab(g, a, b, u, v, 5.5 - Math.abs(i - 7) * .6, "#120A10"); a = u; b = v; } }
       around(Math.max(5, cast), 68, 25, i => i % 3 ? "up" : "kneel");
     }
     if (kind === "mine") {
