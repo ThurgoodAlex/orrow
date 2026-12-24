@@ -1,6 +1,7 @@
 // People from other valleys, once they're close enough to see, and your own people as they set out.
 // The planet and the valleys both use this, so an army looks the same from far away and from up close.
-import { clamp, mix, hash, dab, disc, oval, lamp } from "./paint.js";
+import { clamp, mix, hash, dab, disc, oval, lamp, shotAt } from "./paint.js";
+import { airship } from "./works.js";
 
 const REDS = ["#B8322E", "#A32A36", "#C6483A", "#96263A"], PALE = ["#EAD9B8", "#D9BE94", "#F0E4CC"], WARM = ["#D8963F", "#C46A4A", "#A8788A", "#E0B060"];
 const SOON = 1; // you can see an army on the hills this many years before it gets here
@@ -16,10 +17,10 @@ export function party({ kind, event, count = 1, suitor, arms }) {
   });
 }
 // One of them. way is 1 when they're walking right, and -1 when they're walking left.
-export function traveler(p, g, who, { x, z, s, step = 0, gait = 0 }, way, t) {
+export function traveler(p, g, who, { x, z, s, step = 0, gait = 0, shot = 0 }, way, t) {
   if (who.flag) flag(g, x - way * 4 * s, z, s, way, t);
   if (who.bundle) { dab(g, x - way * 4.6 * s, z - 12 * s, x - way * 5.6 * s, z - 15 * s, 6 * s, "#7A5240"); dab(g, x - way * 5 * s, z - 15 * s, x - way * 6 * s, z - 16.5 * s, 3 * s, "#C89A6A"); }
-  p.person(g, x, z, s, { ...who, spear: who.armed ? way : 0 }, { step, gait });
+  p.person(g, x, z, s, { ...who, spear: who.armed ? way : 0 }, { step, gait, shot });
   if (who.lantern) lamp(g, x + way * 6 * s, z - 10 * s, 1.8 * s);
 }
 function flag(g, x, z, s, way, t) {
@@ -64,22 +65,31 @@ export function visitors(trips, year, towns) {
   return found;
 }
 
+// An army with engines comes and goes by air, under red cloth.
+export const RED_SHIP = { cloth: ["#B8322E", "#D05A42", "#96263A", "#E08A5C"], stripe: "#3A2434" };
+export const flies = trip => trip.kind === "army" && trip.arms === "Steampunk";
+
 const FROM = 95, PACE = 48; // how far out you first see them, and how far they walk in a second
 // Where each of them is at this moment, for the painter to draw. since is how long this year has been on the screen.
 export function onTheRoad(p, v, t, since, still) {
   const { from, to, long } = p.road(v.town), [ux, uy] = [(to[0] - from[0]) / long, (to[1] - from[1]) / long], leaving = v.what === "leaving", way = Math.sign(ux * (leaving ? -1 : 1)) || 1;
   const goal = v.what === "coming" ? long * .1 : leaving ? long * .35 : long - v.slot * 34, start = v.what === "coming" ? goal : leaving ? long - v.slot * 34 : Math.max(0, goal - FROM);
   const far = Math.abs(goal - start), walked = still ? far : Math.min(far, since * PACE), d = start + Math.sign(goal - start) * walked, moving = walked < far;
-  const put = (x, y, who, way, step, gait) => { const s = p.size(y) * 1.05, at = { x, y, z: p.ground(x, y), s, step, gait }; return { at, draw: g => traveler(p, g, who, at, way, still ? 0 : t) }; };
+  const put = (x, y, who, way, step, gait, shot = 0) => { const s = p.size(y) * 1.05, at = { x, y, z: p.ground(x, y), s, step, gait, shot }; return { at, draw: g => traveler(p, g, who, at, way, still ? 0 : t) }; };
   const found = party(v).map((who, i) => {
     if (v.fight) { // they come in as a line, and then both lines keep stepping in and falling back
       const side = p.side(v.town), a = t * 1.5 + hash(who.seed, 3) * 2, off = moving || still ? 0 : -side * (3 + 6 * Math.sin(a)), left = far - walked;
       const x = to[0] + side * (24 + Math.floor(i / 5) * 17 + (i % 2) * 5) - ux * left + off, y = to[1] - 26 + (i % 5) * 13 - uy * left, s = p.size(y);
-      return put(x, y, who, -side, (moving ? walked : off) / s * .52, moving ? 1 : clamp(Math.abs(Math.cos(a)) * 2.5, 0, 1));
+      return put(x, y, who, -side, (moving ? walked : off) / s * .52, moving ? 1 : clamp(Math.abs(Math.cos(a)) * 2.5, 0, 1), moving || still ? 0 : shotAt(who.seed, t));
     }
     const turn = leaving ? -1 : 1, x = from[0] + ux * (d + turn * who.along) - uy * who.across * 2.2, y = from[1] + uy * (d + turn * who.along) + who.across, s = p.size(y);
     return put(x, y, who, way, walked / s * .52, moving ? 1 : 0);
   });
+  if (flies(v)) { // it stays over their heads, and sorts in front so that nothing covers it
+    if (v.what === "coming") found.length = 0; // from far off, you can only see the ship
+    const side = v.fight ? p.side(v.town) * 46 : 0, x = clamp(from[0] + ux * d + side, 58, p.W - 58), y = from[1] + uy * d, s = p.size(y) * 1.25, up = p.ground(x, y) - (v.what === "coming" ? 70 : 96) * s;
+    found.push({ at: { x, y: y + 60, z: Math.max(up + 10 * s, 50 * s), s }, draw: g => airship(g, x, Math.max(up, 40 * s), s, way, still ? 0 : t, RED_SHIP) });
+  }
   if (v.kind === "traders") {
     const turn = leaving ? -1 : 1, x = from[0] + ux * (d - turn * 32), y = from[1] + uy * (d - turn * 32) + 3, s = p.size(y);
     found.push({ at: { x, y, z: p.ground(x, y), s }, draw: g => pack(g, x, p.ground(x, y), s, way, moving ? walked * .3 : 0) });

@@ -109,6 +109,13 @@ class Village:
     believes: dict = field(default_factory=dict)  # "war" or "peace" for a faraway village, whichever they heard last
     foes: dict = field(default_factory=dict)  # each faraway village they're at war with, and the event where they decided to be
     supply: int | None = None  # the last time traders from another valley brought metal they can use
+    ideas: dict = field(default_factory=dict)  # each age that people from another valley told them about, and the event where they did
+    measured: int | None = None  # the last time they measured the planet
+    wrong: int | None = None  # and how many valleys they were off by
+    powder: int | None = None  # the event where they learned to make gunpowder
+    shut: int | None = None  # the shake that closed their sulfur mine
+    heat: int = 0  # how hot the ground is from their wells
+    last_drill: int | None = None
 
 @dataclass
 class Event:
@@ -233,6 +240,7 @@ def rebuild_villages(log, until=None):
             village.believes = {}
             village.foes = {}
             village.supply = None
+            village.ideas = {}
         if "foe" in event.details:
             village.foes[event.details["foe"]] = event.id
         if "no_foe" in event.details:
@@ -267,6 +275,20 @@ def rebuild_villages(log, until=None):
         if "age" in event.details and event.who == village.name:
             village.age = event.details["age"]
             village.age_since = event.id
+            village.powder = village.measured = village.wrong = None
+        if "idea" in event.details and "sender" in event.details:  # whoever is setting out has one too
+            village.ideas[event.details["idea"]] = event.id
+        if "wrong" in event.details:
+            village.wrong = event.details["wrong"]
+            village.measured = event.id
+        if "powder" in event.details:
+            village.powder = event.id if event.details["powder"] else None
+        if "shut" in event.details:
+            village.shut = event.id
+        if "heat" in event.details:
+            village.heat = event.details["heat"]
+            if "takes" in event.details:
+                village.last_drill = event.id
         village.woods = event.details.get("woods", village.woods)
         village.need += event.details.get("need", 0)
         if "begging" in event.details:
@@ -341,7 +363,7 @@ def meet(village, other, meeting, caused_by):
 
 
 def raid(log, rng, year, village, other, here, there, caused_by):
-    if ages.held_by_walls(village, other):
+    if ages.held_by_walls(ages.arms_of(village), other):
         turned_back = feel(log, year, village, other, f"was turned back at the walls of {other.name}", caused_by, fear=ages.WALL_FEAR)
         turned_back.details["last_raid"] = None
         village.feelings[other.name].last_raid = None
@@ -631,6 +653,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         village.believes = {}
         village.foes = {}
         village.supply = None
+        village.ideas = {}
         return record(log, year, village.name, village.name, f"was settled again by people from {origin}", caused_by)
 
     # everything that trade.py and marches.py need to know about one village this year
@@ -776,6 +799,9 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             if weather == "good" and village.shadow is not None and rng.next() < powers.SHADOW_CHANCE:
                 weather = "bad"
                 weather_cause = village.shadow
+            if weather == "good" and ages.turns_dry(villages, rng):
+                weather = "bad"
+                weather_cause = max(other.last_drill for other in villages if other.last_drill is not None)
             if powers.is_flooded(village, year, log):
                 weather = "bad"
                 weather_cause = village.soil

@@ -196,7 +196,7 @@ function drawVillage(village, others, everyone, year) {
   }
   box.append(el("p", `Need ${village.need}. ${village.habit ? `They ${village.habit}. ` : ""}${village.depth || village.mine ? `Silver mine: ${village.mine ? "open" : "closed"}, ${village.depth} deep` : ""}`, "feelings"));
   const cut = village.woods < 10 ? ` Trees: ${village.woods} of 10.${village.woods <= 3 ? " The soil is washing away." : ""}` : "";
-  box.append(el("p", `${village.age} Age${village.age_since === null ? "" : `, since year ${log[village.age_since].year}`}.${cut}`, "feelings"));
+  box.append(el("p", `${village.age} Age${village.age_since === null ? "" : `, since year ${log[village.age_since].year}`}.${cut}${village.wrong === null ? "" : ` They were ${village.wrong} ${village.wrong === 1 ? "valley" : "valleys"} off when they last measured you.`}${village.powder === null ? "" : " They have gunpowder."}${village.heat ? ` Heat in the ground: ${village.heat} of 10.` : ""}`, "feelings"));
   const land = Object.entries(village.cut_off).map(([name, by]) => `Can't reach ${name}, because of ${log[by].who === "the river" ? "the flood" : "the mountain"}.`);
   if (village.shadow !== null) land.push("A mountain keeps some of their rain away.");
   if (village.soil !== null) land.push(log[village.soil].year === year ? "The fields are under water." : `Rich soil from the flood in year ${log[village.soil].year}.`);

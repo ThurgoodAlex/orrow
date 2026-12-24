@@ -2,7 +2,7 @@
 
 Traders go to villages they've heard of and don't mind. They carry something their village is known
 for, any metal it has, and food if the last news was that the other village was hungry. They also
-carry one custom each way, because people talk. If two customs clash, somebody is offended.
+carry one custom each way, because people talk, and they can show how things are made where they come from. If two customs clash, somebody is offended.
 
 When a village is starving, some of its households walk to another valley and stay there. They bring
 every custom they have, and what they think of you.
@@ -66,7 +66,7 @@ def metal_from(village):
 def pack(here, hungry):
     """What the traders take with them. Food comes out of real stores."""
     metal = metal_from(here.village)
-    load = {"goods": GOODS[here.name]}
+    load = {"goods": GOODS[here.name], **ages.carries(here.village)}
     if metal is not None:
         load["metal"] = metal
     givers = sorted((person for person in here.people() if person.food >= SPARE), key=lambda person: -person.food)[:GIVERS] if hungry else []
@@ -195,7 +195,7 @@ def flee(here):
     if not leavers:
         return
     to = min(places, key=lambda name: (planet.distance(here.name, name), -here.trust(name)))
-    event = here.note(f"saw {len(leavers)} of its people leave for {to}", here.village.begging, leaving=len(leavers))
+    event = here.note(f"saw {len(leavers)} of its people leave for {to}", here.village.begging, leaving=len(leavers), **ages.carries(here.village))
     journeys.set_out(here, "family", event, to, travelers=leavers)
 
 
@@ -223,7 +223,7 @@ def send_suitor(here, to):
     if not single:
         return
     person = here.rng.choice(single)
-    event = here.note(f"sent {person.name} to be married in {to}", here.village.knows[to], suitor=person.name)
+    event = here.note(f"sent {person.name} to be married in {to}", here.village.knows[to], suitor=person.name, **ages.carries(here.village))
     journeys.set_out(here, "family", event, to, travelers=[person])
 
 

@@ -57,7 +57,7 @@ def on_the_way():
             found.append({"kind": "messenger", "event": event.id, "from": army.origin, "to": army.to, "sent": event.year, "arrives": event.year + runs, "begins": 0, "ends": runs / valleys, "until": None, "count": 1, "goods": None, "suitor": None, "home": False})
     return found
 
-NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up")
+NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat")
 
 def whole_planet():
     """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""

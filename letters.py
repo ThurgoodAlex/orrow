@@ -3,7 +3,7 @@
 Nobody can see from one valley into another. At the start, nobody even knows there are other valleys.
 Now and then a village sends someone to look. If the traveler finds people, the two villages know each
 other, and from then on each one writes when something big happens: you acted there, a war began or
-ended, or they learned to work metal.
+ended, or they learned to work metal, to study you, or to drill for your heat.
 
 People go over the hills too, to trade, to get away from a famine, to marry or to fight. That's in
 trade.py and marches.py, and it starts from what the letters here say.
@@ -103,7 +103,7 @@ def big_news(village, act, year, log, add):
         elif "peace_with" in event.details and not village.wars:
             treaties = [other for other in mine if other.what == f"made peace with {event.details['peace_with']}"]
             found.append(treaties[0] if treaties else event)
-        elif "before" in event.details and event.what.startswith("learned to make"):
+        elif "before" in event.details and event.what.startswith(("learned to make", "began to study", "drilled into")):
             found.append(event)
     return found
 
@@ -138,11 +138,15 @@ def read(village, alive, event, year, rng, log, mail, add):
         what = f"got word from {sender} that {details['words']}"
         # villages only write about their own wars and raids on them, so this is whether the sender is at war
         details["believes"] = news.update_belief(event, village.believes.get(sender, "peace"))
+        if event.what.startswith(("began to study", "drilled into")):
+            details["idea"] = event.details["age"]  # maybe they should too
     got = add(year, village.name, village.name, what, event.id, details)
     if "knows" in details:
         village.knows[sender] = got.id
     if "believes" in details:
         village.believes[sender] = details["believes"]
+    if "idea" in details:
+        village.ideas[details["idea"]] = got.id
 
     if "to_village" in event.details:
         answer = add(year, village.name, village.name, f"sent the traveler home to {sender}", got.id, {"answers": sender})

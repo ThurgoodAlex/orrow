@@ -5,7 +5,8 @@
 // around one valley, and the valley itself, which paint.js made. As you pull out, each one shrinks into
 // its place on the next and melts away at the edges.
 import { LANDS, clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp } from "./paint.js";
-import { boat, pack, party, traveler } from "./travelers.js";
+import { RED_SHIP, boat, flies, pack, party, traveler } from "./travelers.js";
+import { airship, engine, observatory, running } from "./works.js";
 
 const RAD = Math.PI / 180;
 const REGION = 4.2; // how much closer the middle painting is than the whole planet
@@ -192,6 +193,11 @@ export class Globe {
     const path = (a, b, lift = .13) => { const p = this.valleys[a].at, q = this.valleys[b].at, angle = Math.acos(clamp(dot(p, q), -1, 1)); return w => { const s = Math.sin((1 - w) * angle) / Math.sin(angle), e = Math.sin(w * angle) / Math.sin(angle); return this.place(p.map((c, i) => c * s + q[i] * e), 1 + lift * angle * Math.sin(w * Math.PI)); }; };
     const line = (way, from, to, width, color) => { let last = null; for (let i = 0; i <= 30; i++) { const q = way(mix(from, to, i / 30)); if (last?.seen && q.seen) dab(g, last.x, last.y, q.x, q.y, width, color(i / 30)); last = q; } };
     for (const [a, b] of friends) line(path(a, b), 0, 1, 1.3 * S, () => "rgba(255,236,206,.2)"); // who knows who
+    this.valleys.forEach((v, n) => { // what the later ages do to you, under everything else
+      const live = v.towns.filter(name => name && towns[name].alive), heat = live.concat(v.towns.filter(name => name && !towns[name].alive)).reduce((sum, name) => sum + towns[name].heat, 0), wrong = live.map(name => towns[name].wrong).filter(w => w !== null);
+      if (wrong.length) this.survey(g, v, 1 - Math.min(...wrong) / 7, S);
+      if (heat && at[n].seen) this.fever(g, v, Math.min(1, heat / 10), t, still);
+    });
     for (const act of acts) if (act.valley !== null && at[act.valley].seen) this.deed(g, act.what, at[act.valley], u, t, S, still);
     const labels = []; // the names go on last, so that nobody walks over them
     this.valleys.forEach((v, n) => {
@@ -202,7 +208,13 @@ export class Globe {
       for (const town of live) {
         const tx = x + ([-10, 11, -3][town.i] * (live.length > 1 ? 1 : 0)) * S * open, ty = y + ([2, 0, -12][town.i] * (live.length > 1 ? 1 : 0)) * S;
         if (town.alive) lamp(g, tx, ty, (1.7 + Math.sqrt(town.alive) * .42) * S * (still ? 1 : 1 + .06 * Math.sin(t * 2.4 + n * 2 + town.i)), 1);
-        else { disc(g, tx, ty, 3.6 * S, "rgba(34,20,44,.85)"); disc(g, tx, ty, 1.7 * S, "#7A6C82"); } // nobody left to light a lamp
+        if (town.alive && town.age === "Renaissance") observatory(g, tx + (town.i === 1 ? 17 : -17) * S * open, ty + 7 * S, .42 * S, true);
+        if (town.alive && town.age === "Steampunk") {
+          const ex = tx + (town.i === 1 ? 21 : -21) * S * open, side = town.i === 1 ? 1 : -1, a = t * .16 + n;
+          engine(g, ex, ty + 8 * S, .42 * S, true); running(g, ex, ty + 8 * S, .42 * S, still ? 0 : t, n);
+          if (!trips.some(trip => flies(trip) && (trip.from === town.name || trip.home && trip.to === town.name))) airship(g, tx + side * 6 * S + (still ? 0 : Math.sin(a) * 15 * S), ty - 38 * S, .4 * S, still || Math.cos(a) > 0 ? 1 : -1, still ? 0 : t, { lights: false });
+        }
+        if (!town.alive) { disc(g, tx, ty, 3.6 * S, "rgba(34,20,44,.85)"); disc(g, tx, ty, 1.7 * S, "#7A6C82"); } // nobody left to light a lamp
       }
       if (news.includes(n)) { // something happened here, and you haven't looked
         const nx = x + 14 * S * open, ny = y - 20 * S, beat = still ? .5 : .5 + .5 * Math.sin(t * 3.2);
@@ -224,12 +236,13 @@ export class Globe {
       const dx = next.x - q.x, dy = next.y - q.y, d = Math.hypot(dx, dy) || 1, x = q.x - dy / d * side, y = q.y + dx / d * side;
       const angle = Math.acos(clamp(dot(this.valleys[a].at, this.valleys[b].at), -1, 1)), at3 = v => this.valleys[a].at.map((c, i) => (c * Math.sin((1 - v) * angle) + this.valleys[b].at[i] * Math.sin(v * angle)) / Math.sin(angle));
       const wet = [-.02, 0, .02].filter(o => { const p = at3(clamp(w + o, 0, 1)); return this.height(p) < 0 && Math.abs(p[1]) < .85; }).length > 1; // are they at sea, and not on the ice?
-      const color = { army: "240,120,120", messenger: "150,240,208" }[trip.kind];
+      const fly = flies(trip), color = { army: "240,120,120", messenger: "150,240,208" }[trip.kind];
       if (color) line(v => { const p = way(v); return { ...p, x: p.x - dy / d * side, y: p.y + dx / d * side }; }, trip.begins, w, (trip.kind === "army" ? 2.6 : 1.8) * S, i => `rgba(${color},${.55 * i})`); // the way they've come
       const facing = dx < 0 ? -1 : 1, now = still ? 0 : t;
-      if (!wet) this.walker(g, trip, x, y, facing, S * 1.15, now);
+      if (fly) { oval(g, x, y + 4 * S, 15 * S, 3.4 * S, "rgba(24,14,40,.34)"); airship(g, x, y - 24 * S, .66 * S, facing, now, RED_SHIP); }
+      else if (!wet) this.walker(g, trip, x, y, facing, S * 1.15, now);
       else for (let i = trip.kind === "army" && trip.count > 3 ? 1 : 0; i >= 0; i--) boat(g, x - facing * i * 15 * S, y - i * 7 * S, S, facing, trip.kind, now + trip.event + i * 2); // a big army needs two
-      this.walkers.push({ says: trip.says, x, y: y - 6 * S, r: 17 * S });
+      this.walkers.push({ says: trip.says, x, y: y - (fly ? 20 : 6) * S, r: (fly ? 24 : 17) * S });
     });
     for (const letter of letters) {
       const a = home(letter.from), b = home(letter.to), way = path(a, b), w = clamp((letter.gone - 1 + u) / letter.takes, 0, 1), q = way(w), tail = Math.max(0, w - .16);
@@ -238,6 +251,29 @@ export class Globe {
       if (letter.gone === letter.takes && u > .8 && at[b].seen) { const v = (u - .8) * 5; g.strokeStyle = `rgba(150,240,208,${(1 - v) * fade})`; g.lineWidth = 2.4 * S; g.beginPath(); g.arc(at[b].x, at[b].y, (8 + 30 * v) * S, 0, 7); g.stroke(); }
     }
     for (const label of labels) label();
+  }
+  // Your fever: the ground around a tapped valley glows, in the same strokes as the rest of you.
+  fever(g, v, hot, t, still) {
+    const R = this.R, [cx, cy] = this.middle(), beat = still ? 1 : .86 + .14 * Math.sin(t * 1.3 + v.n), wide = (6 + hot * 11) * RAD;
+    for (const s of this.whole) {
+      const far = Math.acos(clamp(dot(s.at, v.at), -1, 1)) / wide; if (far > 1) continue;
+      const [x, y, z] = this.turned(s.at); if (z < .04) continue;
+      const [dx, dy] = this.turned(s.along), l = .015 * R * s.len, a = hash(s.at[0] * 99, s.at[1] * 99), k = (1 - far) ** .8 * (.4 + hot * .6) * beat;
+      if (a > .35 + hot * .6) continue;
+      dab(g, cx + (x - dx * l / R) * R, cy - (y - dy * l / R) * R, cx + (x + dx * l / R) * R, cy - (y + dy * l / R) * R, .017 * R * s.w * (.45 + .55 * z), `rgba(${a > .3 ? "255,150,72" : a > .15 ? "214,84,58" : "158,54,60"},${k * .85})`);
+    }
+  }
+  // The line they walk to measure you, with a stake every few valleys. It closes when they get it right.
+  survey(g, v, done, S) {
+    const e = v.east * RAD, n = v.north * RAD, h = .3 + v.n * .8, c = Math.cos(h), s = Math.sin(h);
+    const way = [Math.cos(e) * c - Math.sin(n) * Math.sin(e) * s, Math.cos(n) * s, -Math.sin(e) * c - Math.sin(n) * Math.cos(e) * s];
+    const at = a => this.place(v.at.map((q, i) => q * Math.cos(a) + way[i] * Math.sin(a)), 1.004), end = Math.PI * done, steps = Math.max(2, Math.round(110 * done));
+    for (const side of [-1, 1]) for (let i = 0; i < steps; i++) {
+      const p = at(side * end * i / steps), q = at(side * end * (i + .62) / steps); if (p.z < .03 || q.z < .03) continue;
+      const fade = .35 + .6 * p.z, wob = (hash(i, v.n + 5) - .5) * 1.6 * S;
+      dab(g, p.x, p.y + wob + 1.4 * S, q.x, q.y + wob + 1.4 * S, 2.6 * S, `rgba(74,42,48,${.4 * fade})`); dab(g, p.x, p.y + wob, q.x, q.y + wob, 2.1 * S, `rgba(${i % 3 ? "255,218,138" : "240,184,92"},${fade})`);
+      if (i % 9 === 4) { dab(g, p.x, p.y + 1.5 * S, p.x, p.y - 8 * S, 1.6 * S, `rgba(90,58,50,${fade})`); dab(g, p.x, p.y - 7 * S, p.x + 4.4 * S, p.y - 5.6 * S, 2.8 * S, `rgba(184,80,106,${fade})`); }
+    }
   }
   // Whoever is on the way, where they really are this year. A war is red, a family carries a lantern, and
   // someone running after an army is the same green as a letter.
