@@ -287,14 +287,14 @@ export class History {
     if (gone) return `The last lamp in ${gone} went out.`;
     const theft = has(/^stole food/)[0]; if (theft) return `${short(theft.who)} crossed the river at night and stole ${short(theft.details.from)}'s food.`;
     const trade = has(/^traded with/)[0]; if (trade) return `Sacks of food crossed the river to ${trade.what.slice(12)}.`;
-    if (wedding) return `${some(wedding.details.hosts || [])} got married ${wedding.details.ways.where}. The dancing tickles.`;
-    const born = has(/^was born$/); if (born.length) return pick([`Someone new: ${some(born.map(e => e.who))}. They weigh almost nothing.`, `${some(born.map(e => e.who))} ${born.length > 1 ? "were" : "was"} born. Small feet, soon.`], year);
-    const old = has(/^died of old age$/); if (old.length) return `${some(old.map(e => e.who))} died old. You knew ${old.length > 1 ? "their" : "that"} walk.`;
+    if (wedding) return `${some(wedding.details.hosts || [])} got married ${wedding.details.ways.where}. You can feel them dancing on you.`;
+    const born = has(/^was born$/); if (born.length) return pick([`${some(born.map(e => e.who))} ${born.length > 1 ? "were" : "was"} born. More people to carry.`, `${some(born.map(e => e.who))} ${born.length > 1 ? "were" : "was"} born. Soon you'll feel new footsteps.`], year);
+    const old = has(/^died of old age$/); if (old.length) return `${some(old.map(e => e.who))} died old. You'll miss their footsteps.`;
     if (act?.what === "stayed silent" && song) return `${short(song.who)} sang to the stone, and you said nothing.`;
     if (act?.what === "stayed silent") return "You said nothing. They looked up anyway.";
     const fed = has(/^fed /); if (fed.length) return `A thin year. ${short(fed[0].who)} fed ${short(fed[0].details.to)}.`;
     const bad = all.filter(e => e.who === "the weather" && e.what === "was bad").length;
-    return bad === 2 ? pick(["A dry year. They scratch at you for roots.", "Not much grew.", "The fields came up thin."], year) : bad ? pick(["One bank green, one bank brown.", "The rain fell on one side of the river."], year) : pick(["A good year. It tickles.", "The barns are full. They sing at night.", "Everything grew."], year);
+    return bad === 2 ? pick(["A dry year. They dig into you for roots.", "Not much grew.", "The fields came up thin."], year) : bad ? pick(["One bank green, one bank brown.", "The rain fell on one side of the river."], year) : pick(["A good year. You can feel the crops growing.", "The barns are full. They sing at night.", "Everything grew."], year);
   }
 
   scenesOf(year) { // what to animate as this year goes by
