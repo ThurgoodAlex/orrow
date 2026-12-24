@@ -6,7 +6,7 @@ has to climb them in order. They can skip one, stay in one for good, or lose it 
 Stone    Everyone arrives here. You barely feel them.
 Bronze   Copper is in the mountain by Cutter's Rest and tin is in the riverbank by Low Tansy, so
          neither can make bronze without a friend on the other side. Ninefold has no metal of its own,
-         and has to be sent some. They dig every ten years, and it takes some of your strength.
+         and has to be sent some. They dig every twenty years, and it takes some of your strength.
          Two faraway valleys have both metals too. High Candle and Thornapple are alone and have neither.
 Iron     Iron is everywhere, but melting it burns whole forests, so they only bother when they have
          someone to fear. When the trees run out, the forges go cold.
@@ -29,7 +29,7 @@ BRONZE_CHANCE = 60  # one in this many years, once they could
 IRON_CHANCE = {BRONZE: 8, STONE: 40}  # it's harder to skip an age
 TRADE_ENDS = 6      # with nobody sending metal, one in this many years is the last of the bronze
 
-DIG_EVERY = 10
+DIG_EVERY = 20
 DIG_TAKES = 1       # how much of your strength each dig takes
 
 MOST_WOODS = 10
