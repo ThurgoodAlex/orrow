@@ -5,12 +5,13 @@ import beliefs
 import customs
 import settling
 import silver
+import surprises
 
 # what each act looks like in the log
 ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent", "lift": "lifted the stone"}
 
 # every way a life can end in the log
-DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine"]
+DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine", "died of the sickness"]
 
 # the two villages, one on each side of the river, and who lives there at the start
 VILLAGES = {
@@ -54,6 +55,9 @@ class Person:
     village: str = "Low Tansy"
     married_to: str | None = None
     memories: list = field(default_factory=list)
+    sick: int | None = None  # the event where they fell sick
+    had_sickness: bool = False  # nobody catches it twice
+    hears: int | None = None  # the event where they began to hear the planet
     customs: dict = field(default_factory=dict)  # what each custom is about, and the event where they took it up
 
 # what one village feels about another one it has met
@@ -150,6 +154,13 @@ def rebuild(log, until=None):
                 people[other].married_to = event.who
             if "topic" in event.details:
                 customs.take(people[event.who], event)
+            if event.what == "became sick":
+                people[event.who].sick = event.id
+            if event.what.startswith("got better"):
+                people[event.who].sick = None
+                people[event.who].had_sickness = True
+            if event.what == "began to hear the planet":
+                people[event.who].hears = event.id
         if event.what in DEATHS:
             people[event.who].status = "dead"
         if event.who == "the weather":
@@ -358,6 +369,34 @@ def run(seed, acts=("silence",) * 10, print_all=False):
     def living_in(place):
         return [person for person in living(people) if person.village == place]
 
+    def move(person, place, year, caused_by):
+        home = find_room(place, living_in(place), year, caused_by)
+        person.village = place
+        person.house = home
+        record(log, year, place, person.name, f"moved to {place}", caused_by, {"house": home})
+
+    # someone who followed the sound of a wedding or a feast, and stayed
+    def take_in(village, occasion, name, year):
+        welcome = record(log, year, village.name, village.name, "took in a stranger", occasion.id)
+        stranger = Person(name, rng.randint(20, 45), 5, kind=rng.choice([True, False]), village=village.name)
+        stranger.house = find_room(village.name, living_in(village.name), year, welcome.id)
+        people.append(stranger)
+        arrival = record(log, year, village.name, name, "settled", welcome.id, {"age": stranger.age, "food": stranger.food, "kind": stranger.kind, "house": stranger.house})
+        surprises.bring_custom(stranger, arrival, year, custom_rng, add)
+
+    # two people from villages that don't trust each other. It can end the feud, or make it worse
+    def marry_across(village, other, one, two, year):
+        love = record(log, year, village.name, one.name, f"began to love {two.name}", village.feelings[other.name].met)
+        wedding = record(log, year, village.name, one.name, f"married {two.name} from {other.name}", love.id, {"to": two.name})
+        one.married_to = two.name
+        two.married_to = one.name
+        if rng.randint(1, 3) > 1:
+            for side, neighbor in [(village, other), (other, village)]:
+                feel(log, year, side, neighbor, f"made peace with {neighbor.name}", wedding.id, trust=TRADE_TRUST, fear=-3)
+        else:
+            feel(log, year, village, other, f"blamed {other.name} for taking {one.name}", wedding.id, trust=-RAID_LOSS)
+        move(one, other.name, year, wedding.id)
+
     # some households leave for an empty village, or start a new one
     def leave(village, year):
         place = settling.somewhere_to_go(villages, people)
@@ -378,10 +417,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             houses[place] = []
             start = record(log, year, place, place, f"was founded by people from {village.name}", crowd.id)
         for person in leavers:
-            home = find_room(place, living_in(place), year, start.id)
-            person.village = place
-            person.house = home
-            record(log, year, place, person.name, f"moved to {place}", start.id, {"house": home})
+            move(person, place, year, start.id)
         for one, other in [(village, new), (new, village)]:
             before = one.feelings.get(other.name, Feeling()).trust
             goodbye = feel(log, year, one, other, f"parted as friends with {other.name}", start.id, trust=settling.OLD_FRIENDS - before)
@@ -641,6 +677,13 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             beliefs.teach_children(alive, year, rng, add)
             beliefs.pick_habit(village, alive, year, rng, add)
 
+        # sickness
+        homes = {village.name: living_in(village.name) for village in villages}
+        surprises.carry_sickness(villages, homes, year, rng, log, add)
+        for village in villages:
+            rain = act_event if acting and act == "rain" else None
+            surprises.sickness(village, homes[village.name], weathers[village.name], rain, year, rng, add)
+
         # customs: what people make of the year, and what they pass on
         for village in villages:
             alive = living_in(village.name)
@@ -649,6 +692,21 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         for village in villages:
             alive = living_in(village.name)
             customs.forget(customs_before[village.name], alive, year, village.name, log, add)
+
+        # a child who can hear you, a stranger, and love across a feud
+        for village in villages:
+            alive = living_in(village.name)
+            if acting:
+                surprises.explain(village, alive, act_event, year, log, add)
+            surprises.start_hearing(alive, act_event, year, rng, add)
+            guest = surprises.stranger_comes(alive, held[village.name], people, rng)
+            if guest is not None:
+                take_in(village, *guest, year)
+        for village, other in combinations(villages, 2):
+            if other.name in village.feelings and village.name in other.feelings:
+                lovers = surprises.find_lovers(living_in(village.name), living_in(other.name), village.feelings[other.name], other.feelings[village.name], rng)
+                if lovers is not None:
+                    marry_across(village, other, *lovers, year)
 
         # silver, and leaving
         for village in villages:

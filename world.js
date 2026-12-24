@@ -5,7 +5,7 @@ import { History, TOWNS, short } from "./story.js";
 import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
 const $ = id => document.getElementById(id);
-const OPENING_SEED = 12540; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
+const OPENING_SEED = 8042; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
 const YEAR_MS = 2300, ACT_YEAR_MS = 5200, RUB_LIFE = 13;
 const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], silence: ["Stay silent", "stayed silent"], lift: ["Lift the stone", "lifted the stone"] };
 const ACT_COLOR = { rain: "#8cc8e8", shake: "#f08aa0", silence: "#b7a9cc", lift: "#7fe8c6" };
