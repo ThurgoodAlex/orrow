@@ -7,6 +7,7 @@ import contextlib
 import io
 import random
 import sys
+from multiprocessing import Pool
 
 import villager
 
@@ -37,49 +38,96 @@ def check_acts(log, acts):
 
 
 def check_houses(log):
-    """A shake brings down one house, and exactly the people living in it die."""
+    """A shake brings down one house in each village, and exactly the people living in it die."""
     problems = []
-    fallen = []
+    homes = {}  # everyone alive, and the (village, house) they live in
+    fallen = set()
     for event in log:
-        if event.what == "shook the ground":
-            before = [p for p in villager.rebuild(log, event.year - 1) if p.status == "alive"]
+        if event.what == "settled" or event.what == "was born":
+            home = (event.place, event.details["house"])
+            if home in fallen or list(homes.values()).count(home) > 3:
+                problems.append(f"Year {event.year}: {event.who} moved into a house with no room")
+            homes[event.who] = home
+        elif event.what == "shook the ground":
             falls = [e for e in log if e.caused_by == event.id and e.what == "fell"]
-            if len(falls) != (1 if before else 0):
-                problems.append(f"Year {event.year}: a shake brought down {len(falls)} houses")
-            for fall in falls:
-                lived_there = [p.name for p in before if fall.who == f"house {p.house}"]
-                died = [e.who for e in log if e.caused_by == fall.id]
-                if not died or died != lived_there:
-                    problems.append(f"Year {event.year}: {fall.who} fell on the wrong people")
+            if sorted(fall.place for fall in falls) != sorted({village for village, house in homes.values()}):
+                problems.append(f"Year {event.year}: a shake brought down the wrong number of houses")
         elif event.what == "fell":
-            fallen.append(event.who)
-        elif event.what == "was born":
-            home = event.details["house"]
-            housemates = [p for p in villager.rebuild(log, event.year - 1) if p.status == "alive" and p.house == home]
-            if f"house {home}" in fallen or len(housemates) > 3:
-                problems.append(f"Year {event.year}: {event.who} was born into a house with no room")
+            lived_there = [name for name, home in homes.items() if (event.place, event.who) == (home[0], f"house {home[1]}")]
+            died = [e.who for e in log if e.caused_by == event.id]
+            if not died or died != lived_there:
+                problems.append(f"Year {event.year}: {event.who} fell on the wrong people")
+            fallen.update(homes[name] for name in lived_there)
+        elif event.what in villager.DEATHS:
+            homes.pop(event.who, None)
     return problems
+
+
+def check_villages(log):
+    """Trades, thefts and raids only happen when trust, fear and hunger allow them."""
+    problems = []
+    villages = {name: villager.Village(name) for name in villager.VILLAGES}
+    living = {name: 0 for name in villages}
+    for event in log:
+        here = villages.get(event.place)
+        other = next((village for village in villages.values() if village is not here), None)
+        wrong = None
+        if event.what == "settled" or event.what == "was born":
+            living[event.place] += 1
+        elif event.what in villager.DEATHS:
+            living[event.place] -= 1
+        elif event.what.startswith("raided "):
+            revenge = log[event.caused_by].what.startswith("raided ")
+            if here.trust > villager.RAID_TRUST or here.fear >= villager.HIGH_FEAR:
+                wrong = "raided with too much trust or fear"
+            elif not revenge and here.need < villager.RAID_HUNGER * living[event.place]:
+                wrong = "raided without being hungry"
+            elif not living[event.place] or not living[other.name]:
+                wrong = "raided with nobody there"
+            deaths = [e.place for e in log if e.caused_by == event.id and e.what == "died in a raid"]
+            if not all(1 <= deaths.count(name) <= 3 for name in villages):
+                wrong = "raided, but not 1 to 3 people died on each side"
+        elif event.what.startswith("traded with ") and here.trust < villager.TRADE_TRUST:
+            wrong = "traded without enough trust"
+        elif event.what.startswith("stole food") and (other.trust >= villager.TRADE_TRUST or here.fear >= villager.HIGH_FEAR):
+            wrong = "had someone steal when they could have traded, or were too afraid"
+        if event.who in villages:
+            for number in ["trust", "fear", "need"]:
+                change = event.details.get(number, 0)
+                setattr(here, number, getattr(here, number) + change)
+                if change and event.caused_by is None:
+                    wrong = f"changed {number} without a cause"
+            if abs(here.trust) > villager.MOST_TRUST or not 0 <= here.fear <= 10 or here.need < 0:
+                wrong = "went past the end of a scale"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.place} {wrong}")
+    return problems
+
+
+def check_seed(seed):
+    acts = pick_acts(seed)
+    log, people, villages = quiet_run(seed, acts)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log) + check_villages(log)
+    if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
+        problems.insert(0, "the villages rebuilt from the log don't match the real ones")
+    if (log, people, villages) != quiet_run(seed, acts):
+        problems.insert(0, "two runs gave different histories")
+    # Going back relies on this: a new act must never change the years before it.
+    years_before = (len(acts) - 1) * 10
+    if quiet_run(seed, acts[:-1])[0] != [event for event in log if event.year <= years_before]:
+        problems.insert(0, "the last act changed the years before it")
+    return seed, acts, problems
 
 
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
     bad_seeds = 0
-    for seed in range(count):
-        acts = pick_acts(seed)
-        log, people = quiet_run(seed, acts)
-        problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log)
-        if villager.rebuild(log) != people:
-            problems.insert(0, "the village rebuilt from the log doesn't match the real one")
-        if (log, people) != quiet_run(seed, acts):
-            problems.insert(0, "two runs gave different histories")
-        # Going back relies on this: a new act must never change the years before it.
-        years_before = (len(acts) - 1) * 10
-        if quiet_run(seed, acts[:-1])[0] != [event for event in log if event.year <= years_before]:
-            problems.insert(0, "the last act changed the years before it")
-        if problems:
-            bad_seeds += 1
-            if bad_seeds <= 5:
-                print(f"Seed {seed}, acts {', '.join(acts)}: {problems[0]} ({len(problems)} problems)")
+    with Pool() as pool:  # one worker for each CPU core
+        for seed, acts, problems in pool.imap(check_seed, range(count), chunksize=10):
+            if problems:
+                bad_seeds += 1
+                if bad_seeds <= 5:
+                    print(f"Seed {seed}, acts {', '.join(acts)}: {problems[0]} ({len(problems)} problems)")
     print(f"Checked {count} seeds twice each, with varied acts. {bad_seeds} had problems.")
     return 1 if bad_seeds else 0
 

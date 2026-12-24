@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Low Tansy</title>
+<title>Orrow</title>
 <link rel="icon" href="data:,">
 <style>
   :root { color-scheme: light dark; --line: light-dark(#ccc, #444); --soft: light-dark(#666, #aaa); --bad: light-dark(#b3261e, #ff8a80); }
@@ -22,7 +22,13 @@
   #marks span { position: absolute; width: 3px; height: 10px; margin-left: -1px; background: var(--bad); }
   .hint, .soft { color: var(--soft); font-size: .9rem; }
   #now { font-size: 1.15rem; margin: 16px 0; }
-  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 24px; }
+  #mountain { text-align: center; margin: 0 0 8px; }
+  #land { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; margin-bottom: 24px; }
+  #river { writing-mode: vertical-rl; text-align: center; padding: 0 4px; background: light-dark(#cfe3f5, #1f3a52); }
+  @media (max-width: 700px) {
+    #land { grid-template-columns: 1fr; }
+    #river { writing-mode: horizontal-tb; padding: 4px 0; }
+  }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -41,7 +47,7 @@
 </head>
 <body>
 <header>
-  <h1>Low Tansy</h1>
+  <h1>Orrow</h1>
   <form id="seedForm">
     <label>Seed <input id="seed" type="number" step="1" min="0" max="4294967295" value="1" required></label>
     <button id="runButton" disabled>New village</button>
@@ -73,13 +79,11 @@
   <div class="hint">Red marks are years when someone died. The arrow keys move one year at a time.</div>
   <p id="now"></p>
   <main>
-    <section>
-      <h2>Villagers</h2>
-      <div id="people"></div>
-    </section>
+    <p id="mountain" class="soft">▲ the silver mountain</p>
+    <div id="land"></div>
     <section>
       <h2>What happened</h2>
-      <label class="soft"><input id="routine" type="checkbox"> Show harvests, meals and rot</label>
+      <label class="soft"><input id="routine" type="checkbox"> Show harvests, meals, rot and quiet years</label>
       <ul id="events"></ul>
     </section>
   </main>
@@ -87,7 +91,7 @@
 
 <script type="module">
 // villager.py does all the simulating. This page only asks it for two things,
-// the log from run(seed, acts) and the villagers from rebuild(log, year), and draws them.
+// the log from run(seed, acts) and both villages from rebuild and rebuild_villages, and draws them.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const GLUE = `
 import json
@@ -98,23 +102,28 @@ log = []
 
 def start(seed, acts):
     global log
-    log, _ = villager.run(seed, json.loads(acts))
+    log, _, _ = villager.run(seed, json.loads(acts))
     return json.dumps([asdict(event) for event in log])
 
 def village_in(year):
-    return json.dumps([asdict(person) for person in villager.rebuild(log, year)])
+    return json.dumps({
+        "people": [asdict(person) for person in villager.rebuild(log, year)],
+        "villages": [asdict(village) for village in villager.rebuild_villages(log, year)],
+    })
 `;
-const ROUTINE = ["gathered food", "ate", "lost food to rot"];
+const MEALS = ["gathered food", "ate", "lost food to rot"];
+const isRoutine = event => MEALS.includes(event.what) || event.what.startsWith("had a quiet year");
 
 const names = new Intl.ListFormat("en");
 // Events that say the same thing for the same reason share one line. Deaths always get their own.
-const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.what}|${event.caused_by}`;
+const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.place}|${event.what}|${event.caused_by}`;
 
 const $ = id => document.getElementById(id);
 const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence" };
 let DEATHS = []; // filled in from villager.py
 let python, log = [], diedIn = {}, timer = null;
 let seed = 1, acts = [];
+const openDead = new Set(); // villages whose list of the dead is open
 let choosing = 0; // which act the buttons set: acts.length is the next one, lower means going back
 
 function el(tag, text, className) {
@@ -130,9 +139,10 @@ function say(text, isError = false) {
 }
 
 function sentence(event) {
-  const food = event.details.food;
-  const amount = ROUTINE.includes(event.what) ? ` (${food > 0 ? "+" : ""}${food} food)` : "";
-  return `${event.who} ${event.what}${amount}`;
+  const shown = MEALS.includes(event.what) ? ["food"] : ["trust", "fear"];
+  const changes = shown.filter(key => event.details[key]).map(key => `${key} ${event.details[key] > 0 ? "+" : ""}${event.details[key]}`);
+  const where = event.who === "the weather" ? ` in ${event.place}` : "";
+  return `${event.who} ${event.what}${where}${changes.length ? ` (${changes.join(", ")})` : ""}`;
 }
 
 // Follow caused_by back to the first cause.
@@ -142,12 +152,15 @@ function causes(event) {
   return chain;
 }
 
-function drawPeople(people, year) {
+function drawVillage(village, other, everyone, year) {
+  const people = everyone.filter(p => p.village === village.name);
   const alive = people.filter(p => p.status === "alive");
   const dead = people.filter(p => p.status === "dead");
-  const box = $("people");
-  const deadWasOpen = box.querySelector("details")?.open;
-  box.replaceChildren();
+  const box = el("section");
+  box.append(el("h2", `${village.name}: ${alive.length} alive`));
+  box.append(el("p", village.met === null
+    ? `Hasn't met ${other.name}. Need ${village.need}`
+    : `Toward ${other.name}: trust ${village.trust}, fear ${village.fear}, need ${village.need}`, "feelings"));
 
   if (alive.length) {
     const table = el("table");
@@ -175,7 +188,7 @@ function drawPeople(people, year) {
     box.append(el("p", "Nobody is left alive."));
   }
 
-  const fallen = log.filter(event => event.what === "fell" && event.year <= year);
+  const fallen = log.filter(event => event.what === "fell" && event.place === village.name && event.year <= year);
   const gone = fallen.map(event => event.who);
   const empty = [...new Set(people.map(p => p.house))].sort((a, b) => a - b).map(n => `house ${n}`)
     .filter(name => !gone.includes(name) && !alive.some(p => name === `house ${p.house}`));
@@ -184,13 +197,14 @@ function drawPeople(people, year) {
 
   if (dead.length) {
     const details = el("details");
-    details.open = Boolean(deadWasOpen);
+    details.open = openDead.has(village.name);
+    details.ontoggle = () => details.open ? openDead.add(village.name) : openDead.delete(village.name);
     const list = el("ul");
     for (const p of dead) list.append(el("li", `${p.name}, year ${diedIn[p.name]}, aged ${p.age}`));
     details.append(el("summary", `Dead (${dead.length})`), list);
     box.append(details);
   }
-  return alive.length;
+  return box;
 }
 
 function drawEvents(year) {
@@ -199,8 +213,8 @@ function drawEvents(year) {
   const lines = new Map();
   for (const event of log) {
     if (event.year !== year) continue;
-    if (ROUTINE.includes(event.what) && !$("routine").checked) continue;
-    const key = ROUTINE.includes(event.what) ? event.id : sameLine(event);
+    if (isRoutine(event) && !$("routine").checked) continue;
+    const key = isRoutine(event) ? event.id : sameLine(event);
     if (!lines.has(key)) lines.set(key, []);
     lines.get(key).push(event);
   }
@@ -209,6 +223,7 @@ function drawEvents(year) {
     const item = el("li");
     const text = events.length > 1 ? `${names.format(events.map(e => e.who))} ${event.what}` : sentence(event);
     item.append(el("span", text, DEATHS.includes(event.what) || event.what === "fell" ? "death" : event.who === "the planet" ? "planet" : ""));
+    if (![event.place, "the planet", "the weather"].includes(event.who)) item.append(el("span", ` (${event.place})`, "soft"));
     const chain = causes(event);
     if (chain.length) {
       const button = el("button", "Why?", "why");
@@ -230,8 +245,12 @@ function drawEvents(year) {
 
 function draw() {
   const year = Number($("year").value);
-  const people = JSON.parse(python.globals.get("village_in")(year));
-  const alive = drawPeople(people, year);
+  const { people, villages } = JSON.parse(python.globals.get("village_in")(year));
+  const [low, cutter] = villages;
+  const river = el("div", "the river");
+  river.id = "river";
+  $("land").replaceChildren(drawVillage(low, cutter, people, year), river, drawVillage(cutter, low, people, year));
+  const alive = people.filter(p => p.status === "alive").length;
   $("now").textContent = `Year ${year}: ${alive} alive`;
   $("year").setAttribute("aria-valuetext", `Year ${year}, ${alive} alive`);
   drawEvents(year);
