@@ -17,7 +17,10 @@ The full spec is the [Orrow world guide](https://claude.ai/artifact/QEpKPhCFHfXd
 
 `world.html` is the painted world. It starts at a wedding, and then you're the planet. You act, look back at what really happened, and read people's diaries. Start the server below, then open http://localhost:8000/world.html.
 
-- `paint.js` paints the valley and the old paintings underneath.
+"See all of Orrow" pulls out to the whole planet, and so does scrolling out. There are five valleys. Tap one to look at it, then go down into it to act there.
+
+- `globe.js` paints the planet and the zoom, and `atlas.js` works out what you see from up there.
+- `paint.js` paints one valley and the old paintings underneath.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food. `famine.py` decides when.
@@ -35,10 +38,16 @@ python -m http.server 8000 --bind 127.0.0.1
 
 Then open http://localhost:8000. Reload the page after you save `villager.py` to see your change. Press Ctrl+C to stop the server.
 
+## The planet and its news
+
+`planet.py` is the map: the valleys, who lives in them, and how far apart they are. Each valley lives through every year by itself, and nobody in it can see the others. They only find out what happened somewhere else when a letter gets there, one valley per year.
+
+`news.py` sends and delivers the letters. `letters.py` decides who writes, what they write about, and what people make of it. What a village does when its news is out of date goes in `act_on_old_news()`, which is still empty.
+
 ## Ages
 
 Every village starts in the Stone Age. `ages.py` decides who finds bronze or iron, what they take from the planet to make it, and how they lose it again. Its top comment has the rules, and the numbers just below it are the ones to change.
 
 ## Check that nothing broke
 
-`python check.py` plays 1,000 villages with different acts. It reports any that breaks a rule, can't be rebuilt from its log, or changes when it's run again.
+`python check.py` plays 1,000 worlds with different acts, which takes a few minutes. `python check.py 50` is quicker. It reports any that breaks a rule, can't be rebuilt from its log, or changes when it's run again.

@@ -5,6 +5,8 @@ import ages
 import beliefs
 import customs
 import famine
+import letters
+import planet
 import powers
 import settling
 import silver
@@ -21,10 +23,11 @@ PLANET_LOSSES = ["lost food due to earthquake", "lost food in the storm"]
 # every way a life can end in the log
 DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine", "died of the sickness", "died in battle"]
 
-# the two villages, one on each side of the river, and who lives there at the start
+# the villages, and who lives there at the start. The first two share a valley, and planet.py has the map and the rest
 VILLAGES = {
     "Low Tansy": ["Tamsin", "Toby", "Wren", "Rory", "Milo", "Luna", "Jasper", "Ivy", "Finn", "Eloise", "Dahlia", "Caspian", "Aurora", "Bram", "Celeste", "Dorian", "Elara", "Felix", "Gideon", "Hazel"],
     "Cutter's Rest": ["Alder", "Bryony", "Corin", "Della", "Edric", "Fern", "Garrick", "Hester", "Isolde", "Joss", "Kester", "Lorna", "Magnus", "Nell", "Osric", "Petra", "Quill", "Rowan", "Sable", "Thorne"],
+    **planet.FAR_VILLAGES,
 }
 
 # the names each village picks from for its babies
@@ -97,6 +100,8 @@ class Village:
     age_since: int | None = None
     woods: int = ages.MOST_WOODS  # how much of the forest around them is left
     begging: int | None = None  # the event where they ran low on food, until they have enough again
+    knows: dict = field(default_factory=dict)  # each faraway village they know about, and the event where they found out
+    believes: dict = field(default_factory=dict)  # "war" or "peace" for a faraway village, whichever they heard last
 
 @dataclass
 class Event:
@@ -209,6 +214,12 @@ def rebuild_villages(log, until=None):
         if event.what.startswith("was settled again by"):
             village.feelings = {}
             village.habit = village.habit_since = None
+            village.knows = {}
+            village.believes = {}
+        if "knows" in event.details:
+            village.knows[event.details["knows"]] = event.id
+        if "believes" in event.details and "sender" in event.details:
+            village.believes[event.details["sender"]] = event.details["believes"]
         if "about" in event.details:
             feeling = village.feelings.setdefault(event.details["about"], Feeling())
             feeling.trust += event.details.get("trust", 0)
@@ -407,23 +418,83 @@ def visit(log, rng, year, village, other, here, there, hunger, add, change):
 
 
 
+# the few things that every valley shares
+@dataclass
+class World:
+    log: list = field(default_factory=list)   # everything that happens, in every valley
+    mail: list = field(default_factory=list)  # every letter ever sent
+    newest_house: int = 0
+    last_act: Event | None = None  # wherever it happened
+
+
 # one act every ten years, so the number of acts decides how long the run is
 # powers.py explains how to write an act that needs a target
 # print_all also prints every villager every year and the whole log, which is slow in the browser
-def run(seed, acts=("silence",) * 10, print_all=False):
+# mail is only for a page that wants to see the letters: hand it an empty list, and it gets filled
+def run(seed, acts=("silence",) * 10, print_all=False, mail=None):
+    world = World(mail=[] if mail is None else mail)
+    log = world.log
+
+    # Each valley lives by itself, and they take turns: every valley finishes a year before any starts the next.
+    # live_in stops at each yield, and next() lets it carry on until the one after.
+    people = []
+    villages = []
+    lives = [live_in(valley, world, people, villages, seed, acts, print_all) for valley in planet.VALLEYS]
+    for year in range(len(acts) * 10 + 1):  # the first turn is year 0, when everyone settles
+        for life in lives:
+            next(life)
+
+    # in the same order as rebuild and rebuild_villages, which read the log from the start
+    arrived = {event.who: event.id for event in log if event.what in ("settled", "was born")}
+    people = sorted((person for valley in people for person in valley), key=lambda person: arrived[person.name])
+    villages = [village for valley in villages for village in valley]
+    villages.sort(key=lambda village: village.name not in VILLAGES)  # the ones that were founded later go last
+
+    if print_all:
+        print("\nEvent Log:")
+        for event in log:
+            show(log, event)
+
+        print("\nWhy they died:")
+        for event in log:
+            if event.what in DEATHS and event.caused_by is not None:
+                event_id = event.id
+                while event_id is not None:
+                    show(log, log[event_id])
+                    event_id = log[event_id].caused_by
+
+    print(f"\nAlive at the end: {len(living(people))}")
+    return log, people, villages
+
+
+def show(log, event):
+    if event.caused_by is None:
+        print(f"Year {event.year}: {event.who} {event.what}")
+    else:
+        cause = log[event.caused_by]
+        print(f"Year {event.year}: {event.who} {event.what}, because {cause.who} {cause.what}")
+
+
+# Everything that happens in one valley. It never looks at the others. It only sees its own part of the log
+# (planet.ValleyLog), your last act, and the letters that reach it.
+def live_in(valley, world, everyone, every_village, seed, acts, print_all):
+    seed += valley.number * 10000000  # so each valley has its own luck, and the first one has the seed you typed
     rng = Random(seed)
 
-    villages = [Village(name) for name in VILLAGES]
+    villages = [Village(name) for name in valley.first_villages]
     people = []
+    every_village.append(villages)
+    everyone.append(people)
+    first_house = world.newest_house + 1
     for village in villages:
         for name in VILLAGES[village.name]:
             # four to a house, in order: the first four in house 1, the next four in house 2
-            people.append(Person(name, rng.randint(18, 50), rng.randint(3, 10), kind=rng.choice([True, False]), house=len(people) // 4 + 1, village=village.name))
+            people.append(Person(name, rng.randint(18, 50), rng.randint(3, 10), kind=rng.choice([True, False]), house=len(people) // 4 + first_house, village=village.name))
     # the houses still standing in each village
     houses = {village.name: sorted({person.house for person in people if person.village == village.name}) for village in villages}
-    newest_house = len(people) // 4
+    world.newest_house += len(people) // 4
 
-    log = []
+    log = planet.ValleyLog(world.log)
     for person in people:
         log.append(Event(id = len(log), year = 0, place = person.village, who = person.name, what = "settled", details = {"age": person.age, "food": person.food, "kind": person.kind, "house": person.house}))
 
@@ -434,6 +505,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
     customs.old_songs(people, log, add)
     # and so do the ages, so a world where nobody finds metal goes on just as it would have
     age_rng = Random(seed + 2000000)
+    letter_rng = Random(seed + 3000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -475,7 +547,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
 
     # some households leave for an empty village, or start a new one
     def leave(village, year):
-        place = settling.somewhere_to_go(villages, people)
+        place = settling.somewhere_to_go(villages, people, valley.plains)
         if place is None or place in village.cut_off:
             return
         leavers = settling.pick_leavers(living_in(village.name))
@@ -486,6 +558,8 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             new = next(other for other in villages if other.name == place)
             new.feelings = {}
             new.habit = new.habit_since = None
+            new.knows = {}
+            new.believes = {}
             start = record(log, year, place, place, f"was settled again by people from {village.name}", crowd.id)
         else:
             new = Village(place)
@@ -501,30 +575,28 @@ def run(seed, acts=("silence",) * 10, print_all=False):
 
     # the fullest house that has room, so nobody ends up living alone. If they're all full, build one.
     def find_room(place, alive, year, caused_by):
-        nonlocal newest_house
         homes = [person.house for person in alive]
         with_room = [house for house in houses[place] if homes.count(house) < 4]
         if not with_room:
-            newest_house += 1
-            houses[place].append(newest_house)
-            with_room = [newest_house]
-            record(log, year, place, f"house {newest_house}", "was built", caused_by)
+            world.newest_house += 1
+            houses[place].append(world.newest_house)
+            with_room = [world.newest_house]
+            record(log, year, place, f"house {world.newest_house}", "was built", caused_by)
         return max(with_room, key=homes.count)
-
-    def show(event):
-        if event.caused_by is None:
-            print(f"Year {event.year}: {event.who} {event.what}")
-        else:
-            cause = log[event.caused_by]
-            print(f"Year {event.year}: {event.who} {event.what}, because {cause.who} {cause.what}")
 
     # the same as feel, for the other files to use
     def change(village, other, what, caused_by, trust=0, fear=0):
         return feel(log, year, village, other, what, caused_by, trust, fear)
 
     prayers = []  # what the villages at war asked you for
+    act_event = None  # the last thing you did that this valley felt
+    yield  # everyone has settled, so that was year 0
     for year in range(1, len(acts) * 10 + 1):
-        acting = year % 10 == 1
+        # you act every ten years, but only silence is felt everywhere
+        your_turn = year % 10 == 1
+        act, targets = powers.split_act(acts[(year - 1) // 10])
+        where = planet.where_act(act, targets)
+        acting = your_turn and where in (None, valley)
 
         # customs: weddings, names, burials, feasts and songs
         held = {}
@@ -533,16 +605,20 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         for village in villages:
             alive = living_in(village.name)
             customs_before[village.name] = customs.customs_of(alive, log)
-            held[village.name] = customs.hold_occasions(alive, year, village, acting, custom_rng, log, add)
+            held[village.name] = customs.hold_occasions(alive, year, village, your_turn, custom_rng, log, add)
             outside[village.name] = customs.who_is_outside(alive, held[village.name])
 
         # act
-        if acting:
-            act, targets = powers.split_act(acts[year // 10])
-            able, strength = powers.spend(act, strength_in(log, year))
-            silent_before = year > 1 and acts[year // 10 - 1] == "silence"
+        silent_before = year > 10 and acts[(year - 1) // 10 - 1] == "silence"
+        if acting and where is None and valley is not planet.HOME:
+            act_event = world.last_act  # you said nothing, and the first valley has already logged it
+            log.here.append(act_event)
+        elif acting:
+            able, strength = powers.spend(act, strength_in(world.log, year))
             act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act], details = {"strength": strength})
-            if targets:
+            if where is not None:
+                act_event.details["valley"] = valley.name
+            if where is not None and targets != [valley.name]:
                 act_event.details["targets"] = targets
             if not able:
                 act_event.what = f"was too tired to {powers.TRIED[act]}"
@@ -559,6 +635,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                     if prayer.details["strike"] in targets:
                         act_event.caused_by = prayer.id
             log.append(act_event)
+            world.last_act = act_event
 
         if acting and act == "silence":
             silver.heal(villages, act_event, year, add)
@@ -761,7 +838,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 continue
             if second.name not in first.feelings or first.name not in second.feelings:
                 if rng.next() < MEET_CHANCE and adults(here):
-                    way = "plain" if customs.CUTTERS not in (first.name, second.name) else "river"
+                    way = "river" if planet.across_river(first.name, second.name) else "plain"
                     crossing = record(log, year, first.name, rng.choice(adults(here)).name, f"crossed the {way} and found {second.name}", None, {"found": second.name})
                     for village, other in [(first, second), (second, first)]:
                         impression = rng.randint(-FIRST_IMPRESSION, FIRST_IMPRESSION)
@@ -854,8 +931,8 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             alive = living_in(village.name)
             if acting and act != "nothing":
                 surprises.explain(village, alive, act_event, year, log, add)
-            surprises.start_hearing(alive, act_event, year, rng, add)
-            guest = surprises.stranger_comes(alive, held[village.name], people, rng)
+            surprises.start_hearing(alive, act_event or world.last_act, year, rng, add)
+            guest = surprises.stranger_comes(alive, held[village.name], people, valley.strangers, rng)
             if guest is not None:
                 take_in(village, *guest, year)
         for village, other in combinations(villages, 2):
@@ -901,21 +978,11 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         if year % 10 == 0:
             prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
 
-    if print_all:
-        print("\nEvent Log:")
-        for event in log:
-            show(event)
-
-        print("\nWhy they died:")
-        for event in log:
-            if event.what in DEATHS and event.caused_by is not None:
-                event_id = event.id
-                while event_id is not None:
-                    show(log[event_id])
-                    event_id = log[event_id].caused_by
-
-    print(f"\nAlive at the end: {sum(1 for person in people if person.status == 'alive')}")
-    return log, people, villages
+        # the letters that reached this valley, and the ones they write
+        for village in villages:
+            felt = act_event if acting and act != "nothing" else None
+            letters.live_through(village, living_in(village.name), felt, year, letter_rng, log, world.mail, add)
+        yield
 
 if __name__ == "__main__":
     log, people, villages = run(1, print_all=True)

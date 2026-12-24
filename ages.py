@@ -7,6 +7,7 @@ Stone    Everyone arrives here. You barely feel them.
 Bronze   Copper is in the mountain by Cutter's Rest and tin is in the riverbank by Low Tansy, so
          neither can make bronze without a friend on the other side. Ninefold has no metal of its own,
          and has to be sent some. They dig every ten years, and it takes some of your strength.
+         Two faraway valleys have both metals too. High Candle and Thornapple are alone and have neither.
 Iron     Iron is everywhere, but melting it burns whole forests, so they only bother when they have
          someone to fear. When the trees run out, the forges go cold.
 
@@ -17,7 +18,7 @@ import customs
 STONE, BRONZE, IRON = "Stone", "Bronze", "Iron"
 
 COPPER, TIN = "copper", "tin"
-ORE = {"Cutter's Rest": COPPER, "Low Tansy": TIN}  # what's in the ground beside each village
+ORE = {"Cutter's Rest": COPPER, "Low Tansy": TIN, "Eelstrand": COPPER, "Greywater": TIN, "Hob's Ladder": COPPER, "Farrowby": TIN}  # what's in the ground beside each village
 DIGS = {COPPER: "dug copper out of the mountain", TIN: "dug tin out of the riverbank"}
 
 SMITHS = 8          # a village needs this many grown-ups before anyone has time to work metal

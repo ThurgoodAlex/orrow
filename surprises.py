@@ -6,8 +6,6 @@ things the simulation already has: customs, beliefs, trust and who lives where.
 
 import customs
 
-STRANGERS = ["Moss", "Tarn", "Sedge", "Rue", "Linden", "Cove", "Bracken", "Yarrow", "Hale", "Wick", "Sparrow", "Thistle"]
-
 SICKNESS = 400       # one in this many years, for each village. Crowding makes it four times as likely
 CROWD = 22           # more people than this is a crowd
 STRANGER = 200       # one in this many weddings and feasts brings a stranger
@@ -85,13 +83,15 @@ def sickness(village, alive, weather, rain, year, rng, add):
 
 # ---- a stranger ----
 
-def stranger_comes(alive, held, people, rng):
-    """The occasion that a stranger followed the sound of, and the stranger's name. None if nobody comes."""
+def stranger_comes(alive, held, people, strangers, rng):
+    """The occasion that a stranger followed the sound of, and the stranger's name. None if nobody comes.
+
+    strangers is everyone who might walk into this valley, from planet.py."""
     loud = [event for event in held if event.details["occasion"] in ("marry", "feast")]
     if not alive or not loud or not one_in(rng, STRANGER):
         return None
     used = [person.name for person in people]
-    names = [name for name in STRANGERS if name not in used]
+    names = [name for name in strangers if name not in used]
     if not names:
         return None
     return rng.choice(loud), rng.choice(names)

@@ -1,0 +1,163 @@
+"""What faraway villages know about each other, and how late they find out.
+
+Nobody can see from one valley into another. At the start, nobody even knows there are other valleys.
+Now and then a village sends someone to look. If the traveler finds people, the two villages know each
+other, and from then on each one writes when something big happens: you acted there, a war began or
+ended, or they learned to work metal.
+
+All of it goes through send() and deliver() in news.py, so it takes a year for each valley in between.
+Until a letter arrives, a village only has old news, and it believes that. A village where everyone
+has died doesn't write to say so. Its friends keep writing to it.
+
+Hearing about you changes what some people think you are. A war that's far away only changes
+village.believes for now, which is what this village last heard: "war" or "peace". What a village
+does about it, when what it believes is out of date, goes in act_on_old_news().
+"""
+import beliefs
+import customs
+import planet
+
+LOOK = 40       # one in this many years, a village sends someone to look for other people
+EXPLORERS = 6   # it needs this many grown-ups to spare one
+MOVED = 5       # one in this many grown-ups changes their mind about you because of a letter
+
+FRIGHTENING = ["shook the ground", "sent a storm", "melted the river", "raised a mountain"]
+WONDERFUL = ["sent rain", "lifted the stone"]
+UNDENIABLE = ["raised a mountain", "lifted the stone"]  # even someone who thinks you're a rock has to wonder
+
+
+def one_in(rng, n):
+    return rng.randint(1, n) == 1
+
+
+def grown(people):
+    return [person for person in people if person.status == "alive" and person.age >= 16]
+
+
+def post(mail, event, year, to):
+    """Put a letter in the mail. The map says how far it has to go."""
+    import news  # not at the top, because news.py needs villager.py to have finished loading
+    news.send(mail, event, year, to, planet.distance(event.place, to))
+
+
+def live_through(village, alive, act, year, rng, log, mail, add):
+    """The end of one village's year: read the letters that came, and write the new ones. act is what you did here this year, or None."""
+    import news
+    for letter in news.deliver(mail, year, village.name):
+        read(village, alive, letter.event, year, rng, log, mail, add)
+    if not grown(alive):
+        return
+    act_on_old_news(village, alive, year, rng, log, add)
+    write(village, act, year, log, mail, add)
+    look_around(village, alive, year, rng, log, mail, add)
+
+
+def act_on_old_news(village, alive, year, rng, log, add):
+    """What a village does because of what it last heard, whether or not it's still true.
+
+    Nothing yet. village.believes has "war" or "peace" for each faraway village it has news of.
+    """
+
+
+# ---- writing ----
+
+def look_around(village, alive, year, rng, log, mail, add):
+    """Someone walks out of the valley to see what's there. Of two places they could end up, it's usually the nearer one."""
+    if not one_in(rng, LOOK) or len(grown(alive)) < EXPLORERS:
+        return
+    unknown = [name for name in planet.FAR_VILLAGES if name not in village.knows and planet.distance(village.name, name) > 0]
+    if planet.VALLEY_OF[village.name] is not planet.HOME:
+        unknown += [name for name in planet.HOME.first_villages if name not in village.knows]
+    # and nobody else goes to a place while they're waiting for someone to get home from it
+    waiting = {event.details["to_village"] for event in log if event.place == village.name and "to_village" in event.details and year - event.year <= 2 * planet.distance(village.name, event.details["to_village"])}
+    unknown = [name for name in unknown if name not in waiting]
+    if not unknown:
+        return
+    there = min(rng.choice(unknown), rng.choice(unknown), key=lambda name: planet.distance(village.name, name))
+    trip = add(year, village.name, village.name, "sent someone to see what's past the hills", None, {"to_village": there})
+    post(mail, trip, year, there)
+
+
+def big_news(village, act, year, log, add):
+    """This year's events that are worth a letter. The letter carries the event itself."""
+    found = []
+    if act is not None and act.what in FRIGHTENING + WONDERFUL and village.name in act.details.get("targets", [village.name]):
+        # you did this one, so the village writes down what it saw
+        words = f"the planet {act.what} in {planet.VALLEY_OF[village.name].name}"
+        found.append(add(year, village.name, village.name, f"sent word that {words}", act.id, {"words": words}))
+    mine = [event for event in customs.events_in(log, year) if event.who == village.name]
+    for event in mine:
+        if "war" in event.details and event.details["story"] == "true":
+            found.append(event)
+        elif "peace_with" in event.details and not village.wars:
+            treaties = [other for other in mine if other.what == f"made peace with {event.details['peace_with']}"]
+            found.append(treaties[0] if treaties else event)
+        elif "before" in event.details and event.what.startswith("learned to make"):
+            found.append(event)
+    return found
+
+
+def write(village, act, year, log, mail, add):
+    if not village.knows:
+        return
+    for event in big_news(village, act, year, log, add):
+        for name in village.knows:
+            post(mail, event, year, name)
+
+
+# ---- reading ----
+
+def read(village, alive, event, year, rng, log, mail, add):
+    """A letter came, or a traveler did. event is what the other village did when they set out, and it may be years old."""
+    import news
+    sender = event.place
+    if not grown(alive):
+        what = "had a traveler come" if "to_village" in event.details else "got a letter"
+        add(year, village.name, village.name, f"{what}, and nobody was there", event.id, {"unread": True, "sender": sender, "sent": event.year})
+        return
+    details = {"sender": sender, "sent": event.year}
+    if sender not in village.knows:
+        details["knows"] = sender
+    if "to_village" in event.details:
+        what = f"gave a bed to a traveler from {sender}"
+    elif "answers" in event.details:
+        what = f"got word that there are people in {sender}"
+    else:
+        details["words"] = event.details.get("words", f"it {event.what}")
+        what = f"got word from {sender} that {details['words']}"
+        # villages only write about their own wars, so this is whether the sender is at war
+        details["believes"] = news.update_belief(event, village.believes.get(sender, "peace"))
+    got = add(year, village.name, village.name, what, event.id, details)
+    if "knows" in details:
+        village.knows[sender] = got.id
+    if "believes" in details:
+        village.believes[sender] = details["believes"]
+
+    if "to_village" in event.details:
+        answer = add(year, village.name, village.name, f"sent the traveler home to {sender}", got.id, {"answers": sender})
+        post(mail, answer, year, sender)
+        return
+    if "words" not in event.details:
+        return  # it isn't about something you did
+    # two villages may both write about the same thing you did, and it's only news once
+    act = log[event.caused_by]
+    already = any("sender" in old.details and old.place == village.name and old.id != got.id and log[old.caused_by].caused_by == act.id for old in log)
+    if not already:
+        make_of_it(alive, act, got, year, rng, add)
+
+
+def make_of_it(alive, act, got, year, rng, add):
+    """Some people change their minds about you, because of something you did to somebody else years ago."""
+    for person in grown(alive):
+        if not one_in(rng, MOVED):
+            continue
+        if person.belief == "a rock":
+            if act.what in UNDENIABLE:
+                beliefs.change(person, year, "couldn't explain what was in the letter", got.id, add, belief="unsure")
+        elif act.what in FRIGHTENING:
+            if person.belief == "kind":
+                beliefs.change(person, year, "wondered if the planet is only kind to them", got.id, add, belief="unsure")
+            elif person.belief == "unsure":
+                beliefs.change(person, year, "was afraid it would happen here too", got.id, add, belief="cruel", grudge=1)
+        elif person.belief == "unsure" and person.grudge == 0:
+            beliefs.change(person, year, "hoped the planet would do the same for them", got.id, add, belief="kind")
