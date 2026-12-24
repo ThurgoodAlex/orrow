@@ -22,7 +22,9 @@
   #marks span { position: absolute; width: 3px; height: 10px; margin-left: -1px; background: var(--bad); }
   .hint, .soft { color: var(--soft); font-size: .9rem; }
   #now { font-size: 1.15rem; margin: 16px 0; }
-  #mountain { text-align: center; margin: 0 0 8px; }
+  #mountain { text-align: center; margin: 24px 0 8px; }
+  .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
+  .found { outline: 2px solid; outline-offset: 2px; }
   #land { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; margin-bottom: 24px; }
   #river { writing-mode: vertical-rl; text-align: center; padding: 0 4px; background: light-dark(#cfe3f5, #1f3a52); }
   @media (max-width: 700px) {
@@ -81,13 +83,13 @@
   <div class="hint">Red marks are years when someone died. The arrow keys move one year at a time.</div>
   <p id="now"></p>
   <main>
-    <p id="mountain" class="soft">▲ the silver mountain</p>
-    <div id="land"></div>
     <section>
-      <h2>What happened</h2>
+      <h2 id="eventsTitle">What happened</h2>
       <label class="soft"><input id="routine" type="checkbox"> Show harvests, meals, rot and quiet years</label>
       <ul id="events"></ul>
     </section>
+    <p id="mountain" class="soft">▲ the silver mountain</p>
+    <div id="land"></div>
   </main>
 </div>
 
@@ -194,7 +196,11 @@ function drawVillage(village, other, everyone, year) {
   const gone = fallen.map(event => event.who);
   const empty = [...new Set(people.map(p => p.house))].sort((a, b) => a - b).map(n => `house ${n}`)
     .filter(name => !gone.includes(name) && !alive.some(p => name === `house ${p.house}`));
-  if (fallen.length) box.append(el("p", `Fallen: ${fallen.map(event => `${event.who} (year ${event.year})`).join(", ")}`, "death"));
+  if (fallen.length) {
+    const line = el("p", "Fallen: ", "death");
+    fallen.forEach((event, i) => line.append(i ? ", " : "", linkTo(event, `${event.who} (year ${event.year})`)));
+    box.append(line);
+  }
   if (empty.length) box.append(el("p", `Empty: ${empty.join(", ")}`, "soft"));
 
   if (dead.length) {
@@ -202,14 +208,37 @@ function drawVillage(village, other, everyone, year) {
     details.open = openDead.has(village.name);
     details.ontoggle = () => details.open ? openDead.add(village.name) : openDead.delete(village.name);
     const list = el("ul");
-    for (const p of dead) list.append(el("li", `${p.name}, year ${diedIn[p.name]}, aged ${p.age}`));
+    for (const p of dead) {
+      const item = el("li");
+      item.append(linkTo(diedIn[p.name], `${p.name}, year ${diedIn[p.name].year}`), `, aged ${p.age}`);
+      list.append(item);
+    }
     details.append(el("summary", `Dead (${dead.length})`), list);
     box.append(details);
   }
   return box;
 }
 
+// A link that goes to the year of an event and opens its Why?
+function linkTo(event, text) {
+  const button = el("button", text, "link");
+  button.type = "button";
+  button.onclick = () => {
+    stop();
+    $("year").value = event.year;
+    draw();
+    const item = $("events").querySelector(`[data-event="${event.id}"]`);
+    item.classList.add("found");
+    const why = item.querySelector(".why");
+    why?.click();
+    (why ?? $("year")).focus({ preventScroll: true });
+    item.scrollIntoView({ block: "center" });
+  };
+  return button;
+}
+
 function drawEvents(year) {
+  $("eventsTitle").textContent = `What happened in year ${year}`;
   const list = $("events");
   list.replaceChildren();
   const lines = new Map();
@@ -223,6 +252,7 @@ function drawEvents(year) {
   for (const events of lines.values()) {
     const event = events[0];
     const item = el("li");
+    item.dataset.event = event.id;
     const text = events.length > 1 ? `${names.format(events.map(e => e.who))} ${event.what}` : sentence(event);
     item.append(el("span", text, DEATHS.includes(event.what) || event.what === "fell" ? "death" : event.who === "the planet" ? "planet" : ""));
     if (![event.place, "the planet", "the weather"].includes(event.who)) item.append(el("span", ` (${event.place})`, "soft"));
@@ -276,7 +306,7 @@ function replay(year) {
   stop();
   log = JSON.parse(python.globals.get("start")(seed, JSON.stringify(acts)));
   const deaths = log.filter(event => DEATHS.includes(event.what));
-  diedIn = Object.fromEntries(deaths.map(event => [event.who, event.year]));
+  diedIn = Object.fromEntries(deaths.map(event => [event.who, event]));
 
   const last = acts.length * 10;
   $("year").max = last;
@@ -355,6 +385,10 @@ for (const button of document.querySelectorAll("[data-act]")) {
 $("cancel").onclick = () => choose(acts.length, acts.length * 10);
 $("year").oninput = () => { stop(); draw(); };
 $("routine").onchange = () => drawEvents(Number($("year").value));
+// a typed seed starts its village straight away, so nobody acts on the old one by mistake
+$("seed").onchange = () => {
+  if (!$("runButton").disabled && $("seed").valueAsNumber !== seed) $("seedForm").requestSubmit();
+};
 $("seedForm").onsubmit = event => {
   event.preventDefault();
   attempt(() => {
