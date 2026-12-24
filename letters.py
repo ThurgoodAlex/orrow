@@ -125,9 +125,8 @@ def read(village, alive, event, year, rng, log, mail, add):
     else:
         details["words"] = event.details.get("words", f"it {event.what}")
         what = f"got word from {sender} that {details['words']}"
-        # what the news means for war and peace is up to update_belief in news.py, once it's there
-        if hasattr(news, "update_belief"):
-            details["believes"] = news.update_belief(event, village.believes.get(sender, "peace"))
+        # villages only write about their own wars, so this is whether the sender is at war
+        details["believes"] = news.update_belief(event, village.believes.get(sender, "peace"))
     got = add(year, village.name, village.name, what, event.id, details)
     if "knows" in details:
         village.knows[sender] = got.id
