@@ -2,7 +2,7 @@
 // and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py"];
-const OPTIONAL = ["powers.py"]; // strength, storms, floods and new mountains
+const OPTIONAL = ["powers.py", "war.py"]; // strength and the newer acts, and wars
 const GLUE = `
 import json
 from dataclasses import asdict
