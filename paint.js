@@ -116,6 +116,7 @@ export class Painter {
     });
     return this.greens[town][n % this.greens[town].length];
   }
+  minePos(town) { const m = this.mountain; return [m[0] + [-78, 34, -22][town] * (this.wide ? 1 : .6), m[1] + [44, 40, 34][town]]; }
   nearGraves(x, y, pad) { return this.graveyard.some(([gx, gy]) => x > gx - 34 - pad && x < gx + 74 + pad && y > gy - 22 - pad && y < gy + 74 + pad); }
   gravePos(town, i) { const [x, y] = this.graveyard[town], per = 6; return [x - 22 + (i % per) * 14 + (Math.floor(i / per) % 2) * 5, y - 10 + (Math.floor(i / per) % 8) * 11]; }
   screen(x, y) { const { cam: c, W, H } = this; return [(x - c.x) * c.z + W / 2, (y - c.y) * c.z + H / 2]; }
@@ -237,6 +238,7 @@ export class Painter {
         else { this.house(g, house, scene); if (left) this.overgrow(g, house, smooth(left / 40)); }
       }]);
     }
+    scene.towns.forEach((town, n) => { if (town.depth || town.mine) items.push([this.minePos(n)[1], () => this.mine(g, n, town)]); });
     for (const grave of scene.graves) items.push([grave.y, () => this.grave(g, grave)]);
     for (let i = 0; i < 7; i++) {
       const a = i / 7 * 6.283, x = this.stones[0] + Math.cos(a) * 34, y = this.stones[1] + Math.sin(a) * 19, z = this.ground(x, y), h = 17 + hash(i, 3) * 8;
@@ -367,6 +369,16 @@ export class Painter {
         }
       }]);
     }
+  }
+
+  // A hole in the mountain, with more spoil under it the deeper it goes. It stays when they leave.
+  mine(g, town, { mine, depth = 0, caved }) {
+    const [x, y] = this.minePos(town), z = this.ground(x, y), s = .8 + Math.min(depth, 10) * .05;
+    for (let i = 0; i < 6 + depth * 4; i++) { const a = hash(i, town + 61), d = hash(i, town + 62) ** .7 * (10 + depth * 2.6); dab(g, x + (a - .5) * (16 + d * 1.6), z + 3 + d * .8, x + (a - .5) * (16 + d * 1.6) + 4, z + 4 + d * .8, 4.4, ["#5A4A66", "#76658A", "#8E8298", "#C9CEE4"][i % 4]); }
+    poly(g, [[x - 11 * s, z + 3], [x - 9 * s, z - 14 * s], [x, z - 20 * s], [x + 9 * s, z - 14 * s], [x + 11 * s, z + 3]], "#1C1228");
+    for (const [a, b, c, d] of [[-11, 3, -9, -15], [11, 3, 9, -15], [-12, -15, 12, -16]]) dab(g, x + a * s, z + b * s, x + c * s, z + d * s, 3.2 * s, mine ? "#A87850" : "#5E4A50");
+    if (caved) for (let i = 0; i < 12; i++) dab(g, x + (hash(i, 63) - .5) * 20 * s, z - hash(i, 64) * 13 * s, x + (hash(i, 63) - .5) * 20 * s + 4, z + 2 - hash(i, 64) * 13 * s, 6 * s, ["#76658A", "#5A4A66", "#A092AE"][i % 3]);
+    else if (mine) { lamp(g, x - 14 * s, z - 11 * s, 2); dab(g, x + 13 * s, z + 5, x + 22 * s, z + 5, 7 * s, "#7A5044"); for (let i = 0; i < 3; i++) disc(g, x + (15 + i * 3) * s, z, 2.2 * s, "#E4E8F6"); disc(g, x + 14 * s, z + 9, 2 * s, "#3A2A3E"); disc(g, x + 21 * s, z + 9, 2 * s, "#3A2A3E"); }
   }
 
   field(g, town, { harvest, alive, left }) {
@@ -604,7 +616,7 @@ export class Painter {
 
   past(g, { kind, x, y, cast = 6, variant = "", house }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
-    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], raid: ["#0E0A18", "#C8502E", "255,150,70"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
+    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], raid: ["#0E0A18", "#C8502E", "255,150,70"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
     g.setTransform(q, 0, 0, q, 0, 0);
     g.globalCompositeOperation = "multiply"; g.fillStyle = kind === "raid" || kind === "quiet" || kind === "door" ? "#8A7C9C" : "#DDB294"; g.fillRect(0, 0, W, H);
@@ -649,6 +661,13 @@ export class Painter {
       }
       if (variant !== "rotten") { let a = x - 100, b = z + 28; for (let i = 0; i < 14; i++) { const u = a + 15, v = b + (hash(i, 7) - .5) * 13; dab(g, a, b, u, v, 5.5 - Math.abs(i - 7) * .6, "#120A10"); a = u; b = v; } }
       around(Math.max(5, cast), 68, 25, i => i % 3 ? "up" : "kneel");
+    }
+    if (kind === "mine") {
+      poly(g, [[x - 58, z + 6], [x - 48, z - 46], [x, z - 66], [x + 48, z - 46], [x + 58, z + 6]], "#120A16");
+      for (const [a, b, c, d] of [[-56, 6, -46, -46], [56, 6, 46, -46], [-52, -46, 52, -50]]) dab(g, x + a, z + b, x + c, z + d, 7, "#6A4630");
+      for (let i = 0; i < 34; i++) oval(g, x + (hash(i, 3) - .5) * 88, z + 2 - hash(i, 4) ** 2 * 44, 6 + hash(i, 5) * 9, 5 + hash(i, 6) * 5, ["#6A5A78", "#4A3C58", "#8E8298"][i % 3]);
+      for (let i = 0; i < 6; i++) oval(g, x - 50 + i * 20, z - 14 - hash(i, 7) * 34, 16, 9, "rgba(214,190,170,.28)");
+      lamp(g, x - 62, z - 26, 4); around(Math.max(5, cast), 74, 20, i => i % 2 ? "out" : "kneel");
     }
     if (kind === "door") {
       const hx = x + 6;
