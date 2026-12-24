@@ -10,6 +10,7 @@ import sys
 from multiprocessing import Pool
 
 import beliefs
+import settling
 import villager
 
 
@@ -57,8 +58,18 @@ def check_habits(log):
     homes = {}   # village and house
     belief = {}  # what everyone alive believes
     food = {}
+    mines = set()
+    babies = set()
     for event in log:
         details = event.details
+        if event.who == "the weather" or event.what == "sent rain":
+            babies = {name for name in babies if name.endswith(f"of year {event.year}")}
+        if event.what == "was born":
+            babies.add(event.who)
+        if event.what.startswith("was settled again by"):
+            habits[event.place] = None  # the people who lived by it are gone
+        if "mine" in details:
+            (mines.add if details["mine"] else mines.discard)(event.place)
         habit = habits.get(event.place)
         wrong = None
         if event.what == "settled" or event.what == "was born":
@@ -66,7 +77,7 @@ def check_habits(log):
             belief[event.who] = "unsure"
             food[event.who] = details["food"]
         elif event.who in homes:
-            if "house" in details and event.what.startswith("moved to house"):
+            if event.what.startswith("moved to "):
                 homes[event.who] = (event.place, details["house"])
             belief[event.who] = details.get("belief", belief[event.who])
             food[event.who] += details.get("food", 0)
@@ -74,7 +85,10 @@ def check_habits(log):
             if other is not None:
                 food[other] -= details.get("food", 0)
             if event.what == "gathered food" and log[event.caused_by].what == "was bad":
-                if not beliefs.WORST_HARVEST.get(habit, 2) <= details["food"] <= 6:
+                # babies born this year don't work, or count as a mouth to feed, until next year
+                mouths = sum(home[0] == event.place and name not in babies for name, home in homes.items())
+                best = 6 - (mouths > settling.CROWDED) + (event.place in mines)
+                if not beliefs.WORST_HARVEST.get(habit, 2) <= details["food"] <= best:
                     wrong = "gathered the wrong amount for their habit"
             if event.what == "lost food to rot" and food[event.who] != beliefs.STORES.get(habit, beliefs.MOST_FOOD):
                 wrong = "stored the wrong amount for their habit"
@@ -118,7 +132,7 @@ def check_houses(log, people):
             if not lived_there or sorted(died + [e.who for e in escaped]) != sorted(lived_there) or not all(good_reason(e, log) for e in escaped):
                 problems.append(f"Year {event.year}: {event.who} fell on the wrong people")
             fallen.update(homes[name] for name in lived_there)
-        elif event.what.startswith("moved to house"):
+        elif event.what.startswith("moved to "):
             home = (event.place, event.details["house"])
             if home in fallen or list(homes.values()).count(home) > 3:
                 problems.append(f"Year {event.year}: {event.who} moved into a house with no room")
@@ -134,41 +148,86 @@ def check_houses(log, people):
 def check_villages(log):
     """Trades, thefts and raids only happen when trust, fear and hunger allow them."""
     problems = []
-    villages = {name: villager.Village(name) for name in villager.VILLAGES}
-    living = {name: 0 for name in villages}
+    feelings = {}  # (village, the other village): a Feeling
+    need = {}
+    homes = {}  # everyone alive, and their village
     for event in log:
-        here = villages.get(event.place)
-        other = next((village for village in villages.values() if village is not here), None)
+        details = event.details
+        place = event.place
         wrong = None
-        if event.what == "settled" or event.what == "was born":
-            living[event.place] += 1
+        living = list(homes.values())
+        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+            homes[event.who] = place
         elif event.what in villager.DEATHS:
-            living[event.place] -= 1
+            homes.pop(event.who)
         elif event.what.startswith("raided "):
+            other = event.what[7:]
+            feeling = feelings[place, other]
             revenge = log[event.caused_by].what.startswith("raided ")
-            if here.trust > villager.RAID_TRUST or here.fear >= villager.HIGH_FEAR:
+            if feeling.trust > villager.RAID_TRUST or feeling.fear >= villager.HIGH_FEAR:
                 wrong = "raided with too much trust or fear"
-            elif not revenge and here.need < villager.RAID_HUNGER * living[event.place]:
+            elif not revenge and need.get(place, 0) < villager.RAID_HUNGER * living.count(place):
                 wrong = "raided without being hungry"
-            elif not living[event.place] or not living[other.name]:
+            elif not living.count(place) or not living.count(other):
                 wrong = "raided with nobody there"
             deaths = [e.place for e in log if e.caused_by == event.id and e.what == "died in a raid"]
-            if not all(1 <= deaths.count(name) <= 3 for name in villages):
+            if not all(1 <= deaths.count(name) <= 3 for name in (place, other)) or len(set(deaths)) != 2:
                 wrong = "raided, but not 1 to 3 people died on each side"
-        elif event.what.startswith("traded with ") and here.trust < villager.TRADE_TRUST:
+        elif event.what.startswith("traded with ") and feelings[place, event.what[12:]].trust < villager.TRADE_TRUST:
             wrong = "traded without enough trust"
-        elif event.what.startswith("stole food") and (other.trust >= villager.TRADE_TRUST or here.fear >= villager.HIGH_FEAR):
-            wrong = "had someone steal when they could have traded, or were too afraid"
-        if event.who in villages:
-            for number in ["trust", "fear", "need"]:
-                change = event.details.get(number, 0)
-                setattr(here, number, getattr(here, number) + change)
-                if change and event.caused_by is None:
-                    wrong = f"changed {number} without a cause"
-            if abs(here.trust) > villager.MOST_TRUST or not 0 <= here.fear <= 10 or here.need < 0:
+        elif event.what.startswith("stole food"):
+            other = homes[details["from"]]
+            if feelings[other, place].trust >= villager.TRADE_TRUST or feelings[place, other].fear >= villager.HIGH_FEAR:
+                wrong = "had someone steal when they could have traded, or were too afraid"
+        if event.what.startswith("was settled again by"):
+            if place in living:
+                wrong = "was settled again while people lived there"
+            feelings = {pair: feeling for pair, feeling in feelings.items() if pair[0] != place}
+        if "about" in details:
+            feeling = feelings.setdefault((place, details["about"]), villager.Feeling())
+            feeling.trust += details.get("trust", 0)
+            feeling.fear += details.get("fear", 0)
+            if (details.get("trust") or details.get("fear")) and event.caused_by is None:
+                wrong = "changed how they feel without a cause"
+            if abs(feeling.trust) > villager.MOST_TRUST or not 0 <= feeling.fear <= 10:
                 wrong = "went past the end of a scale"
+        need[place] = need.get(place, 0) + details.get("need", 0)
+        if need[place] < 0:
+            wrong = "had less than nobody hungry"
         if wrong:
-            problems.append(f"Year {event.year}: {event.place} {wrong}")
+            problems.append(f"Year {event.year}: {place} {wrong}")
+    return problems
+
+
+def check_silver(log):
+    """Mines open for a reason, go one step deeper at a time, and only dry years they caused are blamed on them."""
+    problems = []
+    open_mines = set()
+    depth = {}
+    for event in log:
+        place = event.place
+        wrong = None
+        if event.what == "opened a silver mine":
+            if place in open_mines or event.caused_by is None:
+                wrong = "opened a second mine, or had no reason to"
+            open_mines.add(place)
+        elif event.details.get("mine") is False:
+            if place not in open_mines:
+                wrong = "lost a mine it didn't have"
+            open_mines.discard(place)
+        elif event.what == "dug deeper into the silver mountain":
+            if place not in open_mines or event.details["depth"] != depth.get(place, 0) + 1:
+                wrong = "dug without a mine, or skipped a step"
+        elif event.what == "healed a little" and (open_mines or event.details["depth"] != depth[place] - 1):
+            wrong = "healed while somebody was still digging"
+        elif event.what == "died in the mine" and log[event.caused_by].what != "fell in":
+            wrong = "had someone die in a mine that didn't fall in"
+        elif event.who == "the weather" and event.what == "was bad" and event.caused_by is not None and not sum(depth.values()):
+            wrong = "had a dry year blamed on silver nobody took"
+        if "depth" in event.details:
+            depth[place] = event.details["depth"]
+        if wrong:
+            problems.append(f"Year {event.year}: {place} {wrong}")
     return problems
 
 
@@ -214,7 +273,7 @@ def check_customs(log):
 def check_seed(seed):
     acts = pick_acts(seed)
     log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):

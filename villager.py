@@ -1,19 +1,25 @@
 from dataclasses import dataclass, field
+from itertools import combinations
 
 import beliefs
 import customs
+import settling
+import silver
 
 # what each act looks like in the log
 ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent", "lift": "lifted the stone"}
 
 # every way a life can end in the log
-DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid"]
+DEATHS = ["starved", "died of old age", "died in the collapse", "died in a raid", "died in the mine"]
 
 # the two villages, one on each side of the river, and who lives there at the start
 VILLAGES = {
     "Low Tansy": ["Tamsin", "Toby", "Wren", "Rory", "Milo", "Luna", "Jasper", "Ivy", "Finn", "Eloise", "Dahlia", "Caspian", "Aurora", "Bram", "Celeste", "Dorian", "Elara", "Felix", "Gideon", "Hazel"],
     "Cutter's Rest": ["Alder", "Bryony", "Corin", "Della", "Edric", "Fern", "Garrick", "Hester", "Isolde", "Joss", "Kester", "Lorna", "Magnus", "Nell", "Osric", "Petra", "Quill", "Rowan", "Sable", "Thorne"],
 }
+
+# the names each village picks from for its babies
+NAMES = {**VILLAGES, settling.NEW_VILLAGE: settling.NEW_NAMES}
 
 # trust goes from -20 to 20, and fear from 0 to 10. Both start at 0.
 MOST_TRUST = 20
@@ -50,17 +56,25 @@ class Person:
     memories: list = field(default_factory=list)
     customs: dict = field(default_factory=dict)  # what each custom is about, and the event where they took it up
 
-# what one village feels about the other
+# what one village feels about another one it has met
+@dataclass
+class Feeling:
+    trust: int = 0
+    fear: int = 0
+    met: int | None = None  # the event where the villages met
+    last_raid: int | None = None  # a raid they haven't answered yet
+
 @dataclass
 class Village:
     name: str
-    trust: int = 0
-    fear: int = 0
+    feelings: dict = field(default_factory=dict)  # the name of each village they've met, and a Feeling
     need: int = 0  # how many people have no food left
-    met: int | None = None  # the event where the villages met
-    last_raid: int | None = None  # a raid they haven't answered yet
     habit: str | None = None  # what they do because of what most of them believe: one of beliefs.HABITS
     habit_since: int | None = None  # the event where the habit began
+    mine: bool = False  # are they digging for silver?
+    mine_since: int | None = None
+    depth: int = 0  # how much of the silver mountain they've dug out
+    last_dig: int | None = None
 
 @dataclass
 class Event:
@@ -111,8 +125,9 @@ def rebuild(log, until=None):
             if "belief" in event.details:
                 people[event.who].belief = event.details["belief"]
                 people[event.who].believed_since = event.id
-            if event.what.startswith("moved to house"):
+            if event.what.startswith("moved to "):
                 people[event.who].house = event.details["house"]
+                people[event.who].village = event.place
             # food that one person gives or loses is food that another person gets
             other = event.details.get("to") or event.details.get("from")
             if other is not None:
@@ -152,16 +167,31 @@ def rebuild_villages(log, until=None):
     for event in log:
         if until is not None and event.year > until:
             break
-        if event.who in villages:
-            village = villages[event.who]
-            village.trust += event.details.get("trust", 0)
-            village.fear += event.details.get("fear", 0)
-            village.need += event.details.get("need", 0)
-            village.met = event.details.get("met", village.met)
-            village.last_raid = event.details.get("last_raid", village.last_raid)
-            if "habit" in event.details:
-                village.habit = event.details["habit"]
-                village.habit_since = event.id if village.habit is not None else None
+        if event.what.startswith("was founded by"):
+            villages[event.who] = Village(event.who)
+        if event.place not in villages:
+            continue
+        village = villages[event.place]
+        if event.what.startswith("was settled again by"):
+            village.feelings = {}
+            village.habit = village.habit_since = None
+        if "about" in event.details:
+            feeling = village.feelings.setdefault(event.details["about"], Feeling())
+            feeling.trust += event.details.get("trust", 0)
+            feeling.fear += event.details.get("fear", 0)
+            feeling.met = event.details.get("met", feeling.met)
+            feeling.last_raid = event.details.get("last_raid", feeling.last_raid)
+        village.need += event.details.get("need", 0)
+        if "habit" in event.details:
+            village.habit = event.details["habit"]
+            village.habit_since = event.id if village.habit is not None else None
+        if "mine" in event.details:
+            village.mine = event.details["mine"]
+            village.mine_since = event.id if village.mine else None
+        if "depth" in event.details:
+            village.depth = event.details["depth"]
+            if event.who == village.name:
+                village.last_dig = event.id
     return list(villages.values())
 
 
@@ -192,18 +222,25 @@ def why_hungry(person, weather_choice):
     return weather_choice.id
 
 
-# move a village's trust and fear, without going past the ends of the scale
-def feel(log, year, village, what, caused_by, trust=0, fear=0):
-    trust = max(-MOST_TRUST, min(MOST_TRUST, village.trust + trust)) - village.trust
-    fear = max(0, min(10, village.fear + fear)) - village.fear
-    village.trust += trust
-    village.fear += fear
-    return record(log, year, village.name, village.name, what, caused_by, {"trust": trust, "fear": fear})
+# move a village's trust and fear toward another one, without going past the ends of the scale
+def feel(log, year, village, other, what, caused_by, trust=0, fear=0):
+    feeling = village.feelings.setdefault(other.name, Feeling())
+    trust = max(-MOST_TRUST, min(MOST_TRUST, feeling.trust + trust)) - feeling.trust
+    fear = max(0, min(10, feeling.fear + fear)) - feeling.fear
+    feeling.trust += trust
+    feeling.fear += fear
+    return record(log, year, village.name, village.name, what, caused_by, {"about": other.name, "trust": trust, "fear": fear})
+
+
+# two villages meet, or old neighbors part as friends
+def meet(village, other, meeting, caused_by):
+    meeting.details["met"] = caused_by
+    village.feelings[other.name].met = caused_by
 
 
 def raid(log, rng, year, village, other, here, there, caused_by):
-    attack = record(log, year, village.name, village.name, f"raided {other.name}", caused_by, {"last_raid": None})
-    village.last_raid = None
+    attack = record(log, year, village.name, village.name, f"raided {other.name}", caused_by, {"about": other.name, "last_raid": None})
+    village.feelings[other.name].last_raid = None
 
     # a few people die on both sides
     for side in [adults(here), living(there)]:
@@ -226,27 +263,29 @@ def raid(log, rng, year, village, other, here, there, caused_by):
         loss = record(log, year, victim.village, victim.name, "lost food to raiders", attack.id, {"food": -amount, "to": person.name})
         victim.last_robbed = loss.id
 
-    hurt = feel(log, year, other, f"lost trust in {village.name}", attack.id, trust=-RAID_LOSS, fear=3)
+    hurt = feel(log, year, other, village, f"lost trust in {village.name}", attack.id, trust=-RAID_LOSS, fear=3)
     hurt.details["last_raid"] = attack.id
-    other.last_raid = attack.id
+    other.feelings[village.name].last_raid = attack.id
 
 
 # One village's turn to deal with the other. Returns True if it wasn't a quiet year.
 def visit(log, rng, year, village, other, here, there, hunger):
     if not living(here) or not living(there):
         return False
+    ours = village.feelings[other.name]
+    theirs = other.feelings[village.name]
 
     # raided before now? raid back, or decide not to
-    if village.last_raid is not None and log[village.last_raid].year < year:
-        if village.trust <= RAID_TRUST and village.fear < HIGH_FEAR and adults(here):
-            raid(log, rng, year, village, other, here, there, village.last_raid)
+    if ours.last_raid is not None and log[ours.last_raid].year < year:
+        if ours.trust <= RAID_TRUST and ours.fear < HIGH_FEAR and adults(here):
+            raid(log, rng, year, village, other, here, there, ours.last_raid)
             return True
-        what = "was too afraid to raid back" if village.fear >= HIGH_FEAR else "chose not to raid back"
-        record(log, year, village.name, village.name, what, village.last_raid, {"last_raid": None})
-        village.last_raid = None
+        what = "was too afraid to raid back" if ours.fear >= HIGH_FEAR else "chose not to raid back"
+        record(log, year, village.name, village.name, what, ours.last_raid, {"about": other.name, "last_raid": None})
+        ours.last_raid = None
 
     # half the village has no food left, and there's no trust
-    if village.need >= RAID_HUNGER * len(living(here)) and village.trust <= RAID_TRUST and village.fear < HIGH_FEAR and adults(here):
+    if village.need >= RAID_HUNGER * len(living(here)) and ours.trust <= RAID_TRUST and ours.fear < HIGH_FEAR and adults(here):
         raid(log, rng, year, village, other, here, there, hunger.id)
         return True
 
@@ -255,12 +294,12 @@ def visit(log, rng, year, village, other, here, there, hunger):
     if not starving:
         return False
     ask = record(log, year, village.name, village.name, f"asked {other.name} for food", hunger.id)
-    if other.trust >= TRADE_TRUST:
+    if theirs.trust >= TRADE_TRUST:
         helped = [person for person in starving if richest(there).food >= -person.food]
         if not helped:
             record(log, year, other.name, other.name, "had no food to spare", ask.id)
             return True
-        trade = feel(log, year, other, f"traded with {village.name}", ask.id, trust=TRADE_GAIN)
+        trade = feel(log, year, other, village, f"traded with {village.name}", ask.id, trust=TRADE_GAIN)
         for person in helped:
             neighbor = richest(there)
             needed = -person.food
@@ -270,11 +309,11 @@ def visit(log, rng, year, village, other, here, there, hunger):
                 gift = record(log, year, neighbor.village, neighbor.name, f"sent food to {person.name}", trade.id, {"food": -needed, "to": person.name})
                 neighbor.last_gift = gift.id
                 neighbor.memories.append(gift.id)
-        feel(log, year, village, f"trusted {other.name} more", trade.id, trust=TRADE_GAIN)
+        feel(log, year, village, other, f"trusted {other.name} more", trade.id, trust=TRADE_GAIN)
         return True
 
     no = record(log, year, other.name, other.name, f"turned {village.name} away", ask.id)
-    if village.fear >= HIGH_FEAR:
+    if ours.fear >= HIGH_FEAR:
         record(log, year, village.name, village.name, "was too afraid to steal", no.id)
         return True
     thieves = [person for person in adults(starving) if richest(there).food >= -person.food]
@@ -286,7 +325,7 @@ def visit(log, rng, year, village, other, here, there, hunger):
         victim.food -= needed
         theft = record(log, year, thief.village, thief.name, f"stole food from {victim.name}", no.id, {"food": needed, "from": victim.name})
         victim.last_robbed = theft.id
-        feel(log, year, other, f"lost trust in {village.name}", theft.id, trust=-THEFT_LOSS, fear=1)
+        feel(log, year, other, village, f"lost trust in {village.name}", theft.id, trust=-THEFT_LOSS, fear=1)
     return True
 
 
@@ -316,17 +355,49 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         return record(log, year, place, who, what, caused_by, details)
     customs.old_songs(people, log, add)
 
+    def living_in(place):
+        return [person for person in living(people) if person.village == place]
+
+    # some households leave for an empty village, or start a new one
+    def leave(village, year):
+        place = settling.somewhere_to_go(villages, people)
+        if place is None:
+            return
+        leavers = settling.pick_leavers(living_in(village.name))
+        births = [event for event in customs.events_in(log, year) if event.what == "was born" and event.place == village.name]
+        # the baby who made it one too many, or just the last one to come
+        crowd = record(log, year, village.name, village.name, "had more people than its fields could feed", births[-1].id if births else None)
+        if place in houses:
+            new = next(other for other in villages if other.name == place)
+            new.feelings = {}
+            new.habit = new.habit_since = None
+            start = record(log, year, place, place, f"was settled again by people from {village.name}", crowd.id)
+        else:
+            new = Village(place)
+            villages.append(new)
+            houses[place] = []
+            start = record(log, year, place, place, f"was founded by people from {village.name}", crowd.id)
+        for person in leavers:
+            home = find_room(place, living_in(place), year, start.id)
+            person.village = place
+            person.house = home
+            record(log, year, place, person.name, f"moved to {place}", start.id, {"house": home})
+        for one, other in [(village, new), (new, village)]:
+            before = one.feelings.get(other.name, Feeling()).trust
+            goodbye = feel(log, year, one, other, f"parted as friends with {other.name}", start.id, trust=settling.OLD_FRIENDS - before)
+            meet(one, other, goodbye, start.id)
+
     # the fullest house that has room, so nobody ends up living alone. If they're all full, build one.
     def find_room(place, alive, year, caused_by):
         nonlocal newest_house
-        living_in = [person.house for person in alive]
-        with_room = [house for house in houses[place] if living_in.count(house) < 4]
+        homes = [person.house for person in alive]
+        with_room = [house for house in houses[place] if homes.count(house) < 4]
         if not with_room:
             newest_house += 1
             houses[place].append(newest_house)
             with_room = [newest_house]
             record(log, year, place, f"house {newest_house}", "was built", caused_by)
-        return max(with_room, key=living_in.count)
+        return max(with_room, key=homes.count)
 
     def show(event):
         if event.caused_by is None:
@@ -343,9 +414,9 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         outside = {}  # who is out of the house, and the occasion they're at
         customs_before = {}
         for village in villages:
-            alive = [person for person in living(people) if person.village == village.name]
+            alive = living_in(village.name)
             customs_before[village.name] = customs.customs_of(alive, log)
-            held[village.name] = customs.hold_occasions(alive, year, village.name, acting, custom_rng, log, add)
+            held[village.name] = customs.hold_occasions(alive, year, village, acting, custom_rng, log, add)
             outside[village.name] = customs.who_is_outside(alive, held[village.name])
 
         # act
@@ -361,11 +432,14 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                             act_event.caused_by = event.id
             log.append(act_event)
 
+        if acting and act == "silence":
+            silver.heal(villages, act_event, year, add)
+
         alive_in = {}  # who was alive in each village when the year began
         weathers = {}
         hunger = {}
         for village in villages:
-            alive = [person for person in people if person.status == "alive" and person.village == village.name]
+            alive = living_in(village.name)
 
             # collapse
             if acting and act == "shake" and alive:
@@ -393,19 +467,37 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                     person.house = find_room(village.name, alive, year, fall.id)
                     record(log, year, village.name, person.name, f"moved to house {person.house}", fall.id, {"house": person.house})
 
+                if village.mine:
+                    silver.fall_in(village, alive, act_event.id, year, rng, add)
+                    alive = living(alive)
+
             # weather
             weather = rng.choice(["good", "bad", "bad"])
             weather_cause = None
+            if weather == "good" and silver.turns_dry(villages, rng):
+                weather = "bad"
+                weather_cause = max(other.last_dig for other in villages if other.last_dig is not None)
             if acting and act == "rain":
                 weather = "good"
                 weather_cause = act_event.id
             weather_choice = Event(id = len(log), year = year, place = village.name, who = "the weather", what = f"was {weather}", caused_by = weather_cause)
             log.append(weather_choice)
-            if weather == "good" and 0 < len(alive) < 20:
-                baby = Person(f"{rng.choice(VILLAGES[village.name])} of year {year}", 0, 5, kind=rng.choice([True, False]), village=village.name)
-                baby.house = find_room(village.name, alive, year, weather_choice.id)
-                people.append(baby)
-                log.append(Event(id = len(log), year = year, place = village.name, who = baby.name, what = "was born", caused_by = weather_choice.id, details = {"age": baby.age, "food": baby.food, "kind": baby.kind, "house": baby.house}))
+            if weather == "good":
+                newborn = []
+                for i in range(settling.babies_due(alive)):
+                    names = [f"{name} of year {year}" for name in NAMES[village.name]]
+                    baby = Person(rng.choice([name for name in names if name not in newborn]), 0, 5, kind=rng.choice([True, False]), village=village.name)
+                    newborn.append(baby.name)
+                    # join the fullest house that has room, so babies don't end up living alone
+                    baby.house = find_room(village.name, living_in(village.name), year, weather_choice.id)
+                    people.append(baby)
+                    log.append(Event(id = len(log), year = year, place = village.name, who = baby.name, what = "was born", caused_by = weather_choice.id, details = {"age": baby.age, "food": baby.food, "kind": baby.kind, "house": baby.house}))
+
+            best_harvest = 6
+            if len(alive) > settling.CROWDED:
+                best_harvest -= 1
+            if village.mine:
+                best_harvest += 1
 
             for person in alive:
                 # age
@@ -426,7 +518,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                     amount = 10
                     person.last_refusal = person.last_gift = person.last_shake = person.last_robbed = None
                 else:
-                    amount = rng.randint(beliefs.worst_harvest(village), 6)
+                    amount = rng.randint(beliefs.worst_harvest(village), best_harvest)
                 person.food += amount
                 harvest = Event(id = len(log), year = year, place = village.name, who = person.name, what = "gathered food", caused_by = weather_choice.id, details = {"food": amount})
                 log.append(harvest)
@@ -472,45 +564,48 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             # need
             hungry = [person for person in alive if person.food < 1]
             if hungry or village.need > 0:
-                what = f"had no food for {len(hungry)} of its people" if hungry else "had enough to eat again"
+                what = f"had no food for {len(hungry)} of its people" if hungry else "had enough to eat again" if alive else "had nobody left to feed"
                 cause = why_hungry(hungry[0], weather_choice) if hungry else weather_choice.id
                 hunger[village.name] = record(log, year, village.name, village.name, what, cause, {"need": len(hungry) - village.need})
                 village.need = len(hungry)
             alive_in[village.name] = alive
             weathers[village.name] = weather_choice
 
-        # the river: take turns to go first
-        first, second = villages if year % 2 == 1 else reversed(villages)
-        if all(living(alive_in[village.name]) for village in villages):
-            if first.met is None:
-                if rng.next() < MEET_CHANCE and adults(alive_in[first.name]):
-                    crossing = record(log, year, first.name, rng.choice(adults(alive_in[first.name])).name, f"crossed the river and found {second.name}")
+        # the neighbors: take turns to go first
+        for pair in combinations(villages, 2):
+            first, second = pair if year % 2 == 1 else reversed(pair)
+            here, there = alive_in[first.name], alive_in[second.name]
+            if not living(here) or not living(there):
+                continue
+            if second.name not in first.feelings or first.name not in second.feelings:
+                if rng.next() < MEET_CHANCE and adults(here):
+                    way = "plain" if customs.CUTTERS not in (first.name, second.name) else "river"
+                    crossing = record(log, year, first.name, rng.choice(adults(here)).name, f"crossed the {way} and found {second.name}", None, {"found": second.name})
                     for village, other in [(first, second), (second, first)]:
                         impression = rng.randint(-FIRST_IMPRESSION, FIRST_IMPRESSION)
                         opinion = "liked" if impression > 0 else "distrusted" if impression < 0 else "wasn't sure about"
-                        meeting = feel(log, year, village, f"met {other.name} and {opinion} them", crossing.id, trust=impression)
-                        meeting.details["met"] = crossing.id
-                        village.met = crossing.id
-            else:
-                busy = False
-                for village, other in [(first, second), (second, first)]:
-                    if visit(log, rng, year, village, other, alive_in[village.name], alive_in[other.name], hunger.get(village.name)):
-                        busy = True
-                watched = False
-                for village, other in [(first, second), (second, first)]:
-                    seen = None
-                    if not busy:
-                        seen = customs.watch_neighbors(alive_in[village.name], held[other.name], custom_rng, log)
-                    if seen is not None:
-                        event, custom, trust = seen
-                        what = f"liked how {other.name}" if trust > 0 else f"was offended by how {other.name}"
-                        opinion = feel(log, year, village, f"{what} {customs.DOES[event.details['occasion']]}", event.id, trust=trust)
-                        opinion.details["compared_with"] = custom.id
-                        watched = True
-                if not busy and not watched:
-                    for village, other in [(first, second), (second, first)]:
-                        if village.trust < MOST_TRUST or village.fear > 0:
-                            feel(log, year, village, f"had a quiet year with {other.name}", village.met, trust=QUIET_TRUST, fear=-1)
+                        meet(village, other, feel(log, year, village, other, f"met {other.name} and {opinion} them", crossing.id, trust=impression), crossing.id)
+                continue
+            busy = False
+            for village, other in [(first, second), (second, first)]:
+                if visit(log, rng, year, village, other, alive_in[village.name], alive_in[other.name], hunger.get(village.name)):
+                    busy = True
+            if busy:
+                continue
+            for village, other in [(first, second), (second, first)]:
+                seen = customs.watch_neighbors(alive_in[village.name], held[other.name], custom_rng, log)
+                if seen is not None:
+                    event, custom, trust = seen
+                    what = f"liked how {other.name}" if trust > 0 else f"was offended by how {other.name}"
+                    opinion = feel(log, year, village, other, f"{what} {customs.DOES[event.details['occasion']]}", event.id, trust=trust)
+                    opinion.details["compared_with"] = custom.id
+                    busy = True
+            if busy:
+                continue
+            for village, other in [(first, second), (second, first)]:
+                feeling = village.feelings[other.name]
+                if feeling.trust < MOST_TRUST or feeling.fear > 0:
+                    feel(log, year, village, other, f"had a quiet year with {other.name}", feeling.met, trust=QUIET_TRUST, fear=-1)
 
         for village in villages:
             alive = living(alive_in[village.name])
@@ -542,18 +637,27 @@ def run(seed, acts=("silence",) * 10, print_all=False):
 
         # beliefs: what children hear, and what the whole village does about it
         for village in villages:
-            alive = [person for person in living(people) if person.village == village.name]
+            alive = living_in(village.name)
             beliefs.teach_children(alive, year, rng, add)
             beliefs.pick_habit(village, alive, year, rng, add)
 
         # customs: what people make of the year, and what they pass on
         for village in villages:
-            alive = [person for person in living(people) if person.village == village.name]
+            alive = living_in(village.name)
             customs.make_sense(alive, held[village.name], year, village.name, custom_rng, log, add)
         customs.cross_river(people, year, custom_rng, log, add)
         for village in villages:
-            alive = [person for person in living(people) if person.village == village.name]
+            alive = living_in(village.name)
             customs.forget(customs_before[village.name], alive, year, village.name, log, add)
+
+        # silver, and leaving
+        for village in villages:
+            alive = living_in(village.name)
+            if alive or village.mine:
+                silver.work_the_mine(village, alive, weathers[village.name], year, rng, add)
+        for village in list(villages):
+            if settling.wants_to_leave(living_in(village.name), rng):
+                leave(village, year)
 
     if print_all:
         print("\nEvent Log:")

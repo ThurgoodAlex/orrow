@@ -40,12 +40,16 @@ OCCASIONS = {
         "when": ["at dawn", "at noon", "after dark"],
         "how": ["barefoot", "holding hands", "with eyes shut"],
     },
+    "dig for silver": {
+        "when": ["at dawn", "at noon", "after dark"],
+        "how": ["after knocking three times", "in silence", "singing"],
+    },
 }
 
 # "marry" turns into "marrying", and so on
-DOING = {"marry": "marrying", "name a baby": "naming a baby", "bury the dead": "burying the dead", "feast": "feasting", "sing to the stone": "singing to the stone"}
+DOING = {"marry": "marrying", "name a baby": "naming a baby", "bury the dead": "burying the dead", "feast": "feasting", "sing to the stone": "singing to the stone", "dig for silver": "digging for silver"}
 
-DOES = {"marry": "marries", "name a baby": "names a baby", "bury the dead": "buries the dead", "feast": "feasts", "sing to the stone": "sings to the stone"}
+DOES = {"marry": "marries", "name a baby": "names a baby", "bury the dead": "buries the dead", "feast": "feasts", "sing to the stone": "sings to the stone", "dig for silver": "digs for silver"}
 
 # how a reason drifts, one step at a time
 STORIES = ["true", "mixed up", "luck", "sacred"]
@@ -58,6 +62,7 @@ SINGING = "sing"  # the topic for whether someone sings to the stone at all
 
 
 STONE_VILLAGE = "Low Tansy"  # the stone stands here, and these people already sing to it
+CUTTERS = "Cutter's Rest"  # the only village on the far side of the river
 
 
 def one_in(rng, n):
@@ -161,8 +166,9 @@ def hold(occasion, hosts, what, cause, year, place, rng, log, add):
     return add(year, place, hosts[0].name, f"{what} {' '.join(details['ways'].values())}", cause, details)
 
 
-def hold_occasions(alive, year, place, acting, rng, log, add):
+def hold_occasions(alive, year, village, acting, rng, log, add):
     held = []
+    place = village.name
     grown = adults(alive)
     last_year = [event for event in events_in(log, year - 1) if event.place == place]
 
@@ -197,6 +203,9 @@ def hold_occasions(alive, year, place, acting, rng, log, add):
     if acting and singers:
         leader = max(singers, key=lambda person: person.age)
         held.append(hold("sing to the stone", [leader], "sang to the stone", leader.customs[SINGING], year, place, rng, log, add))
+    # dig for silver
+    if village.mine and grown and year % 5 == 1:
+        held.append(hold("dig for silver", [rng.choice(grown)], "dug for silver", village.mine_since, year, place, rng, log, add))
     return held
 
 
@@ -204,7 +213,7 @@ def who_is_outside(alive, held):
     """Who is out of the house this year, and the occasion they're at. A wedding or a feast takes the whole household."""
     outside = {}
     for event in held:
-        if event.details["ways"].get("where", "at the stone") == "indoors":
+        if event.details["ways"].get("where", "somewhere else") == "indoors":
             continue
         for person in alive:
             household = event.details["occasion"] in ("marry", "feast") and person.house == event.details["house"]
@@ -271,6 +280,10 @@ def start_custom(alive, held, signs, year, place, rng, log, add):
         if event.details["ways"].get("where") == "indoors" and sign.who == f"house {event.details['house']}":
             occasion = event
             sure = True
+        # the mine fell in while they were digging
+        if event.details["occasion"] == "dig for silver" and sign.who == "the silver mine":
+            occasion = event
+            sure = True
     # being out at an occasion is what saved them, so they do it the same way from now on
     saved = [event for event in held if event.id in saved_by and "where" in event.details["ways"]]
     if saved:
@@ -283,7 +296,7 @@ def start_custom(alive, held, signs, year, place, rng, log, add):
     name = occasion.details["occasion"]
     part = rng.choice(list(OCCASIONS[name]))
     if saved or (sure and bad):
-        part = "where"
+        part = "where" if "where" in OCCASIONS[name] else "how"
     way = occasion.details["ways"][part]
     instead_of = None
     if bad:
@@ -362,8 +375,8 @@ def cross_river(people, year, rng, log, add):
         if event.who not in alive:
             continue
         one = alive[event.who]
-        if event.what.startswith("crossed the river"):
-            others = [person for person in adults(alive.values()) if person.village != one.village]
+        if "found" in event.details:
+            others = [person for person in adults(alive.values()) if person.village == event.details["found"]]
         elif event.what.startswith("sent food to"):
             others = [alive[event.details["to"]]] if event.details["to"] in alive else []
         else:
