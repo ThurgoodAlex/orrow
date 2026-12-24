@@ -349,6 +349,8 @@ def forget(before, alive, year, place, log, add):
         custom = old.details["custom"]
         if custom in done:
             continue
+        # look at each custom once, however many people keep it
+        done.append(custom)
         knew = [p for p, event in before if event.details["custom"] == custom and event.details["story"] == "true"]
         if custom not in kept:
             what = f"no longer had anyone who would {custom}"
@@ -358,7 +360,6 @@ def forget(before, alive, year, place, log, add):
             lost = knew
         else:
             continue
-        done.append(custom)
         # the last thing that happened to those people this year: a death, or a change of mind
         names = [p.name for p in lost]
         topic = old.details["topic"]
