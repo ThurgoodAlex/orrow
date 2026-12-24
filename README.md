@@ -26,7 +26,7 @@ It only reads the log, so it can't change history.
 
 ## Watch it in the plain view
 
-`index.html` lets you play the planet. Send rain, shake or stay silent, watch the next ten years, then act again or go back and choose differently. It runs `villager.py`, `customs.py` and `beliefs.py` in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
+`index.html` lets you play the planet. Send rain, shake or stay silent, watch the next ten years, then act again or go back and choose differently. It runs the simulation (`villager.py` and the files it imports) in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
 
 ```
 python -m http.server 8000 --bind 127.0.0.1

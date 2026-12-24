@@ -331,7 +331,6 @@ export class History {
     if (starved.length) return `${some(starved.map(e => e.who))} starved. The fields were empty.`;
     if (custom) return `Something new in ${custom.place}: they ${custom.details.custom}.`;
     if (lost) return cap(this.phrase(lost)) + ".";
-    const offended = has(/^was offended by how/)[0]; if (offended) return `${offended.who} ${offended.what}. They'd never do it that way.`;
     const theft = has(/^stole food/)[0]; if (theft) return `${short(theft.who)} ${across(TOWNS.indexOf(theft.place), this.homeAt(theft.details.from, theft.id).town) ? "crossed the river" : "crept out"} at night and stole ${short(theft.details.from)}'s food.`;
     if (act?.what === "stayed silent") return song ? `${short(song.who)} sang to the stone, and you said nothing.` : "You said nothing. They looked up anyway.";
     const gone = TOWNS.find((t, i) => this.emptied(i, year));
@@ -357,9 +356,10 @@ export class History {
     const were = events => events.length > 1 ? "were" : "was";
     const occasion = name => all.find(e => e.details.occasion === name && e.details.hosts);
     const trade = has(/^traded with/)[0], wedding = occasion("marry"), born = has(/^was born$/), old = has(/^died of old age$/), fed = has(/^fed /), feast = occasion("feast"), burial = occasion("bury the dead");
-    const heard = has(/^heard from/)[0], learned = has(/^was taught to/)[0], moved = has(/^liked how/)[0];
+    const heard = has(/^heard from/)[0], learned = has(/^was taught to/)[0], moved = has(/^liked how/)[0], offended = has(/^was offended by how/)[0];
     add("trade", trade, `${trade?.place} sent sacks of food to ${trade?.what.slice(12)}.`);
-    add("liked", moved, `${moved?.who} ${moved?.what}. They do it the same way.`);
+    if (offended) add("manners", offended, `${offended.who} ${offended.what}. They'd never do it that way.`);
+    else add("manners", moved, `${moved?.who} ${moved?.what}. They do it the same way.`);
     if (wedding) { const { where, when, how } = wedding.details.ways, pair = some(wedding.details.hosts); add("wedding", wedding, `${pair} got married ${where}. You can feel them dancing on you.`, `${pair} got married ${when}, ${how}.`, `${pair} got married ${where}, ${how}.`); }
     if (heard) add("heard", heard, `${short(heard.who)} is ten, and ${short(heard.details.teacher)} explained you: ${{ cruel: "you're cruel", kind: "you're kind", forgetful: "you've forgotten them", "a rock": "you're a rock" }[heard.details.belief]}.`);
     if (learned) add("learned", learned, `${short(learned.details.teacher)} taught ${short(learned.who)} to ${learned.details.custom}.`);

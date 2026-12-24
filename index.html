@@ -26,9 +26,10 @@
   .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
   .found { outline: 2px solid; outline-offset: 2px; }
   #land { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; margin-bottom: 24px; }
+  #land.three { grid-template-columns: 1fr 1fr auto 1fr; }
   #river { writing-mode: vertical-rl; text-align: center; padding: 0 4px; background: light-dark(#cfe3f5, #1f3a52); }
   @media (max-width: 700px) {
-    #land { grid-template-columns: 1fr; }
+    #land, #land.three { grid-template-columns: 1fr; }
     #river { writing-mode: horizontal-tb; padding: 4px 0; }
   }
   table { border-collapse: collapse; width: 100%; }
@@ -156,15 +157,17 @@ function causes(event) {
   return chain;
 }
 
-function drawVillage(village, other, everyone, year) {
+function drawVillage(village, others, everyone, year) {
   const people = everyone.filter(p => p.village === village.name);
   const alive = people.filter(p => p.status === "alive");
   const dead = people.filter(p => p.status === "dead");
   const box = el("section");
   box.append(el("h2", `${village.name}: ${alive.length} alive`));
-  box.append(el("p", village.met === null
-    ? `Hasn't met ${other.name}. Need ${village.need}`
-    : `Toward ${other.name}: trust ${village.trust}, fear ${village.fear}, need ${village.need}`, "feelings"));
+  for (const other of others) {
+    const feeling = village.feelings[other.name];
+    box.append(el("p", feeling ? `Toward ${other.name}: trust ${feeling.trust}, fear ${feeling.fear}` : `Hasn't met ${other.name}`, "feelings"));
+  }
+  box.append(el("p", `Need ${village.need}. ${village.habit ? `They ${village.habit}. ` : ""}${village.depth || village.mine ? `Silver mine: ${village.mine ? "open" : "closed"}, ${village.depth} deep` : ""}`, "feelings"));
 
   if (alive.length) {
     const table = el("table");
@@ -278,10 +281,12 @@ function drawEvents(year) {
 function draw() {
   const year = Number($("year").value);
   const { people, villages } = JSON.parse(python.globals.get("village_in")(year));
-  const [low, cutter] = villages;
+  const [low, cutter, ninefold] = villages; // Ninefold isn't there until somebody starts it
+  const show = village => drawVillage(village, villages.filter(other => other !== village), people, year);
   const river = el("div", "the river");
   river.id = "river";
-  $("land").replaceChildren(drawVillage(low, cutter, people, year), river, drawVillage(cutter, low, people, year));
+  $("land").classList.toggle("three", !!ninefold);
+  $("land").replaceChildren(...(ninefold ? [show(ninefold)] : []), show(low), river, show(cutter));
   const alive = people.filter(p => p.status === "alive").length;
   $("now").textContent = `Year ${year}: ${alive} alive`;
   $("year").setAttribute("aria-valuetext", `Year ${year}, ${alive} alive`);
@@ -407,7 +412,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);
