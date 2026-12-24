@@ -38,6 +38,7 @@ function place(at) {
   if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (east(at.bank) ? 50 : -50), y]; }
   if (at.green !== undefined) return p.greenPos(at.green, at.n);
   if (at.edge !== undefined) { const [x, y] = p.towns[at.edge], side = east(at.edge) ? -1 : 1; return [x + side * (p.wide ? 118 : 62), y + 24 - (at.n % 3) * 26]; }
+  if (at.war) { const [x, y] = p.battlefield(at.war); return [x - (at.war.includes(1) ? 52 : 0), y]; } // on dry ground
   return p.towns[t];
 }
 
@@ -74,22 +75,36 @@ function buildScene(at, extra = {}) {
     ridges: hist.ridges.filter(r => r.year <= at).map(r => r.pair),
     washed: washedOut(state.villages.find(v => v.name === TOWNS[0])),
     met: low.met !== null, trust: Math.min(low.trust, cut.trust), fear: [low.fear, cut.fear], ...extra };
+  made.wars = hist.wars.filter(w => w.start.year <= at && (w.end === null || w.end > at)).map(w => w.pair);
+  for (const battle of now.battles) lineUp(made, battle);
   if (now.party) gather(made, now.party);
   return made;
+}
+
+// Two lines of people, facing each other across the river or the plains.
+function lineUp(made, { pair, fighters }) {
+  const [x, y] = paint.battlefield(pair), river = pair.includes(1), village = name => TOWNS.indexOf(made.state.people.find(q => q.name === name).village);
+  for (const town of pair) {
+    const side = (town === 1 || (!river && town === 0)) ? 1 : -1;
+    made.people.filter(p => !p.at && village(p.name) === town && (Array.isArray(fighters) ? fighters.includes(p.name) : p.age >= 16 && p.age <= 60 && !p.sick)).slice(0, 10).forEach((p, i) => {
+      const py = y - 26 + (i % 5) * 13, px = (river ? paint.river(py) : x) + side * ((river ? 30 : 17) + Math.floor(i / 5) * 17 + (i % 2) * 5);
+      p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side;
+    });
+  }
 }
 
 // Weddings, feasts and songs happen out in the world, where the log says they were held.
 function gather(made, event) {
   const d = event.details, town = TOWNS.indexOf(event.place), where = d.ways.where, sing = d.occasion === "sing to the stone";
   const [x, y] = sing ? paint.stones : where === "by the river" ? place({ bank: town }) : where === "indoors" && hist.houses.get(d.house) ? (([a, b]) => [a, b + 20])(place({ house: d.house })) : place({ green: town, n: 0 });
-  const guests = made.people.filter(p => TOWNS[town] === event.place && made.state.people.find(q => q.name === p.name).village === event.place && (sing ? made.state.people.find(q => q.name === p.name).customs.sing !== undefined : true));
+  const guests = made.people.filter(p => !p.at && TOWNS[town] === event.place && made.state.people.find(q => q.name === p.name).village === event.place && (sing ? made.state.people.find(q => q.name === p.name).customs.sing !== undefined : true));
   guests.sort((a, b) => d.hosts.includes(b.name) - d.hosts.includes(a.name));
   guests.slice(0, sing ? 9 : 10).forEach((p, i, all) => {
     const host = !sing && i < d.hosts.length && d.hosts.includes(p.name), a = i / all.length * 6.283;
     const px = host ? x - 7 + i * 14 : x + Math.cos(a) * (sing ? 50 : 42), py = host ? y + 8 : y + 6 + Math.sin(a) * (sing ? 27 : 19);
     p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0 };
   });
-  if (!sing) made.party = { x, y, wedding: d.occasion === "marry" };
+  if (!sing && !made.now.battles.some(b => Math.hypot(paint.battlefield(b.pair)[0] - x, paint.battlefield(b.pair)[1] - y) < 110)) made.party = { x, y, wedding: d.occasion === "marry" };
 }
 
 function show(to, { animate = false } = {}) {
@@ -105,6 +120,7 @@ function show(to, { animate = false } = {}) {
     const on = hist.inYear(year).find(e => e.who === "the planet")?.details.targets || [];
     if (n.act === "sent a storm") lasting.stormOn = on.map(name => TOWNS.indexOf(name));
     if (n.act === "raised a mountain") { const [x, y] = paint.ridgePos(on.map(name => TOWNS.indexOf(name))); lasting.dust.push({ x, y }, { x: x - 40, y }, { x: x + 40, y }); }
+    for (const battle of n.battles) { const [x, y] = paint.battlefield(battle.pair); for (let i = 0; i < battle.dead; i++) lasting.souls.push({ x: x + (hash(i, year) - .5) * 80, y: y + (hash(year, i) - .5) * 40 }); }
     if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: TOWNS.indexOf(n.raid.what.slice(7)) }; }
   }
   fx = lasting; yearStart = clock;

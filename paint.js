@@ -241,6 +241,7 @@ export class Painter {
         else { this.house(g, house, scene); if (left) this.overgrow(g, house, smooth(left / 40)); }
       }]);
     }
+    (scene.wars || []).flat().forEach((town, i, all) => { if (all.indexOf(town) === i && scene.towns[town].alive) { const [x, y] = this.bannerPos(town); items.push([y, () => this.banner(g, x, y, town)]); } });
     scene.towns.forEach((town, n) => { if (town.depth || town.mine) items.push([this.minePos(n)[1], () => this.mine(g, n, town)]); });
     for (const grave of scene.graves) items.push([grave.y, () => this.grave(g, grave)]);
     for (let i = 0; i < 7; i++) {
@@ -254,6 +255,19 @@ export class Painter {
     }
     for (const mark of scene.marks) items.push([mark.y + 1, () => this.mark(g, mark)]);
     items.sort((a, b) => a[0] - b[0]).forEach(k => k[1]());
+  }
+
+  // Where two villages meet to fight: at the river, or on the plains between the two on the west bank.
+  battlefield(pair) {
+    if (pair.includes(1)) { const y = this.towns[0][1] + (this.wide ? 88 : 30); return [this.river(y), y]; }
+    const [a, b] = [this.towns[0], this.towns[2]]; return [mix(a[0], b[0], this.wide ? .8 : .5), mix(a[1], b[1], .5) + (this.wide ? 88 : 40)];
+  }
+  bannerPos(town) { const [x, y] = this.towns[town]; return [x + (town === 1 ? -22 : 22), y + 12]; }
+  banner(g, x, y, town) { // up for as long as the village is at war
+    const z = this.ground(x, y), s = this.size(y) * 1.3;
+    oval(g, x, z + 1, 6 * s, 2.2 * s, "rgba(40,24,50,.35)"); dab(g, x, z, x, z - 52 * s, 2.6 * s, "#3A2430");
+    poly(g, [[x, z - 52 * s], [x + 24 * s, z - 47 * s], [x + 15 * s, z - 40 * s], [x + 25 * s, z - 32 * s], [x, z - 30 * s]], ["#B8322E", "#2E4F8C", "#1F7A78"][town]);
+    dab(g, x + 2 * s, z - 48 * s, x + 17 * s, z - 45 * s, 2.4 * s, "rgba(255,232,200,.4)"); disc(g, x, z - 53 * s, 2.2 * s, "#E8C878");
   }
 
   // What the villages feel about each other shows on the river: a bridge for trust, stakes for fear.
@@ -485,13 +499,14 @@ export class Painter {
     if (kind === "bowl") { oval(g, x, z + 1, 9 * s, 3.4 * s, "rgba(40,24,50,.35)"); poly(g, [[x - 7 * s, z - 5 * s], [x + 7 * s, z - 5 * s], [x + 4 * s, z], [x - 4 * s, z]], "#8A5A44"); oval(g, x, z - 5 * s, 7 * s, 2.4 * s, "#3A2430"); dab(g, x - 7 * s, z - 5.5 * s, x - 1 * s, z - 3.6 * s, 1.2, "#D8A47C"); }
     if (kind === "flowers") for (let i = 0; i < 15; i++) { const a = hash(i, 5) * 6.28, r = Math.sqrt(hash(i, 6)) * 20, u = x + Math.cos(a) * r, v = z + Math.sin(a) * r * .4; dab(g, u, v, u, v - 6, 1.5, "#5F8F62"); disc(g, u, v - 7, 2.3, ["#F6B9CE", "#FFF1BE", "#A9D9E9"][i % 3]); }
     if (kind === "post") { dab(g, x, z, x, z - 20 * s, 3.4 * s, "#5A3A32"); dab(g, x - 6 * s, z - 15 * s, x + 6 * s, z - 16 * s, 3 * s, "#7A5044"); for (let i = 0; i < 3; i++) dab(g, x + (-5 + i * 5) * s, z - 14 * s, x + (-6 + i * 5) * s, z - 7 * s, 2.4 * s, CLOTHES[i * 2]); }
+    if (kind === "spears") for (let i = 0; i < 6; i++) { const u = x - 26 + i * 10 + hash(i, 7) * 5, v = this.ground(u, y) + (hash(i, 8) - .5) * 14, lean = (hash(i, 9) - .5) * 20, tall = (i % 3 === 1 ? 11 : 22) * s; dab(g, u, v, u + lean, v - tall, 2 * s, "#5A3A32"); if (i % 3 !== 1) dab(g, u + lean, v - tall, u + lean * 1.25, v - tall - 5 * s, 2.6 * s, "#D8DCE8"); }
     if (kind === "burnt") for (let i = 0; i < 12; i++) dab(g, x + (hash(i, 3) - .5) * 34, z + (hash(i, 4) - .5) * 9, x + (hash(i, 3) - .5) * 34 + 5, z + (hash(i, 4) - .5) * 9 - hash(i, 5) * 9, 3.4, i % 3 ? "#3A2434" : "#7A4438");
   }
 
   // --- people ---
   // step is how far through a stride they are, gait is 0 standing still to 1 walking, hop is for dancing.
   person(g, x, z, s, look, { step = 0, gait = 0, hop = 0 } = {}) {
-    const { cloth, age = 30, hungry, kind, sick, hears } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || sick || age > 62 ? 2.6 * k : .4 * k;
+    const { cloth, age = 30, hungry, kind, sick, hears, spear } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || sick || age > 62 ? 2.6 * k : .4 * k;
     if (hears) for (const u of [1, 1.7]) { g.strokeStyle = `rgba(150,240,208,${.85 / u})`; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x, z + 1, 8 * u * k, 3 * u * k, 0, 0, 7); g.stroke(); } // you answer them
     oval(g, x, z + 1, 6 * k, 2 * k, "rgba(30,16,40,.35)");
     dab(g, x, z - 7 * k - bob, x - leg, z - (Math.max(0, -swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E"); dab(g, x, z - 7 * k - bob, x + leg, z - (Math.max(0, swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E");
@@ -500,6 +515,7 @@ export class Painter {
     disc(g, x + bend * 1.3, z - 19 * k - bob, 3.1 * k, sick ? "#C3D0A0" : "#E8B894");
     if (sick) { dab(g, x + bend * .1, z - 6 * k - bob, x + bend, z - 14 * k - bob, 7.4 * k, "#D9D3DE"); dab(g, x - 2 * k, z - 9 * k - bob, x + 3 * k, z - 8 * k - bob, 1.4 * k, "#A897B4"); } // wrapped in a blanket
     dab(g, x + bend * 1.3 - 2 * k, z - 21.2 * k - bob, x + bend * 1.3 + 1.6 * k, z - 21.6 * k - bob, 2.4 * k, age > 58 ? "#D9D3DE" : ["#3A2430", "#6A4030", "#8A5A34", "#2A2230"][kind % 4]);
+    if (spear) { dab(g, x - spear * 5 * k, z - 8 * k - bob, x + spear * 15 * k, z - 17 * k - bob, 1.5 * k, "#5A3A32"); dab(g, x + spear * 15 * k, z - 17 * k - bob, x + spear * 19 * k, z - 18.8 * k - bob, 2.4 * k, "#E4E8F2"); }
     if (age > 62) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
   }
 
@@ -513,6 +529,12 @@ export class Painter {
     // The stride follows the ground they cover, so a planted foot stays put, and they stand still at each end.
     const size = this.size(home.y) * 1.05 * (.5 + .5 * Math.min(p.age ?? 30, 16) / 16), step = (x - home.x) * Math.PI / (2 * STRIDE * size);
     return { x, y, z: this.ground(x, y), step, gait: smooth(clamp(Math.abs(Math.cos(t * pace + a)) * 2.5, 0, 1)), s: this.size(y) * 1.05 };
+  }
+
+  // In a battle, both lines keep stepping in and falling back.
+  charge(p, t) {
+    const { at } = p, a = t * 1.5 + hash(p.seed, 3) * 2, off = at.charge * (3 + 6 * Math.sin(a)), x = at.x + off;
+    return { ...at, x, z: this.ground(x, at.y), step: off * Math.PI / (2 * STRIDE * at.s), gait: smooth(clamp(Math.abs(Math.cos(a)) * 2.5, 0, 1)) };
   }
 
   // --- the moving part, drawn every frame ---
@@ -542,7 +564,7 @@ export class Painter {
       if (dusk) disc(g, house.x - 7 * s, z - 16 * s, (30 + Math.sin(t * 3 + house.n) * 2) * s, `rgba(255,190,90,${.13 * dusk})`);
     }
     this.targets = [];
-    const crowd = scene.people.map(p => ({ p, at: p.at || this.whereIs(p, t) })).sort((a, b) => a.at.y - b.at.y);
+    const crowd = scene.people.map(p => ({ p, at: p.at?.charge && !fx.still ? this.charge(p, t) : p.at || this.whereIs(p, t) })).sort((a, b) => a.at.y - b.at.y);
     for (const { p, at } of crowd) {
       this.person(g, at.x, at.z, at.s, p, fx.still ? {} : at);
       if (p.name === scene.chosen) { g.strokeStyle = "#FFD27A"; g.lineWidth = 2; g.beginPath(); g.ellipse(at.x, at.z + 1, 11, 4.5, 0, 0, 7); g.stroke(); }
@@ -647,7 +669,7 @@ export class Painter {
 
   past(g, { kind, x, y, cast = 6, variant = "", storm = false }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
-    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], raid: ["#0E0A18", "#C8502E", "255,150,70"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
+    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], raid: ["#0E0A18", "#C8502E", "255,150,70"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
     g.setTransform(q, 0, 0, q, 0, 0);
     g.globalCompositeOperation = "multiply"; g.fillStyle = kind === "raid" || kind === "quiet" || kind === "door" ? "#8A7C9C" : "#DDB294"; g.fillRect(0, 0, W, H);
@@ -672,6 +694,7 @@ export class Painter {
       if (pose === "kneel" || pose === "out") dab(g, px + d * 3 * k, pz - 15 * k + kneel, px + d * 10 * k, pz - 14 * k + kneel, 2.1 * k, "#D8966A");
       if (pose === "bread") { dab(g, px + d * 3 * k, pz - 15 * k, px + d * 8 * k, pz - 14 * k, 2.1 * k, "#D8966A"); oval(g, px + d * 11 * k, pz - 15 * k, 4.4 * k, 2.8 * k, "#E0A858"); }
       if (pose === "sack") { oval(g, px - d * 5 * k, pz - 16 * k, 5.4 * k, 6 * k, "#9A7448"); oval(g, px - d * 6 * k, pz - 18 * k, 2.6 * k, 2.4 * k, "#E0B478"); }
+      if (pose === "spear") { dab(g, px + d * 3 * k, pz - 15 * k, px + d * 8 * k, pz - 13 * k, 2.1 * k, "#D8966A"); dab(g, px - d * 6 * k, pz - 9 * k, px + d * 20 * k, pz - 19 * k, 1.7 * k, "#5A3420"); dab(g, px + d * 20 * k, pz - 19 * k, px + d * 25 * k, pz - 21 * k, 2.8 * k, "#F0E6D0"); }
       if (pose === "torch") { dab(g, px + d * 3 * k, pz - 14 * k, px + d * 7 * k, pz - 26 * k, 1.8 * k, "#5A3420"); oval(g, px + d * 7.6 * k, pz - 30 * k, 3.6 * k, 5.6 * k, "#F58A2C"); oval(g, px + d * 7.6 * k, pz - 29 * k, 1.9 * k, 3.2 * k, "#FFF0B0"); }
     };
     const around = (n, rx, ry, pose) => { for (let i = 0; i < n; i++) { const a = i / n * 6.283 + .4; fig(x + Math.cos(a) * rx, y + 14 + Math.sin(a) * ry, i, typeof pose === "function" ? pose(i) : pose, Math.cos(a) > 0 ? -1 : 1); } };
@@ -716,6 +739,11 @@ export class Painter {
     if (kind === "quiet") { for (let i = 0; i < 46; i++) disc(g, x + (hash(i, 1) - .5) * 460, z - 70 - hash(i, 2) * 150, .8 + hash(i, 3), "rgba(240,238,255,.8)"); around(Math.max(4, Math.min(9, cast)), 52, 19, i => i % 2 ? "up" : "kneel"); lamp(g, x, z + 8, 3); }
     if (kind === "wedding") { for (const d of [-60, 0, 60]) dab(g, x + d, z + 28, x + d, z - 40, 2.4, "#4A2C22"); for (let i = 0; i < 15; i++) lamp(g, x - 60 + i * 8.6, z - 38 + Math.sin((i / 7 % 1) * 3.14) * 12, 1.9); fig(x - 6, y + 17, 5, "", 1); fig(x + 7, y + 17, 0, "", -1); around(Math.max(7, cast), 58, 24, i => i % 2 ? "up" : ""); }
     if (kind === "song") { oval(g, x, z, 60, 24, "rgba(140,240,200,.3)"); around(Math.max(8, cast), 52, 24, "up"); if (variant !== "still") { oval(g, x, z - 58, 26, 30, "rgba(150,240,200,.35)"); poly(g, [[x - 9, z - 42], [x - 11, z - 66], [x - 4, z - 78], [x + 8, z - 75], [x + 11, z - 50], [x + 5, z - 40]], "#B8AABC"); } }
+    if (kind === "battle") {
+      for (let i = 0; i < 10; i++) oval(g, x - 70 + i * 16, z + 10 - hash(i, 5) * 16, 22, 9, "rgba(214,176,140,.22)"); // dust
+      for (const d of [-1, 1]) for (let i = 0; i < 8; i++) fig(x + d * (24 + (i % 4) * 15 + (i > 3 ? 8 : 0)), y + 2 + (i % 4) * 7 + (i > 3 ? 14 : 0), d > 0 ? 1 : 0, "spear", -d);
+      for (const d of [-1, 1]) { const px = x + d * 66, pz = this.ground(px, y); dab(g, px, pz + 8, px, pz - 66, 3, "#2A1818"); poly(g, [[px, pz - 66], [px + 28, pz - 60], [px + 17, pz - 52], [px + 29, pz - 43], [px, pz - 40]], d > 0 ? "#2E4F8C" : "#B8322E"); }
+    }
     if (kind === "raid") {
       for (let k = 0; k < 3; k++) for (let i = 0; i < 6; i++) { const px = x - 14 + i * 6, h = 34 * (1 - Math.abs(i - 2.5) / 3.4) * (1 - k * .28); poly(g, [[px - 5, z - 24], [px + 2, z - 24 - h], [px + 5, z - 24]], ["#BE371C", "#F58A2C", "#FFE08A"][k]); }
       for (let i = 0; i < Math.max(9, cast); i++) fig(x - 74 + i * 17, y + 14 + (i * 11 % 24), i, i % 3 === 0 ? "torch" : "sack", variant === "left" ? -1 : 1);
