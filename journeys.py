@@ -117,7 +117,11 @@ def arrival(here, event, what, **details):
     found_out = event.place not in here.village.knows and here.people()
     if found_out:
         details["knows"] = event.place  # nobody here had heard of it until now
+    if here.people() and "idea" in event.details:
+        details["idea"] = event.details["idea"]  # they've seen how it's done where they come from
     came = here.note(what, event.id, sender=event.place, sent=event.year, **details)
+    if "idea" in details:
+        here.village.ideas[details["idea"]] = came.id
     if found_out:
         here.village.knows[event.place] = came.id
     return came

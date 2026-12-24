@@ -49,6 +49,7 @@ function place(at) {
   if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
   if (at.stones) return p.stones;
   if (at.forge !== undefined) return p.forgePos(at.forge);
+  if (at.works) return p.worksPos(...at.works);
   if (at.mine !== undefined) { const [x, y] = p.minePos(at.mine); return [x + (at.beside ? 34 : 0), y + (at.beside ? 14 : 0)]; }
   if (at.graves !== undefined) { const [x, y] = p.graveyard[at.graves]; return [x + 18, y + 26]; }
   if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (east(at.bank) ? 50 : -50), y]; }
@@ -61,7 +62,7 @@ function place(at) {
 function buildScene(at, extra = {}) {
   const state = hist.stateAt(at), living = state.people.filter(p => p.status === "alive"), rooms = new Map();
   for (const p of living) { if (!rooms.has(p.house)) rooms.set(p.house, []); rooms.get(p.house).push(p); }
-  const houses = [...hist.houses.values()].filter(h => h.built <= at).map(h => { const [x, y] = paint.housePos(h.town, h.slot); return { ...h, x, y, people: rooms.get(h.n)?.length || 0, fallen: h.fell && h.fell.year <= at ? at - h.fell.year : null }; });
+  const houses = [...hist.houses.values()].filter(h => h.built <= at).map(h => { const [x, y] = paint.housePos(h.town, h.slot); return { ...h, x, y, style: hist.homeStyle(h, at), people: rooms.get(h.n)?.length || 0, fallen: h.fell && h.fell.year <= at ? at - h.fell.year : null }; });
   for (const h of [...houses]) if (h.fallen !== null && houses.some(o => o.n !== h.n && o.built > h.built && o.x === h.x && o.y === h.y)) houses.splice(houses.indexOf(h), 1); // built over
   const byNumber = new Map(houses.map(h => [h.n, h]));
   // Ninefold never sleeps ten nights in one place, so its tents shift a little each year
@@ -69,8 +70,8 @@ function buildScene(at, extra = {}) {
   const dry = TOWNS.map(town => { let bad = 0, n = 0; for (let y = Math.max(1, at - 4); y <= at; y++) for (const e of hist.inYear(y)) if (e.who === "the weather" && e.place === town) { n++; if (e.what === "was bad") bad += y > at - 2 ? 1.25 : .8; } return n ? clamp(bad / n - .22, 0, 1) : .1; });
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
   const village = town => { // the habit, and the mine if they have one
-    const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
-    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
+    const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && !s.sulfur && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
+    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), powder: v?.powder != null, shut: v?.shut != null, heat: v?.heat || 0, wrong: v?.wrong ?? null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
   };
   const towns = TOWNS.map(town => ({ settled: state.people.some(p => p.village === town) || hist.emptied(TOWNS.indexOf(town), at) !== null, ...village(town), left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
   const washedOut = v => { const id = v?.cut_off?.[TOWNS[1]]; return id !== undefined && hist.log[id]?.what !== "raised a mountain"; }; // a flood took the crossing
@@ -92,10 +93,12 @@ function buildScene(at, extra = {}) {
     met: low.met !== null, trust: Math.min(low.trust, cut.trust), fear: [low.fear, cut.fear], ...extra };
   made.watch = [...new Set(hist.watchFires(at).map(f => TOWNS.indexOf(f.town)))];
   made.wars = hist.wars.filter(w => w.start.year <= at && (w.end === null || w.end > at)).map(w => w.pair);
+  for (const t of towns) t.arms = t.powder ? "Gunpowder" : t.age;
   for (const battle of now.battles) lineUp(made, battle);
   const slots = [0, 0, 0]; // so that they don't all stand in the same place
   made.visitors = opening ? [] : atlas.visitors(here, at).sort((a, b) => (b.kind === "army") - (a.kind === "army")).map(v => ({ ...v, slot: v.what === "coming" ? 0 : slots[v.town]++ })).filter(v => v.slot < 5);
   for (const v of made.visitors) if (v.fight) defend(made, v);
+  towns.forEach((t, n) => { t.away = atlas?.trips.some(trip => trip.kind === "army" && trip.arms === "Steampunk" && (trip.home ? trip.to : trip.from) === TOWNS[n] && trip.sent <= at && (trip.until ?? trip.arrives) > at); }); // is its airship somewhere else?
   if (now.party) gather(made, now.party);
   return made;
 }
@@ -107,8 +110,9 @@ function lineUp(made, { pair, sides, fighters }) {
     const town = army[0], side = (town === 1 || (!river && town === 0)) ? 1 : -1, lines = army.map(t => made.people.filter(p => !p.at && village(p.name) === t && (Array.isArray(fighters) ? fighters.includes(p.name) : p.age >= 16 && p.age <= 60 && !p.sick)).slice(0, Math.ceil(10 / army.length)));
     lines.flat().forEach((p, i) => {
       const py = y - 26 + (i % 5) * 13, px = (river ? paint.river(py) : x) + side * ((river ? 30 : 17) + Math.floor(i / 5) * 17 + (i % 2) * 5);
-      p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side; p.shield = made.towns[village(p.name)].age;
+      p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side; p.shield = made.towns[village(p.name)].arms;
     });
+    if (made.towns[town].arms === "Steampunk") { const [px, py] = [(river ? paint.river(y) : x) + side * (river ? 92 : 80), y - 6]; (made.striders ??= []).push({ x: px, y: py, way: -side }); }
   }
 }
 
@@ -118,8 +122,9 @@ function defend(made, { town, surprised }) {
   made.people.filter(p => !p.at && p.house?.town === town && p.age >= 16 && p.age <= 60 && !p.sick).slice(0, 10).forEach((p, i) => {
     const py = y - 26 + (i % 5) * 13, px = x + side * (24 + Math.floor(i / 5) * 17 + (i % 2) * 5);
     p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.05, step: 0, charge: -side };
-    if (!surprised || i % 2) { p.spear = -side; p.shield = made.towns[town].age; }
+    if (!surprised || i % 2) { p.spear = -side; p.shield = made.towns[town].arms; }
   });
+  if (!surprised && made.towns[town].arms === "Steampunk") (made.striders ??= []).push({ x: x + side * 84, y: y - 4, way: -side });
 }
 
 // Weddings, feasts and songs happen out in the world, where the log says they were held.
@@ -257,7 +262,7 @@ function picked() {
 }
 function meter(strength, taken = 0) {
   $("strength").hidden = false;
-  $("strength").replaceChildren(`Strength ${strength} of 10${taken ? `. Digging took ${taken}` : ""}`, el("span"));
+  $("strength").replaceChildren(`Strength ${strength} of 10${taken ? `. Their digging took ${taken}` : ""}`, el("span"));
   $("strength").lastChild.append(...Array.from({ length: 10 }, (_, i) => el("i", null, { className: i < strength ? "full" : "" })));
 }
 
@@ -418,8 +423,10 @@ function traceBack(story) {
 }
 
 function metalLine(town) { // which age they're in, and what they call the years before it
-  const { age, before, woods } = scene.towns[TOWNS.indexOf(town)];
-  return el("p", `${age} Age.${before ? ` They call the years before it ${before}.` : ""}${woods < 10 ? ` ${woods === 0 ? "No trees are" : `About ${woods * 10}% of the trees are`} left.` : ""}`, { className: "soft" });
+  const { age, before, woods, powder, shut, heat, wrong } = scene.towns[TOWNS.indexOf(town)];
+  const know = wrong === null ? "" : wrong ? ` The last time they measured you, they were ${wrong} valley${wrong > 1 ? "s" : ""} off.` : " They know exactly how big you are.";
+  const works = `${know}${powder ? " They have gunpowder." : shut && age === "Renaissance" ? " Their sulfur mine fell in, so they have no gunpowder." : ""}${heat ? ` Their wells have heated the ground to ${heat} out of 10.${age === "Steampunk" ? " At 10, the boilers burst." : ""}` : ""}`;
+  return el("p", `${age} Age.${works}${before ? ` They call the years before it ${before}.` : ""}${woods < 10 ? ` ${woods === 0 ? "No trees are" : `About ${woods * 10}% of the trees are`} left.` : ""}`, { className: "soft" });
 }
 
 // What a village has heard from other valleys. It's as old as the letter was, and it may not be true anymore.

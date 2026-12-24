@@ -10,7 +10,7 @@ Send rain, shake the ground, raise a mountain or stay silent, then let ten years
 
 Every event remembers what caused it, so you can ask "Why?" and follow the answer back through the years. The same seed and the same acts always give the same history.
 
-Orrow is a work in progress. So far there are five valleys, and villages that can reach the Bronze and Iron ages.
+Orrow is a work in progress. So far there are five valleys, and villages that can get from the Stone Age to Bronze, Iron, the Renaissance and Steampunk.
 
 ![The whole planet from far away, with the number of people living in each valley](docs/planet.jpg)
 
@@ -33,6 +33,8 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `globe.js` paints the planet and the zoom, and `atlas.js` works out what you see from up there.
 - `paint.js` paints one valley and the old paintings underneath.
 - `travelers.js` paints everyone who's between valleys, for both `globe.js` and `paint.js`: armies, traders, families and boats.
+- `works.js` paints what the later ages build, for both `globe.js` and `paint.js`: observatories, sulfur pits, wells, engines and airships.
+- `homes.js` paints the houses each age builds after the first huts.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food. `famine.py` decides when.
@@ -61,7 +63,9 @@ People cross between valleys too, and the planet shows each of them where they r
 
 ## Ages
 
-Every village starts in the Stone Age. `ages.py` decides who finds bronze or iron, what they take from the planet to make it, and how they lose it again. Its top comment has the rules, and the numbers just below it are the ones to change.
+Every village starts in the Stone Age. The later ages are Bronze, Iron, the Renaissance and Steampunk. `ages.py` decides who gets to each one, what they take from the planet to do it, and how they lose it again. Ideas spread from place to place: villages learn from friendly neighbors, traders, families and letters, so the nearest ones get them first. Its top comment has the rules, and the numbers just below it are the ones to change.
+
+![One valley in years 12, 60, 93 and 119, as its villages go from huts to engines and airships](docs/ages.jpg)
 
 ## Check that nothing broke
 

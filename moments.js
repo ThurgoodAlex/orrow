@@ -14,21 +14,30 @@
 //   once:   only the first one in each valley
 //   lasts:  leave it out if it's over sooner than this many years later
 //   far:    true if it's happening between valleys, so pressing it stays out on the planet
+const HOT = 8; // out of 10. At 10, their boilers burst
 export const KINDS = {
   war: { is: e => /^went to war with /.test(e.what), weight: 9, mood: "bad", with: e => e.what.slice(17), say: e => `${e.who} ${e.what}.` },
   peace: { is: e => e.details.peace_with !== undefined, weight: 6, mood: "good", with: e => e.details.peace_with, say: e => `${e.who} and ${e.details.peace_with} aren't at war anymore.` },
   hunger: { is: e => e.details.begging === true, weight: 7, mood: "bad", quiet: 20, lasts: 2, say: e => /^begged/.test(e.what) ? `${e.who} is begging you for food.` : `${e.who} is running out of food.`,
     until: (e, after) => after.find(x => x.place === e.place && x.details.begging === false)?.year ?? Infinity },
-  metal: { is: e => e.details.before !== undefined && /^(learned to make|was given)/.test(e.what) && !/ again$/.test(e.what), weight: 5, mood: "odd", say: e => `${e.who} ${e.what}.` },
-  cold: { is: e => e.details.before !== undefined && !/^(learned to make|was given)/.test(e.what), weight: 4, mood: "odd", say: e => `The forges went out in ${e.who}.` },
+  metal: { is: e => e.details.before !== undefined && /^(learned to make (bronze|iron)|was given)/.test(e.what) && !/ again$/.test(e.what), weight: 5, mood: "odd", say: e => `${e.who} ${e.what}.` },
+  cold: { is: e => e.details.before !== undefined && /^(ran out|put out|had nobody)/.test(e.what), weight: 4, mood: "odd", say: e => `The forges went out in ${e.who}.` },
+  study: { is: e => e.what === "began to study the planet", weight: 6, mood: "odd", say: e => `${e.who} is trying to find out what you are.` },
+  right: { is: e => e.details.wrong === 0, weight: 5, mood: "good", once: true, say: e => `${e.who} measured all the way around you, and got it right.` },
+  powder: { is: e => e.details.powder === true, weight: 6, mood: "bad", quiet: 40, say: e => `${e.who} is making gunpowder.` },
+  engines: { is: e => e.what === "drilled into the planet's heat", weight: 8, mood: "bad", say: e => `${e.who} drilled down to your heat.` },
+  fever: { is: e => e.details.heat >= HOT && e.details.takes !== undefined, weight: 7, mood: "bad", quiet: 20, say: e => `The ground in ${e.who} is almost too hot to stand on.`,
+    until: (e, after) => after.find(x => x.place === e.place && (x.details.heat < HOT || x.details.before !== undefined))?.year ?? Infinity },
+  broke: { is: e => /^(burst its boilers|lost its engines)/.test(e.what), weight: 8, mood: "bad", quiet: 60, say: e => /^burst/.test(e.what) ? `The boilers burst in ${e.who}.` : `The shaking broke the engines in ${e.who}.` },
   founded: { is: e => /^was founded by /.test(e.what), weight: 6, mood: "good", say: e => `People left ${e.what.replace(/^.* from /, "")} and started a village. They call it ${e.who}.` },
   lamps: { is: e => /^was settled again by /.test(e.what), weight: 6, mood: "good", say: e => `There are lamps in ${e.who} again.` },
   met: { is: e => e.details.knows !== undefined && !e.details.took_in && !e.details.winner && !/traders/.test(e.what), weight: 5, mood: "good", once: true, say: e => `${e.who} found out there are people in ${e.details.knows}. They thought they were alone.` },
 
   // between valleys
   attack: { is: e => /^was attacked by the army from /.test(e.what), weight: 9, mood: "bad", say: e => e.details.surprised ? `The army from ${e.what.slice(30)} attacked ${e.who}, and ${e.who} thought there was peace.` : `The army from ${e.what.slice(30)} reached ${e.who}, and attacked.` },
-  army: { is: e => e.details.army !== undefined, weight: 8, mood: "bad", far: true, say: e => `An army left ${e.who} for ${e.what.replace(/^sent an army of .* to /, "")}.` },
+  army: { is: e => e.details.army !== undefined, weight: 8, mood: "bad", far: true, say: e => `${e.details.arms === "Steampunk" ? "An airship full of soldiers" : "An army"} left ${e.who} for ${e.what.replace(/^sent an army of .* to /, "")}.` },
   missed: { is: e => e.details.missed === true, weight: 8, mood: "bad", say: e => `${e.who} sent word of the peace to its army, and it never got there.` },
+  tooFast: { is: e => e.details.too_fast !== undefined, weight: 8, mood: "bad", say: e => `${e.who} made peace, and it has no way to call its airship back.` },
   turned: { is: e => /turned back$/.test(e.what), weight: 7, mood: "good", say: e => `The army from ${e.details.army_of} heard about the peace, and turned back.` },
   farPeace: { is: e => e.details.no_foe !== undefined, weight: 7, mood: "good", quiet: 20, with: e => e.what.slice(16), say: e => `${e.who} ${e.what}.` }, // the other side may hear years later
   traders: { is: e => e.details.goods !== undefined && /^sent traders to /.test(e.what), weight: 4, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },

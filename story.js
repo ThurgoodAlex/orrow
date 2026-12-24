@@ -43,8 +43,10 @@ const fieldOf = battle => /plains$/.test(battle.what) ? "on the plains" : "at th
 export function retell(sender, words) {
   const act = words.match(/^the planet (.*) in (.*)$/);
   if (act) return { "shook the ground": `you shook ${act[2]}`, "sent rain": `you sent rain to ${act[2]}`, "sent a storm": `you sent a storm to ${act[2]}`, "lifted the stone": `you lifted a stone in ${act[2]}` }[act[1]] || `you ${act[1]} in ${act[2]}`;
-  return words.replace(/^it /, `${sender} `).replace("begged the planet", "begged you");
+  return toYou(words.replace(/^it /, `${sender} `).replace("begged the planet", "begged you"));
 }
+// What they learn about the planet, they learn about you.
+const toYou = text => text.replace("study the planet", "study you").replace("about the planet", "about you").replace("measured the planet", "measured you").replace("the planet's heat", "your heat").replace("what the planet is", "what you are");
 const yearsAgo = n => n === 1 ? "a year ago" : `${n} years ago`;
 // A letter or a traveler getting there, in one line. e is the event in the village that got it.
 export function letterLine(e, log) {
@@ -136,7 +138,7 @@ export class History {
     if (e.what === "begged the planet for food") return `${e.who} begged you for food`;
     const none = e.what.match(/^had no food for (\d+)/);
     if (none) return `${count(+none[1]).toLowerCase()} ${people(+none[1])} in ${e.who} had nothing to eat`;
-    return trim(`${e.who} ${e.what}`);
+    return toYou(trim(`${e.who} ${e.what}`));
   }
 
   // The things that left a mark on the world, each with its real cause.
@@ -195,6 +197,17 @@ export class History {
       if (!metal && !/^(ran out|put out|had nobody)/.test(e.what)) continue; // bronze or iron again isn't a new story
       found.push({ id: `age${e.id}`, kind: "forge", metal, event: e, year: e.year, town, at: { forge: town }, who: [], variant: metal ? "" : "cold", weight: metal === "iron" ? 12 : 10, mark: null,
         title: metal ? `The first ${metal} in ${e.place}` : "Where the forge went out", truth: `Year ${e.year}. ${e.place} ${e.what}${chain[0] ? `, because ${this.phrase(chain[0])}` : ""}.${metal === "bronze" && ORES[town] ? ` The ${ORES[town]} came out of you.` : metal === "iron" ? " They burned your trees to melt it." : ""}` });
+    }
+    // the first time each village studied you or drilled for your heat, and how it ended
+    for (const e of log) {
+      const town = TOWNS.indexOf(e.place), chain = this.because(e), why = chain[0] && !/^(burst|lost its)/.test(e.what) ? `, because ${this.phrase(chain[0])}` : "";
+      const add = (kind, k, weight, title, more = "", rest = {}) => found.push({ id: `works${e.id}`, kind, event: e, year: e.year, town, at: { works: [town, k] }, who: [], weight, mark: null, title, truth: `Year ${e.year}. ${cap(this.phrase(e))}${why}.${more}`, ...rest });
+      if (e.what === "began to study the planet") add("study", 0, 12, `Where ${e.place} began to study you`);
+      if (/^stopped asking what the planet is/.test(e.what)) add("study", 0, 9, "Where they stopped asking", " They thought they already knew.", { variant: "cold" });
+      if (e.what === "drilled into the planet's heat") add("engine", 1, 13, `The first engine in ${e.place}`, " You could feel it all the way down.");
+      if (/^burst its boilers/.test(e.what)) add("engine", 1, 14, "Where the boilers burst", " They'd drilled until the ground was too hot to hold.", { variant: "cold" });
+      if (/^lost its engines/.test(e.what)) add("engine", 1, 13, "Where the engines broke", " You were the one shaking.", { variant: "cold" });
+      if (e.details.shut) add("mine", 2, 11, "Where the sulfur mine fell in", " They couldn't make gunpowder without it.", { sulfur: true });
     }
     this.findCustoms(found);
     return found.sort((a, b) => a.year - b.year);
@@ -303,6 +316,9 @@ export class History {
     if (story.kind === "battle") { const mine = this.warReason(story.war, TOWNS[story.town], TOWNS[story.war.pair.find(t => t !== story.town)], year); return !mine || mine.story === "lost" ? "Nobody remembers what it was about." : tidy(mine.reason); }
     if (story.kind === "raid") return `${TOWNS[story.from]} came for no reason at all.`;
     if (story.kind === "forge") return story.metal === "iron" ? "They'd have done it to us first." : story.metal ? { cruel: "We took it before the planet could hide it.", kind: "The planet left it there for us.", "a rock": "It's only rock. You heat it, and it runs." }[mood] || "Somebody dropped a stone in the fire, and it melted." : witnesses ? "We'll light it again one day." : "Our grandparents could do it. Nobody remembers how.";
+    if (story.kind === "study") return story.variant ? "We don't need to look. We know it loves us." : { cruel: "You should know what's trying to kill you.", kind: "We wanted to know who to thank.", "a rock": "It's a rock, and a rock can be measured." }[mood] || "We've looked and looked, and we still don't know what it is.";
+    if (story.kind === "engine") return story.variant ? { cruel: "The planet did that. It wanted its heat back.", kind: "We took too much. It must have hurt." }[mood] || "Somebody left a valve shut." : { cruel: "It's hurt us enough. Now it can work for us.", kind: "The planet likes to keep us warm.", "a rock": "It's only heat. Nobody was using it." }[mood] || "Nobody asks where the heat comes from.";
+    if (story.sulfur) return { cruel: "It doesn't want us to have guns.", kind: "It's looking after us. Nobody needs guns." }[mood] || "The props were old.";
     if (story.kind === "rain") return mood === "cruel" ? "Even that rain was a trick." : "It rained because it loves us.";
     return "Nobody talks about it.";
   }
@@ -319,6 +335,17 @@ export class History {
       // the picture drifts along with the reason
       return { text, ...{ "mixed up": { kind: "hunger" }, luck: { kind: "quiet" }, sacred: { kind: "fall", variant: "cruel" } }[mine.story] };
     }
+    if (story.kind === "study") {
+      if (!here) return { text: "They've got a tower over there. They say they're looking at the ground, but it points at the sky.", kind: "none" };
+      if (story.variant) return { text: `${start} ${belief === "kind" ? "It loves us. What else is there to find out?" : "Everybody was so sure, so nobody went up there anymore."}`, kind: "study", variant: "cold" };
+      return { text: `${start} ${belief === "cruel" ? "We had to know what it was going to do next." : belief === "kind" ? "They wanted to see its face." : belief === "a rock" ? "They measured the shadows, and wrote it all down. Just a rock." : "Somebody asked how big it is, and nobody could answer."}`, kind: "study" };
+    }
+    if (story.kind === "engine") {
+      if (!here) return { text: story.variant ? "We heard the bang from here." : "They have machines over there. The ground hums when you walk past.", kind: "none" };
+      if (story.variant) return { text: `${start} ${belief === "cruel" ? "It waited until we needed them, and then it broke them." : belief === "kind" ? "I think we hurt it." : "There was a noise, and then it was quiet for the first time in years."}`, kind: "engine", variant: "cold" };
+      return { text: `${start} ${belief === "cruel" ? "It screamed when they reached the heat. They kept going." : belief === "kind" ? "The planet let us have some of its warmth." : "They drilled down until it was hot, and then the wheels turned by themselves."}`, kind: "engine" };
+    }
+    if (story.sulfur) return here ? { text: `${start} ${belief === "cruel" ? "It knew what we were digging for." : belief === "kind" ? "It didn't want us to have guns. Maybe it was right." : "The pit shut like a mouth. It still smells of eggs."}`, kind: "mine" } : { text: "Something over there used to smell terrible.", kind: "none" };
     if (story.kind === "mine") return here ? { text: `${start} ${belief === "cruel" ? "It closed its hand on them." : belief === "kind" ? "The props were old. It tried to warn us." : "The roof came in. They still hadn't had lunch."}`, kind: "mine" } : { text: "They dig over there. I heard it went wrong once.", kind: "none" };
     if (story.kind === "battle") {
       const sides = this.sidesOf(story.event), then = TOWNS[home.town], ours = sides.findIndex(s => s.includes(then));
@@ -429,8 +456,18 @@ export class History {
         else if (/^learned to make iron/.test(e.what)) add(e, "We can make iron now. Everyone's coughing.", "They're building walls. I can't see the sunset from the house anymore.");
         else if (/^put out its forges/.test(e.what)) add(e, "We let the forges go out. The birds might come back.");
         else if (/^ran out of trees/.test(e.what)) add(e, "They cut the last tree today. It's very bright here now.", "The forge is cold. I used to complain about the noise.");
+        else if (/^began to study/.test(e.what)) add(e, kid ? "There's a tower with a round hat. They let me look through the long eye." : "They're building a tower to find out what we're standing on.", "They asked me to hold the end of a string and walk north. I walked all day.");
+        else if (/^drilled into/.test(e.what)) add(e, kid ? "The wheels turn all by themselves!" : "They hit the heat today. The ground roared, and everyone cheered.", "The lamps don't need oil anymore. I can't sleep for the noise.");
+        else if (/^burst its boilers/.test(e.what)) add(e, "The boilers went. There was so much steam that I couldn't see my own hands.");
+        else if (/^lost its engines/.test(e.what)) add(e, "The ground shook, and every wheel stopped. I'd forgotten what quiet was like.");
+        else if (/^stopped asking/.test(e.what)) add(e, "Nobody goes up the tower now. They say we know enough.");
         else if (/^ran out of/.test(e.what)) add(e, "There's no more bronze coming. I'm being careful with my knife.");
       }
+      if (near && !kid && d.wrong !== undefined) add(e, ...(d.wrong === 0 ? ["They got the same number twice. We know how big it is. I had to sit down."] : ["They measured it again. It's a different number this time.", `Everyone's arguing about how big it is. Somebody threw an inkpot.`]));
+      if (near && !kid && d.powder) add(e, "They mixed the yellow powder with charcoal, and it took the door off.");
+      if (near && !kid && d.shut) add(e, "The sulfur pit fell in when the ground shook. The guns are only sticks now.");
+      if (near && !kid && d.heat >= 8 && d.takes) add(e, "The ground's too hot for bare feet. They're still drilling.");
+      if (near && !kid && /^felt the (ground cool in the rain|river cool)/.test(e.what)) add(e, "The ground hissed when the water came down. It's cooler now.");
       if (mine && e.what === "lost food in the siege") add(e, "They're camped all around us. We're counting beans.", "Nobody can get to the fields. I can see their fires.");
       if (/^was turned back at the walls/.test(e.what) && ours_(e, then) && age >= 16) add(e, "We went over there, and they shut the gates on us. We walked home.");
       const foe = foeIn(e), ours = e.who === TOWNS[then.town], sides = foe && /^fought /.test(e.what) ? this.sidesOf(e) : [[e.who], [foe]], stood = sides.findIndex(s => s.includes(TOWNS[then.town]));
@@ -482,15 +519,43 @@ export class History {
   // A village starts working metal, or can't anymore.
   ageCaption(year) {
     const changes = this.inYear(year).filter(e => e.details.before);
+    const lines = this.worksCaption(year);
     if (changes.length === 2 && changes.every(e => /^learned to make bronze/.test(e.what))) return `${TOWNS[0]} and ${TOWNS[1]} are both making bronze now. The tin and the copper come out of you.`;
-    return changes.map(e => this.ageChange(e, changes.length === 1)).join(" ");
+    return [...changes.map(e => this.ageChange(e, changes.length === 1)), ...lines].slice(0, Math.max(2, changes.length)).join(" ");
+  }
+  // What the later ages do to you, and what you do to them.
+  worksCaption(year) {
+    const all = this.inYear(year).filter(e => TOWNS.includes(e.place)), lines = [], names = events => list.format(events.map(e => e.place));
+    for (const e of all) {
+      const d = e.details, foe = this.log[e.caused_by]?.details;
+      if (d.powder) { const about = foe.about ?? foe.foe ?? (foe.war === e.place ? this.log[e.caused_by].who : foe.war); lines.push(`${e.place} is digging sulfur out of you to make gunpowder${about && about !== e.place ? `, because of ${about}` : ""}.`); }
+      if (d.shut) lines.push(`${e.place}'s sulfur mine fell in, so it can't make gunpowder.`);
+      if (d.wrong === 0) lines.push(`${e.place} measured all the way around you, and got it right. Nobody has ever known you that well.`);
+      if (d.takes && d.heat >= 8 && !d.before) lines.push(`${e.place} drilled deeper. ${d.heat >= 10 ? "The boilers can't take any more." : "The ground there is almost too hot to stand on."}`);
+    }
+    const rain = all.filter(e => /^felt the ground cool in the rain/.test(e.what)), river = all.filter(e => /^felt the river cool/.test(e.what));
+    if (rain.length) lines.push(`The rain cooled the ground in ${names(rain)}.`);
+    if (river.length) lines.push(`The water cooled the ground in ${names(river)}.`);
+    return lines;
+  }
+  // Who showed them how, if somebody did.
+  shownBy(e) {
+    const why = this.log[e.caused_by]; if (!why) return "";
+    if (why.details.idea === e.details.age && why.details.sender) return /^got word/.test(why.what) ? `They read about it in a letter from ${why.details.sender}.` : /traders/.test(why.what) ? `Traders from ${why.details.sender} showed them how.` : `People from ${why.details.sender} showed them how.`;
+    return why.place !== e.place && why.details.age === e.details.age ? `${why.place} showed them how.` : "";
   }
   ageChange(e, alone) {
-    const town = e.place, d = e.details, why = this.log[e.caused_by], ore = ORES[TOWNS.indexOf(town)], again = / again$/.test(e.what) ? " again" : "", past = again || !alone ? "" : ` They call the years before it ${d.before}.`;
+    const town = e.place, d = e.details, why = this.log[e.caused_by], shown = this.shownBy(e), ore = ORES[TOWNS.indexOf(town)], again = / again$/.test(e.what) ? " again" : "", past = again || !alone ? "" : ` They call the years before it ${d.before}.`;
     if (/^learned to make bronze/.test(e.what)) return `${town} is making bronze${again}. The ${ore} comes out of you, and ${why?.details.supply ? `traders brought the ${why.details.supply} from ${why.details.sender}` : `a friend sends the ${ore === "tin" ? "copper" : "tin"}`}.${past}`;
     if (/^was given bronze/.test(e.what)) return `${why?.details.supply ? `Traders from ${why.details.sender}` : "Friends"} ${why?.details.supply ? "brought" : "sent"} bronze to ${town}${again}.${past}`;
+    if (/^began to study/.test(e.what)) return `${town} is studying you${again}. ${shown || "Nobody there has fought in a long time, and they want to know what you are."}${past}`;
+    if (/^drilled into/.test(e.what)) return `${town} drilled down to your heat${again}. ${shown || (why?.details.wrong === 0 ? "They'd measured you, so they knew where to dig." : "They'd burned all their trees, and they wanted something else to burn.")}${past}`;
+    if (/^learned to make iron/.test(e.what) && shown) return `${town} is making iron${again}. ${shown} They burn your trees to melt it.${past}`;
     if (/^learned to make iron/.test(e.what)) { const foe = why.details.foe || why.details.war ? (why.details.war === town ? why.who : why.details.war) : why.details.about; return `${town} is making iron${again}${foe ? `, because of ${foe}` : ""}. They burn your trees to melt it.${past}`; }
-    const now = d.age === "Bronze" ? " They still have bronze." : " They're back to stone.";
+    const now = d.age === "Renaissance" ? " They've gone back to studying you." : d.age === "Bronze" ? " They still have bronze." : " They're back to stone.";
+    if (/^burst/.test(e.what)) return `The ground got too hot, and the boilers in ${town} burst.${now}`;
+    if (/^lost its engines/.test(e.what)) return `The shaking broke every engine in ${town}.${now}`;
+    if (/^stopped asking/.test(e.what)) return `They trust you in ${town}, so they've stopped asking what you are.${now}`;
     if (/^ran out of trees/.test(e.what)) return `${town} cut down its last tree, and the forges went cold.${now}`;
     if (/^put out/.test(e.what)) return `They trust you in ${town}. They put out their forges to spare your trees.${now}`;
     if (/^had nobody/.test(e.what)) return `Nobody left in ${town} knows how to work metal.`;
@@ -595,6 +660,7 @@ export class History {
     if (army) lines.push(`${army.who} ${army.what}.`);
     const peace = all.find(e => e.details.no_foe), runner = all.find(e => e.details.called);
     if (peace) lines.push(`${peace.who} ${peace.what}.${runner ? " Someone is running after the army, to tell it." : ""}`);
+    const flown = all.find(e => e.details.too_fast); if (flown) lines.push(`${flown.who} has no way to call its airship back.`);
     const missed = all.find(e => e.details.missed); if (missed) lines.push(`${short(missed.who)} sent someone after its army, and they walked right past each other. It's still on its way to ${missed.what.replace(/^.* on its way to /, "")}.`);
     if (find(/^heard about the peace, and turned back$/)) lines.push(`${cap(find(/turned back$/).who)} heard about the peace, and turned back.`);
     const back = all.find(e => e.details.returned || e.details.gave_up); if (back) lines.push(`${back.who} ${back.what}.`);
@@ -612,7 +678,7 @@ export class History {
     const fights = has(/^fought /);
     if (fights.length) {
       const e = fights[0], n = all.filter(x => x.what === "died in battle").length, won = e.details.winner && list.format(this.sidesOf(e).find(s => s[0] === e.details.winner) || [e.details.winner]), liar = has(/^claimed it won/)[0];
-      return `${this.fought(e)}. ${n ? died(n) : "Nobody died"}${won ? `, and ${won} won` : ""}.${this.aftermath(year)}${liar ? ` ${liar.who} says it won too.` : ""}`;
+      return `${this.fought(e)}. ${n ? died(n) : "Nobody died"}${won ? `, and ${won} won` : ""}.${this.outgunned(e)}${this.aftermath(year)}${liar ? ` ${liar.who} says it won too.` : ""}`;
     }
     const asks = has(/^asked the planet to strike/);
     if (asks.length) return asks.length > 1 ? "Both sides of the war are asking you to strike the other." : `${asks[0].who} is asking you to strike ${foeIn(asks[0])}.`;
@@ -626,6 +692,11 @@ export class History {
     return "";
   }
 
+  // When one side has guns or engines, and the other doesn't.
+  outgunned(battle) {
+    const arms = battle.details.arms || {}, strong = Object.entries(arms).filter(([, a]) => a === "Steampunk" || a === "Gunpowder"), all = Object.keys(arms).length;
+    return strong.length && strong.length < all ? ` ${strong[0][0]} brought ${strong[0][1] === "Steampunk" ? "engines that walk" : "guns"}.` : "";
+  }
   aftermath(year) { // what iron does once a battle is over
     const all = this.inYear(year), siege = all.find(e => /^besieged /.test(e.what)), safe = all.find(e => e.what === "was safe behind its walls");
     return siege ? ` Then ${siege.who} camped around ${siege.what.slice(9)} until the food ran low.` : safe ? ` ${safe.who} shut its gates, and kept its food.` : "";
@@ -706,6 +777,11 @@ export class History {
     add("deeper", deeper, `${deeper?.who} dug deeper into your mountain. It aches a little.`, `${deeper?.who} dug deeper for silver. You can feel it in the rock.`);
     const cut = has(/^cut down its trees/)[0], green = has(/^saw some of its trees/)[0], ore = has(/^dug (copper|tin) out/), trees = cut?.details.woods;
     add("cut", cut, trees > 3 ? `${cut?.who} burned more of your trees to make iron.` : `There are hardly any trees left around ${cut?.who}. The soil is washing off you.`);
+    const sized = all.find(e => e.details.wrong > 0), drilled = all.find(e => e.details.heat !== undefined && e.details.takes), n = sized?.details.wrong, off = `${count(n ?? 0).toLowerCase()} valley${n === 1 ? "" : "s"}`;
+    add("sized", sized, `${sized?.who} measured you, and was ${off} off.`, `Someone from ${sized?.who} walked north all year with a piece of string. They think they know how big you are. They're ${off} off.`);
+    add("drilled", drilled, `${drilled?.who} drilled deeper into you. You're running a fever.`, `${drilled?.who} drilled deeper into your heat. It takes a little of your strength.`);
+    const parched = all.find(e => e.who === "the weather" && e.what === "was bad" && this.log[e.caused_by]?.details.heat !== undefined);
+    if (parched) add("fever", parched, `The rain dried up before it reached ${parched.place}. It's your fever.`, `You're too warm, and the fields in ${parched.place} are cracking.`);
     add("green", green, `Trees are growing back around ${green?.who}.`);
     add("ore", ore[0], ore.length > 1 ? "They dug into you for copper and tin. It takes a little of your strength." : `${ore[0]?.who} ${ore[0]?.what}. It takes a little of your strength.`);
     add("movers", movers[0], `${some(movers.map(e => e.who))} moved to ${movers[0]?.place}.`);
@@ -723,8 +799,20 @@ export class History {
 
   // For the painting: is there a forge here, is it lit, and how often have they dug for copper or tin?
   metalIn(town, year) {
-    const here = this.here.filter(e => e.place === TOWNS[town] && e.year <= year && (e.details.before || e.details.takes)), last = here.findLast(e => e.details.before);
-    return { forge: last ? last.details.age === "Stone" ? "cold" : "lit" : null, digs: here.filter(e => e.details.takes).length, before: last?.details.before };
+    const here = this.here.filter(e => e.place === TOWNS[town] && e.year <= year && (e.details.before || e.details.takes)), last = here.findLast(e => e.details.before), ages = here.map(e => e.details.age), now = last?.details.age;
+    return {
+      dome: ages.includes("Renaissance") ? ["Renaissance", "Steampunk"].includes(now) ? "lit" : "dark" : null,
+      engine: ages.includes("Steampunk") ? now === "Steampunk" ? "lit" : "dark" : null,
+      wells: ages.includes("Steampunk") ? Math.min(3, 1 + Math.floor(here.filter(e => e.details.takes && e.details.heat).length / 2)) : 0,
+       forge: last ? last.details.age === "Stone" ? "cold" : "lit" : null, digs: here.filter(e => e.details.takes && !e.details.heat).length, before: last?.details.before };
+  }
+
+  // What a house looks like. A village builds new ones over its first ten years in a better age, and never goes back to worse ones.
+  homeStyle(house, year) {
+    const ages = ["Stone", "Bronze", "Iron", "Renaissance", "Steampunk"]; let best = 0;
+    this.ages ||= this.here.filter(e => e.details.before);
+    for (const e of this.ages) if (e.place === TOWNS[house.town] && e.year + 1 + house.n * 7 % 10 <= year) best = Math.max(best, ages.indexOf(e.details.age));
+    return ages[best];
   }
 
   scenesOf(year) { // what to animate as this year goes by

@@ -119,7 +119,7 @@
 <script>
   // Browsers keep old copies of these files for a while, and an old one can't work with a new one. Asking for
   // each file with the time on the end always gets the newest. Add every new .js file here.
-  const now = Date.now(), files = ["world", "sim", "story", "atlas", "globe", "warning", "moments", "paint", "travelers"];
+  const now = Date.now(), files = ["world", "sim", "story", "atlas", "globe", "warning", "moments", "paint", "travelers", "works", "homes"];
   const map = Object.assign(document.createElement("script"), { type: "importmap", textContent: JSON.stringify({ imports: Object.fromEntries(files.map(name => [`./${name}.js`, `./${name}.js?${now}`])) }) });
   document.currentScript.after(map);
 </script>

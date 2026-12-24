@@ -190,7 +190,7 @@ def battle(villages, one, two, homes, start, year, rng, add, loot):
         return
 
     # more people, with more food in them and better weapons, win more often. Nobody is ever sure to
-    arms = {village.name: village.age for side in sides for village in side}
+    arms = {village.name: ages.arms_of(village) for side in sides for village in side}
     power = [sum((10 + max(0, person.food)) * ages.ARMS[arms[person.village]] for person in army) for army in armies]
     won = 0 if rng.next() * sum(power) < power[0] else 1
     winner, loser = (one, two) if won == 0 else (two, one)
@@ -207,10 +207,10 @@ def battle(villages, one, two, homes, start, year, rng, add, loot):
             if fallen:
                 village.wars[enemy.name].dead += fallen
                 add(year, village.name, village.name, f"lost {fallen} of its people in the battle", fight.id, {"enemy": enemy.name, "fallen": fallen})
-    if ages.held_by_walls(winner, loser):
+    if ages.held_by_walls(arms[winner.name], loser):
         add(year, loser.name, loser.name, "was safe behind its walls", fight.id, {})
     else:
-        if winner.age == ages.IRON and loser.age != ages.IRON:
+        if arms[winner.name] in ages.BREAKS_WALLS and loser.age not in ages.WALLED:
             ages.besiege(winner, loser, homes[loser.name], fight, year, add)
         loot(winner, homes[winner.name], homes[loser.name], fight)
     if one_in(rng, 3):

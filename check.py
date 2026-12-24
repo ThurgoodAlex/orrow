@@ -495,8 +495,15 @@ def check_surprises(log):
 
 
 def check_ages(log):
-    """Metal comes from somewhere: bronze needs both ores and a friend to trade with, and iron needs trees and a rival."""
+    """Metal comes from somewhere: bronze needs both ores and a friend to trade with, and iron needs trees and a rival.
+    Studying you takes a long peace, and nobody finds your heat before they've measured you or burned every tree."""
     problems = []
+    fought = {}  # the last year there was fighting in each village
+    wrong_by = {}  # how far off each village's last measurement was
+    powder = set()  # who has gunpowder
+    shut = {}  # the last year each village lost its sulfur mine
+    heat = {}
+    told = {}  # (village, age): the last year somebody from another valley told them about it
     age = {}
     woods = {}
     trust = {}  # (village, the other village)
@@ -518,9 +525,30 @@ def check_ages(log):
             trust[place, details["about"]] = trust.get((place, details["about"]), 0) + details.get("trust", 0)
         if "supply" in details:
             supply[place] = event.year
+        if event.what.startswith("raided "):
+            fought[event.what[7:]] = event.year
+        if event.who == place and event.what.startswith(ages.FIGHTS):
+            fought[place] = event.year
+        if "idea" in details and "sender" in details:
+            told[place, details["idea"]] = event.year
+            if details["idea"] != log[event.caused_by].details.get("idea", log[event.caused_by].details.get("age")):
+                wrong = "learned something that nobody there knew"
         if "before" in details:
+            cause = log[event.caused_by]
+            friend = cause.details.get("age") == details["age"] and cause.place != place and min(trust.get((place, cause.place), 0), trust.get((cause.place, place), 0)) >= ages.FRIENDS
+            taught = friend or event.year - told.get((place, details["age"]), -99) <= ages.IDEA_LASTS and cause.details.get("idea") == details["age"]
+            if details["age"] in ages.SPREADS and ("idea" in cause.details or cause.details.get("age") == details["age"]) and not taught:
+                wrong = "learned something from people who couldn't have shown them"
             if event.caused_by is None or details["age"] == now:
                 wrong = "changed age for no reason, or didn't change"
+            if event.what.startswith("began to study") and (now == ages.STONE or event.year - fought.get(place, 0) < ages.LONG_PEACE):
+                wrong = "began to study the planet without metal, or without a long peace"
+            if event.what.startswith("drilled into") and not (now == ages.RENAISSANCE and (wrong_by.get(place) == 0 or taught) or now == ages.IRON and trees == 0):
+                wrong = "drilled for heat without knowing where it was, or needing it"
+            if event.what.startswith("burst its boilers") and heat.get(place, 0) < ages.MOST_HEAT:
+                wrong = "burst its boilers while the ground was cool"
+            wrong_by.pop(place, None)
+            powder.discard(place)
             if event.what.startswith(("learned to make bronze", "was given bronze")):
                 friends = [other for other in ages.ORE if ages.ORE[other] != ages.ORE.get(place) and other in homes.values()
                            and min(trust.get((place, other), 0), trust.get((other, place), 0)) >= ages.FRIENDS]
@@ -537,14 +565,29 @@ def check_ages(log):
             if step != (-1 if now == ages.IRON else 1) or not 0 <= details["woods"] <= ages.MOST_WOODS:
                 wrong = "has the wrong number of trees"
             woods[place] = details["woods"]
-        if "takes" in details and (now != ages.BRONZE or place not in ages.ORE):
-            wrong = "dug for metal it doesn't use"
-        if event.what.startswith("raided ") and age.get(event.what[7:]) == ages.IRON and now != ages.IRON:
+        if "takes" in details and not (now == ages.STEAMPUNK and "heat" in details or now == ages.BRONZE and place in ages.ORE):
+            wrong = "dug for something it doesn't use"
+        if "wrong" in details:
+            if now != ages.RENAISSANCE or not 0 <= details["wrong"] < wrong_by.get(place, ages.FIRST_GUESS[1] + 1):
+                wrong = "measured the planet badly"
+            wrong_by[place] = details["wrong"]
+        if "powder" in details:
+            if details["powder"] and (now != ages.RENAISSANCE or place in powder or event.year - shut.get(place, -99) <= ages.SULFUR_SHUT):
+                wrong = "made gunpowder without any sulfur"
+            if not details["powder"]:
+                shut[place] = event.year
+            (powder.add if details["powder"] else powder.discard)(place)
+        if "heat" in details:
+            if (details["heat"] > heat.get(place, 0)) != ("takes" in details) or not 0 <= details["heat"] <= ages.MOST_HEAT:
+                wrong = "has ground that's too hot or too cold"
+            heat[place] = details["heat"]
+        breaks_walls = now in (ages.IRON, ages.STEAMPUNK) or place in powder
+        if event.what.startswith("raided ") and age.get(event.what[7:]) in ages.WALLED and not breaks_walls:
             wrong = "raided a village through its walls"
-        if event.what.startswith("was turned back at the walls") and (age.get(details["about"]) != ages.IRON or now == ages.IRON):
+        if event.what.startswith("was turned back at the walls") and (age.get(details["about"]) not in ages.WALLED or breaks_walls):
             wrong = "was turned back by walls that weren't there"
-        if event.what.startswith("besieged ") and (now != ages.IRON or log[event.caused_by].details["winner"] != place):
-            wrong = "besieged someone without iron, or without winning"
+        if event.what.startswith("besieged ") and (not breaks_walls or log[event.caused_by].details["winner"] != place):
+            wrong = "besieged someone without the tools for it, or without winning"
         if wrong:
             problems.append(f"Year {event.year}: {place} {wrong}")
     for place, now in age.items():
@@ -648,7 +691,8 @@ def check_roads(log, trips):
     got_there = {event.caused_by: event for event in log if "returned" in event.details or "sender" in event.details and event.caused_by in by_event}
     for trip in trips:
         left = log[trip.event]
-        pace = journeys.ARMY_PACE if trip.kind == "army" else 1
+        army = log[left.details["marched"]] if "marched" in left.details else left  # an army goes home the way it came
+        pace = army.details["pace"] if trip.kind == "army" else 1
         years = planet.distance(trip.origin, trip.to) * pace
         wrong = None
         if trip.until is not None:
@@ -737,7 +781,7 @@ def check_letters(log, mail, trips):
             knows = {pair for pair in knows if pair[0] != event.place}
         if "sender" in details:
             sent = log[event.caused_by]
-            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + planet.distance(sent.place, event.place) * (journeys.ARMY_PACE if "army" in sent.details else 1):
+            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + planet.distance(sent.place, event.place) * sent.details.get("pace", 1):
                 wrong = "got a letter too early, too late, or from the wrong village"
             if planet.VALLEY_OF[sent.place] is planet.VALLEY_OF[event.place]:
                 wrong = "got a letter from its own valley"
