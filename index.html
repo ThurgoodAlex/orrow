@@ -352,27 +352,22 @@ function replay(year) {
   say(`Seed ${seed}: ${log.length} events over ${last} years.`);
 }
 
-// True once the log ends with as many deaths as people.
-function everyoneDied() {
-  return log.filter(event => event.what === "settled" || event.what === "was born").length === Object.keys(diedIn).length;
-}
-
 function drawActs() {
   const year = choosing * 10 + 1;
   const goingBack = choosing < acts.length;
   const later = acts.length - choosing - 1;
-  $("question").textContent = goingBack
-    ? `You're back before year ${year}, when you chose ${actName(acts[choosing])}. What do you do instead?` +
-      (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
-    : everyoneDied()
-    ? `Nobody is left. Go back to an earlier act, or start a new village.`
-    : `It's about to be year ${year}. What do you do? Ten years pass after you act.`;
   before = JSON.parse(python.globals.get("village_in")(choosing * 10));
   const here = livingVillages().length;
+  $("question").textContent = here === 0
+    ? `Nobody is left by year ${year - 1}. Go back to an earlier act, or start a new village.`
+    : goingBack
+    ? `You're back before year ${year}, when you chose ${actName(acts[choosing])}. What do you do instead?` +
+      (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
+    : `It's about to be year ${year}. What do you do? Ten years pass after you act.`;
   $("strength").textContent = `Strength: ${before.strength} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind, cost]) => `${cost} for ${ACT_NAMES[kind]}`).join(", ")}. Silence brings it back.`;
   for (const button of document.querySelectorAll("[data-act]")) {
     const kind = button.dataset.act;
-    button.disabled = COST[kind] > before.strength || (kind === "storm" && here < 1) || (kind === "mountain" && here < 2);
+    button.disabled = here === 0 || COST[kind] > before.strength || (kind === "mountain" && here < 2);
   }
   $("targets").hidden = true;
   $("cancel").hidden = !goingBack;
