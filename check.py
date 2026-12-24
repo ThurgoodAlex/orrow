@@ -9,6 +9,7 @@ import random
 import sys
 from multiprocessing import Pool
 
+import ages
 import beliefs
 import famine
 import powers
@@ -45,7 +46,8 @@ def check_acts(log, acts):
         tired = powers.COST[kind] > strength
         expected.append((i * 10 + 1, f"was too tired to {powers.TRIED[kind]}" if tired else villager.ACTS[kind]))
         strength += powers.SILENT_REST if tired or kind == "silence" else -powers.COST[kind]
-        strength = min(powers.MOST_STRENGTH, strength + powers.REST)
+        taken = sum(event.details.get("takes", 0) for event in log if i * 10 < event.year <= i * 10 + 10)
+        strength = max(0, min(powers.MOST_STRENGTH, strength + powers.REST) - taken)
     if logged != expected:
         problems.append("the acts in the log aren't the ones that were played")
     for event in log:
@@ -80,6 +82,8 @@ def check_habits(log):
     mines = set()
     babies = set()
     soil = {}  # the last flood in each village
+    age = {}
+    woods = {}
     for event in log:
         details = event.details
         if "soil" in details:
@@ -109,7 +113,9 @@ def check_habits(log):
             if event.what == "gathered food" and log[event.caused_by].what == "was bad":
                 # babies born this year don't work, or count as a mouth to feed, until next year
                 mouths = sum(home[0] == event.place and name not in babies for name, home in homes.items())
-                best = 6 - (mouths > settling.CROWDED) + (event.place in mines)
+                best = 6 - (mouths > settling.CROWDED) + (event.place in mines) + ages.HARVEST[age.get(event.place, ages.STONE)]
+                if woods.get(event.place, ages.MOST_WOODS) <= ages.BARE:
+                    best += ages.BARE_HARVEST
                 worst = beliefs.WORST_HARVEST.get(habit, 2)
                 if soil.get(event.place) is not None:
                     since = event.year - log[soil[event.place]].year
@@ -124,6 +130,9 @@ def check_habits(log):
                 wrong = "fed someone outside their own house"
             if event.what.startswith("refused to feed") and habit == "keep small stores":
                 wrong = "refused to share in a village that shares everything"
+        if "age" in details and event.who == event.place:
+            age[event.place] = details["age"]
+        woods[event.place] = details.get("woods", woods.get(event.place, ages.MOST_WOODS))
         if "habit" in details:
             here = [name for name, home in homes.items() if home[0] == event.place]
             if details["habit"] is not None:
@@ -432,6 +441,61 @@ def check_surprises(log):
     return problems
 
 
+def check_ages(log):
+    """Metal comes from somewhere: bronze needs both ores and a friend to trade with, and iron needs trees and a rival."""
+    problems = []
+    age = {}
+    woods = {}
+    trust = {}  # (village, the other village)
+    homes = {}  # everyone alive, and their village
+    for event in log:
+        details = event.details
+        place = event.place
+        wrong = None
+        now = age.get(place, ages.STONE)
+        trees = woods.get(place, ages.MOST_WOODS)
+        if event.what in ("settled", "was born") or event.what.startswith("moved to "):
+            homes[event.who] = place
+        elif event.what in villager.DEATHS:
+            homes.pop(event.who)
+        if event.what.startswith("was settled again by"):
+            trust = {pair: amount for pair, amount in trust.items() if pair[0] != place}
+        if "about" in details:
+            trust[place, details["about"]] = trust.get((place, details["about"]), 0) + details.get("trust", 0)
+        if "before" in details:
+            if event.caused_by is None or details["age"] == now:
+                wrong = "changed age for no reason, or didn't change"
+            if event.what.startswith(("learned to make bronze", "was given bronze")):
+                friends = [other for other in ages.ORE if ages.ORE[other] != ages.ORE.get(place) and other in homes.values()
+                           and min(trust.get((place, other), 0), trust.get((other, place), 0)) >= ages.FRIENDS]
+                if not friends:
+                    wrong = "made bronze without anyone to trade with"
+            if event.what.startswith("learned to make iron") and trees < ages.ENOUGH_WOODS:
+                wrong = "made iron without enough trees"
+            if event.what.startswith("ran out of trees") and trees != 0:
+                wrong = "ran out of trees with some still standing"
+            age[place] = details["age"]
+        if "woods" in details:
+            step = details["woods"] - trees
+            if step != (-1 if now == ages.IRON else 1) or not 0 <= details["woods"] <= ages.MOST_WOODS:
+                wrong = "has the wrong number of trees"
+            woods[place] = details["woods"]
+        if "takes" in details and (now != ages.BRONZE or place not in ages.ORE):
+            wrong = "dug for metal it doesn't use"
+        if event.what.startswith("raided ") and age.get(event.what[7:]) == ages.IRON and now != ages.IRON:
+            wrong = "raided a village through its walls"
+        if event.what.startswith("was turned back at the walls") and (age.get(details["about"]) != ages.IRON or now == ages.IRON):
+            wrong = "was turned back by walls that weren't there"
+        if event.what.startswith("besieged ") and (now != ages.IRON or log[event.caused_by].details["winner"] != place):
+            wrong = "besieged someone without iron, or without winning"
+        if wrong:
+            problems.append(f"Year {event.year}: {place} {wrong}")
+    for place, now in age.items():
+        if now != ages.STONE and place not in homes.values():
+            problems.append(f"{place} is empty, but still works metal")
+    return problems
+
+
 def check_famine(log):
     """A village begs as soon as half of it could starve in a bad year, and stops only when most have enough again."""
     problems = []
@@ -480,7 +544,7 @@ def check_famine(log):
 def check_seed(seed):
     acts = pick_acts(seed)
     log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log) + check_wars(log) + check_famine(log)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log) + check_wars(log) + check_ages(log) + check_famine(log)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):

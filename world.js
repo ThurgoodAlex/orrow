@@ -34,6 +34,7 @@ function place(at) {
   if (at.house || at.door) { const h = hist.houses.get(at.house || at.door), [x, y] = p.housePos(h.town, h.slot); return at.door ? [x - 27, y + 9] : [x, y]; }
   if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
   if (at.stones) return p.stones;
+  if (at.forge !== undefined) return p.forgePos(at.forge);
   if (at.mine !== undefined) { const [x, y] = p.minePos(at.mine); return [x + (at.beside ? 34 : 0), y + (at.beside ? 14 : 0)]; }
   if (at.graves !== undefined) { const [x, y] = p.graveyard[at.graves]; return [x + 18, y + 26]; }
   if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (east(at.bank) ? 50 : -50), y]; }
@@ -55,7 +56,7 @@ function buildScene(at, extra = {}) {
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
   const village = town => { // the habit, and the mine if they have one
     const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
-    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
+    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
   };
   const towns = TOWNS.map(town => ({ settled: state.people.some(p => p.village === town) || hist.emptied(TOWNS.indexOf(town), at) !== null, ...village(town), left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
   const washedOut = v => { const id = v?.cut_off?.[TOWNS[1]]; return id !== undefined && hist.log[id]?.what !== "raised a mountain"; }; // a flood took the crossing
@@ -89,7 +90,7 @@ function lineUp(made, { pair, sides, fighters }) {
     const town = army[0], side = (town === 1 || (!river && town === 0)) ? 1 : -1, lines = army.map(t => made.people.filter(p => !p.at && village(p.name) === t && (Array.isArray(fighters) ? fighters.includes(p.name) : p.age >= 16 && p.age <= 60 && !p.sick)).slice(0, Math.ceil(10 / army.length)));
     lines.flat().forEach((p, i) => {
       const py = y - 26 + (i % 5) * 13, px = (river ? paint.river(py) : x) + side * ((river ? 30 : 17) + Math.floor(i / 5) * 17 + (i % 2) * 5);
-      p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side;
+      p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side; p.shield = made.towns[village(p.name)].age;
     });
   }
 }
@@ -173,7 +174,7 @@ function choose(index) {
   else say(hist.caption(year), taught ? "What do you do? Ten years pass after you act." : "What do you do? Ten years pass after you act. You can also swipe down for rain, or press and hold to shake.");
   $("play").textContent = "Play";
   const left = sim.strength(index * 10), known = Object.keys(ACTS).filter(act => sim.costs ? act in sim.costs : act in sim.ACTS);
-  meter(left);
+  meter(left, hist.tookStrength(index * 10));
   choices(...known.map(act => {
     const b = button(ACTS[act][0], () => pickTarget(act)), cost = sim.costs?.[act];
     if (cost) b.append(el("small", String(cost), { ariaLabel: `, takes ${cost} strength` }));
@@ -183,10 +184,10 @@ function choose(index) {
 }
 
 const tired = act => sim.costs ? sim.strength(choosing * 10) < (sim.costs[named(act)] || 0) : false;
-function meter(left) {
+function meter(left, taken = 0) {
   $("strength").hidden = left === null;
   if (left === null) return;
-  $("strength").replaceChildren(`Strength ${left} of 10`, el("span"));
+  $("strength").replaceChildren(`Strength ${left} of 10${taken ? `. Digging took ${taken}` : ""}`, el("span"));
   $("strength").lastChild.append(...Array.from({ length: 10 }, (_, i) => el("i", null, { className: i < left ? "full" : "" })));
 }
 
@@ -337,11 +338,16 @@ function traceBack(story) {
   openBook("Trace", el("h2", "Traced back"), el("p", "Each line happened because of the one below it.", { className: "soft" }), steps, closer());
 }
 
+function metalLine(town) { // which age they're in, and what they call the years before it
+  const { age, before, woods } = scene.towns[TOWNS.indexOf(town)];
+  return el("p", `${age} Age.${before ? ` They call the years before it ${before}.` : ""}${woods < 10 ? ` ${woods === 0 ? "No trees are" : `About ${woods * 10}% of the trees are`} left.` : ""}`, { className: "soft" });
+}
+
 function openStories() {
   if (playing) stop();
   const names = town => scene.state.people.filter(p => p.status === "alive" && p.village === town).map(p => button(`${short(p.name)}, ${p.age}`, () => openDiary(p.name)));
   openBook("Stories", el("h2", "Stories"), el("p", scene.spots.length ? "What they talk about this year. Pick one to look underneath." : "Nothing has left a mark on them yet.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story)))),
-    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
+    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
 }
 
 function openMenu() {
