@@ -184,7 +184,7 @@ export class Globe {
   }
 
   // The lights, the letters, and what you're doing to them.
-  overlay(g, { towns, letters, friends, acts }, t, u, here, still) {
+  overlay(g, { towns, letters, friends, acts, news = [] }, t, u, here, still) {
     const fade = g.globalAlpha, R = this.R, S = clamp(R / 230, .8, 1.5), at = this.valleys.map(v => this.place(v.at));
     const home = name => this.valleys.findIndex(v => v.towns.includes(name));
     // A path over the ground, a little above it. w is how far along: 0 at one valley, 1 at the other.
@@ -201,6 +201,10 @@ export class Globe {
         const tx = x + ([-10, 11, -3][town.i] * (live.length > 1 ? 1 : 0)) * S * open, ty = y + ([2, 0, -12][town.i] * (live.length > 1 ? 1 : 0)) * S;
         if (town.alive) lamp(g, tx, ty, (1.7 + Math.sqrt(town.alive) * .42) * S * (still ? 1 : 1 + .06 * Math.sin(t * 2.4 + n * 2 + town.i)), 1);
         else { disc(g, tx, ty, 3.6 * S, "rgba(34,20,44,.85)"); disc(g, tx, ty, 1.7 * S, "#7A6C82"); } // nobody left to light a lamp
+      }
+      if (news.includes(n)) { // something happened here, and you haven't looked
+        const nx = x + 14 * S * open, ny = y - 20 * S, beat = still ? .5 : .5 + .5 * Math.sin(t * 3.2);
+        disc(g, nx, ny, (8 + 4 * beat) * S, "rgba(255,210,122,.3)"); disc(g, nx, ny, 4.6 * S, "#FFD27A"); disc(g, nx - S, ny - S, 1.6 * S, "#FFF6DC");
       }
       const people = live.reduce((sum, town) => sum + town.alive, 0), name = v.name, note = people ? `${people} people${live.some(town => town.begging) ? ", hungry" : ""}` : "empty";
       g.textAlign = "center"; g.lineJoin = "round"; g.strokeStyle = "rgba(24,14,40,.82)"; g.fillStyle = "#FBF0DD";
