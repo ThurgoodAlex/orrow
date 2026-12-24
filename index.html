@@ -182,6 +182,7 @@ function drawVillage(village, others, everyone, year) {
   const land = Object.entries(village.cut_off).map(([name, by]) => `Can't reach ${name}, because of ${log[by].who === "the river" ? "the flood" : "the mountain"}.`);
   if (village.shadow !== null) land.push("A mountain keeps some of their rain away.");
   if (village.soil !== null) land.push(log[village.soil].year === year ? "The fields are under water." : `Rich soil from the flood in year ${log[village.soil].year}.`);
+  for (const [name, war] of Object.entries(village.wars)) box.append(el("p", `At war with ${name} since year ${log[war.since].year}, and has lost ${war.dead}. They say: “${war.reason}.”`, "feelings death"));
   if (land.length) box.append(el("p", land.join(" "), "feelings"));
 
   if (alive.length) {
@@ -474,7 +475,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);

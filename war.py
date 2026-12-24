@@ -18,6 +18,7 @@ FED_UP = 15
 TOO_AFRAID = 5        # this much fear or more: leave them alone, unless they've had enough
 TIRED = 0.2           # a village is tired of war when it has lost this many of its people, compared to who is left
 ALLY_TRUST = 10       # this much trust or more: take their side
+BETRAYAL = 20         # how much trust is lost when a village goes to war with you
 GRIEF = 12            # how much trust is lost when someone who married into another village dies there
 
 # each year, the chance of peace is one in this many: when both are tired, when one is, and when neither is
@@ -26,7 +27,7 @@ PEACE = {2: 3, 1: 8, 0: 40}
 @dataclass
 class War:
     since: int     # the event where the war began. Everyone fighting in the same war has the same one
-    reason: str    # why this village thinks it's fighting
+    reason: str    # why this village thinks it's fighting, in its own words
     story: str = "true"  # "true", then "mixed up", then "lost"
     dead: int = 0  # how many of its people it has lost
 
@@ -84,9 +85,10 @@ def join(village, other, what, caused_by, since, reason, year, add):
     return event
 
 
-def declare(village, other, caused_by, reason, year, add):
+def declare(village, other, caused_by, reason, year, add, feel):
     start = join(village, other, f"went to war with {other.name}", caused_by, None, reason, year, add)
-    join(other, village, f"took up arms against {village.name}", start.id, start.id, f"{village.name} went to war with them in year {year}", year, add)
+    join(other, village, f"took up arms against {village.name}", start.id, start.id, f"They came for us in year {year}", year, add)
+    feel(other, village, f"lost trust in {village.name}", start.id, trust=-BETRAYAL)
     return start
 
 
@@ -100,8 +102,8 @@ def take_sides(villages, homes, start, year, rng, add):
             if friend not in village.feelings or enemy not in village.feelings or enemy in village.cut_off:
                 continue
             if village.feelings[friend].trust >= ALLY_TRUST and village.feelings[enemy].trust < 0 and one_in(rng, 3):
-                called = join(village, find(villages, enemy), f"took {friend}'s side against {enemy}", start.id, start.id, f"{friend} needed them in year {year}", year, add)
-                join(find(villages, enemy), village, f"took up arms against {village.name}", called.id, start.id, f"{village.name} took {friend}'s side in year {year}", year, add)
+                called = join(village, find(villages, enemy), f"took {friend}'s side against {enemy}", start.id, start.id, f"{friend} needed us in year {year}", year, add)
+                join(find(villages, enemy), village, f"took up arms against {village.name}", called.id, start.id, f"They took {friend}'s side in year {year}", year, add)
                 break
 
 
@@ -113,7 +115,7 @@ def wars_now(villages, log):
 
 
 def pray(villages, homes, year, log, add):
-    """Just before you act, both sides ask you to hurt the other one."""
+    """In the last year before you act, both sides ask you to hurt the other one."""
     prayers = []
     for start in wars_now(villages, log):
         for one, other in [(start.who, start.details["war"]), (start.details["war"], start.who)]:
@@ -189,7 +191,7 @@ def battle(villages, one, two, homes, start, year, rng, add, loot):
     power = [sum(10 + max(0, person.food) for person in army) for army in armies]
     won = 0 if rng.next() * sum(power) < power[0] else 1
     winner, loser = (one, two) if won == 0 else (two, one)
-    fight = add(year, one.name, one.name, f"fought {two.name} {field}", start.id, {"field": field, "winner": winner.name, "fighters": [len(army) for army in armies]})
+    fight = add(year, one.name, one.name, f"fought {two.name} {field}", start.id, {"field": field, "winner": winner.name, "fighters": [person.name for army in armies for person in army]})
     for i, army in enumerate(armies):
         most = max(2, len(army) // 6)
         for n in range(min(rng.randint(1, 2 if i == won else most), len(army))):
@@ -214,7 +216,7 @@ def forget_why(village, other, alive, start, year, rng, log, add):
         return
     if war.story == "true":
         war.story = "mixed up"
-        war.reason = "somebody over there started it"
+        war.reason = "Somebody over there started it"
         # they blame the last thing that one of them remembers
         teller = rng.choice(grown(alive))
         if teller.memories:
@@ -223,7 +225,7 @@ def forget_why(village, other, alive, start, year, rng, log, add):
         what = f"mixed up why it was fighting {other.name}"
     else:
         war.story = "lost"
-        war.reason = "nobody remembers, but they have always been the enemy"
+        war.reason = "Nobody remembers, but they've always been the enemy"
         what = f"forgot why it was fighting {other.name}"
     add(year, village.name, village.name, what, start.id, {"war": other.name, "since": start.id, "reason": war.reason, "story": war.story})
 
@@ -266,4 +268,4 @@ def grieve(villages, homes, dead, year, rng, add, feel, too_little_trust):
         blame = feel(home, other, f"blamed {other.name} for the death of {person.name}", death.id, trust=-GRIEF)
         ready = min(len(grown(homes[home.name])), len(grown(homes[other.name]))) >= ENOUGH_TO_START and other.name not in home.cut_off
         if ready and home.feelings[other.name].trust <= too_little_trust and one_in(rng, 2):
-            declare(home, other, blame.id, f"{person.name} {death.what} in {other.name} in year {year}", year, add)
+            declare(home, other, blame.id, f"They let {person.name} die in year {year}", year, add, feel)

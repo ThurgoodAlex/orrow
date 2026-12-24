@@ -321,7 +321,7 @@ def loot(log, year, village, here, there, attack):
 
 
 # One village's turn to deal with the other. Returns True if it wasn't a quiet year.
-def visit(log, rng, year, village, other, here, there, hunger, add):
+def visit(log, rng, year, village, other, here, there, hunger, add, change):
     if not living(here) or not living(there):
         return False
     ours = village.feelings[other.name]
@@ -331,7 +331,7 @@ def visit(log, rng, year, village, other, here, there, hunger, add):
     if ours.last_raid is not None and log[ours.last_raid].year < year:
         if ours.trust <= RAID_TRUST and war.is_enough(village, other, here, there, log, rng):
             last = log[ours.last_raid]
-            start = war.declare(village, other, last.id, f"{last.who} {last.what} in year {last.year}", year, add)
+            start = war.declare(village, other, last.id, f"They raided us in year {last.year}", year, add, change)
             start.details["about"] = other.name
             start.details["last_raid"] = None
             ours.last_raid = None
@@ -498,6 +498,11 @@ def run(seed, acts=("silence",) * 10, print_all=False):
             cause = log[event.caused_by]
             print(f"Year {event.year}: {event.who} {event.what}, because {cause.who} {cause.what}")
 
+    # the same as feel, for the other files to use
+    def change(village, other, what, caused_by, trust=0, fear=0):
+        return feel(log, year, village, other, what, caused_by, trust, fear)
+
+    prayers = []  # what the villages at war asked you for
     for year in range(1, len(acts) * 10 + 1):
         acting = year % 10 == 1
 
@@ -513,7 +518,6 @@ def run(seed, acts=("silence",) * 10, print_all=False):
 
         # act
         if acting:
-            prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
             act, targets = powers.split_act(acts[year // 10])
             able, strength = powers.spend(act, strength_in(log, year))
             silent_before = year > 1 and acts[year // 10 - 1] == "silence"
@@ -720,7 +724,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 if village.name in other.feelings and other.feelings[village.name].fear > 0:
                     feel(log, year, other, village, f"was less afraid of {village.name} after the storm", act_event.id, fear=-3)
                 if war.sees_a_chance(other, village, alive_in, rng, RAID_TRUST):
-                    war.declare(other, village, act_event.id, f"the planet struck {village.name} first, in year {year}", year, add)
+                    war.declare(other, village, act_event.id, f"The planet struck them first, in year {year}", year, add, change)
 
         # the neighbors: take turns to go first
         for pair in combinations(villages, 2):
@@ -745,7 +749,10 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 continue
             busy = False
             for village, other in [(first, second), (second, first)]:
-                if visit(log, rng, year, village, other, alive_in[village.name], alive_in[other.name], hunger.get(village.name), add):
+                # the first one may have started a war just now
+                if other.name in village.wars:
+                    busy = True
+                elif visit(log, rng, year, village, other, alive_in[village.name], alive_in[other.name], hunger.get(village.name), add, change):
                     busy = True
             if busy:
                 continue
@@ -765,8 +772,6 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                     feel(log, year, village, other, f"had a quiet year with {other.name}", feeling.met, trust=QUIET_TRUST, fear=-1)
 
         # the wars
-        def change(village, other, what, caused_by, trust=0, fear=0):
-            return feel(log, year, village, other, what, caused_by, trust, fear)
         def take_food(village, here, there, attack):
             loot(log, year, village, here, there, attack)
         treaties = war.go_on(villages, alive_in, act_event if acting else None, year, rng, log, add, change, take_food)
@@ -858,6 +863,8 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         for village in list(villages):
             if settling.wants_to_leave(living_in(village.name), rng):
                 leave(village, year)
+        if year % 10 == 0:
+            prayers = war.pray(villages, {village.name: living_in(village.name) for village in villages}, year, log, add)
 
     if print_all:
         print("\nEvent Log:")
