@@ -23,6 +23,8 @@ const lamp = (g, x, y, r, a = 1) => { disc(g, x, y, r * 4.5, `rgba(255,206,110,$
 
 const CLOTHES = ["#B8506A", "#3F8A9A", "#D8963F", "#6A5A9A", "#5E8A5A", "#C46A4A", "#4A6A9A", "#A8788A"];
 export const LOW_TANSY = "Low Tansy";
+// Villages by number: 0 Low Tansy, 1 Cutter's Rest, 2 Ninefold. Only Cutter's Rest is east of the river.
+export const east = town => town === 1;
 
 const STRIDE = 3; // how far each foot swings
 
@@ -48,13 +50,13 @@ export class Painter {
     this.depth = this.H - this.TOP;
     const { W, depth: D } = this, wide = W > 760;
     this.wide = wide;
-    this.towns = wide ? [[W * .3, D * .31], [W * .775, D * .33]] : [[W * .33, D * .47], [W * .78, D * .27]];
+    this.towns = wide ? [[W * .3, D * .31], [W * .775, D * .33], [W * .095, D * .2]] : [[W * .33, D * .47], [W * .78, D * .27], [W * .25, D * .17]];
     this.mountain = [W * .8, D * .05];
     this.stones = wide ? [W * .452, D * .53] : [W * .3, D * .7];
-    this.graveyard = wide ? [[W * .06, D * .42], [W * .925, D * .47]] : [[W * .08, D * .68], [W * .74, D * .47]];
-    this.fields = wide ? [[W * .235, D * .57], [W * .76, D * .59]] : [[W * .62, D * .7], [W * .84, D * .42]];
+    this.graveyard = wide ? [[W * .06, D * .42], [W * .925, D * .47], [W * .045, D * .62]] : [[W * .08, D * .68], [W * .74, D * .47], [W * .08, D * .29]];
+    this.fields = wide ? [[W * .235, D * .57], [W * .76, D * .59], [W * .16, D * .335]] : [[W * .62, D * .7], [W * .84, D * .42], [W * .4, D * .255]];
     this.grids = {};
-    this.slots = [[], []];
+    this.slots = [[], [], []];
     this.trees = this.greens = null;
     this.home();
   }
@@ -66,7 +68,7 @@ export class Painter {
   bump(x, y, p, a, b) { return Math.exp(-((x - p[0]) ** 2) / (a * a) - ((y - p[1]) ** 2) / (b * b)); }
   height(x, y) {
     const { W, towns, mountain: m } = this;
-    const flat = 1 - .88 * Math.max(this.bump(x, y, towns[0], 190, 105), this.bump(x, y, towns[1], 150, 95));
+    const flat = 1 - .88 * Math.max(this.bump(x, y, towns[0], 190, 105), this.bump(x, y, towns[1], 150, 95), .8 * this.bump(x, y, towns[2], 105, 62));
     const bank = Math.abs(x - this.river(y));
     let h = (noise(x * .012 + 3, y * .019 + 8) * .5 + noise(x * .04, y * .055 + 2) * .22) * flat + .1 * (1 - flat);
     const up = Math.max(0, 1 - Math.hypot((x - m[0]) / 175, (y - m[1]) / 78)); // one tall silver mountain
@@ -82,15 +84,16 @@ export class Painter {
   housePos(town, n) {
     const slots = this.slots[town];
     if (!slots.length) {
-      const [cx, cy] = this.towns[town], squash = this.wide ? .66 : .8, reach = this.wide ? 1.32 : 1;
+      const [cx, cy] = this.towns[town], squash = this.wide ? .66 : .8, reach = this.wide ? 1.32 : 1, camp = town === 2, plains = this.towns[2];
       for (let i = 0; slots.length < 40 && i < 900; i++) {
-        const a = i * 2.39996 + 2.6 + town, r = 24 + 25 * Math.sqrt(i);
+        const a = i * 2.39996 + 2.6 + town, r = camp ? 15 * Math.sqrt(i) : 24 + 25 * Math.sqrt(i);
         const x = cx + Math.cos(a) * r * reach, y = cy + Math.sin(a) * r * squash;
         if (x < 40 || x > this.W - 44 || y < this.depth * .13 || y > this.depth * (this.wide ? .5 : .62)) continue;
         const side = x - this.river(y);
-        if (town ? side < 52 : side > -52) continue;
+        if (east(town) ? side < 52 : side > -52) continue;
+        if (camp ? r > 105 : Math.abs(x - plains[0]) < 112 && Math.abs(y - plains[1]) < 66) continue; // Ninefold's tents stand close together
         if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 70 || this.nearGraves(x, y, 14)) continue;
-        if (slots.some(s => Math.abs(s[0] - x) < 68 && Math.abs(s[1] - y) < 54)) continue;
+        if (slots.some(s => Math.abs(s[0] - x) < (camp ? 46 : 68) && Math.abs(s[1] - y) < (camp ? 34 : 54))) continue;
         slots.push([x, y]);
       }
       if (!slots.length) slots.push([cx, cy]);
@@ -99,12 +102,12 @@ export class Painter {
   }
   // Open ground in each village, clear of houses, for weddings and customs.
   greenPos(town, n) {
-    this.greens ??= [0, 1].map(t => {
+    this.greens ??= [0, 1, 2].map(t => {
       this.housePos(t, 1);
       const [cx, cy] = this.towns[t], taken = this.slots[t].slice(0, 9), spots = [];
       for (let i = 0; i < 700 && spots.length < 5; i++) {
         const a = i * 2.39996, d = 7 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.3, y = cy + 26 + Math.sin(a) * d * .8, f = this.fields[t];
-        if (x < 50 || x > this.W - 50 || y < this.depth * .16 || y > this.depth * .66 || Math.abs(x - this.river(y)) < 62 || (x < this.river(y)) !== !t) continue;
+        if (x < 50 || x > this.W - 50 || y < this.depth * .16 || y > this.depth * .66 || Math.abs(x - this.river(y)) < 62 || (x > this.river(y)) !== east(t)) continue;
         if (taken.some(s => Math.abs(s[0] - x) < 52 && y - s[1] > -58 && y - s[1] < 40) || (Math.abs(x - f[0]) < 105 && Math.abs(y - f[1]) < 42)) continue;
         if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 80 || this.nearGraves(x, y, 20) || spots.some(s => Math.hypot(s[0] - x, (s[1] - y) * 1.5) < 70)) continue;
         spots.push([x, y]);
@@ -134,8 +137,8 @@ export class Painter {
     for (let j = -1; j < (H - TOP) / sy + 7 / k; j++) for (let i = -1; i < W / sx + 2; i++) {
       const a = hash(i, j), b = hash(i + .5, j), x = i * sx + (a - .5) * 9 * k, y = j * sy + (b - .5) * 6 * k;
       const h = this.height(x, y), slope = (h - this.height(x - 9, y)) * 5;
-      const town = Math.min(...this.towns.map(p => Math.hypot(x - p[0], (y - p[1]) * 1.5)));
-      list.push({ x, y, h, slope, town, side: x < this.river(y) ? 0 : 1, bank: Math.abs(x - this.river(y)), a, k: hash(i, j + 9),
+      const far = this.towns.map(p => Math.hypot(x - p[0], (y - p[1]) * 1.5)), town = Math.min(far[0], far[1]);
+      list.push({ x, y, h, slope, town, camp: far[2], side: x < this.river(y) ? 0 : 1, bank: Math.abs(x - this.river(y)), a, k: hash(i, j + 9),
         light: (hash(i, j + .5) - .5) * 30, w: (9 + a * 5) * k * 1.08, len: (7 + b * 8) * k, turn: (noise(x * .02, y * .03) - .5) * 1.4, wood: noise(x * .018 + 30, y * .025) });
     }
     return this.grids[key] = list;
@@ -144,11 +147,11 @@ export class Painter {
   treeList() {
     if (this.trees) return this.trees;
     const list = [], { W, depth: D } = this;
-    for (const t of [0, 1]) this.housePos(t, 1);
+    for (const t of [0, 1, 2]) this.housePos(t, 1);
     for (let i = 0; i < 620; i++) {
       const x = hash(i, 11) * W, y = 14 + hash(i, 12) * (D + 10);
       if (Math.abs(x - this.river(y)) < 30 || noise(x * .018 + 30, y * .025) < .42 || this.height(x, y) > .85) continue;
-      if (this.towns.some((p, n) => Math.hypot((x - p[0]) / (n && !this.wide ? .75 : 1), (y - p[1]) * 1.5) < 150)) continue;
+      if (this.towns.some((p, n) => Math.hypot((x - p[0]) / (n && !this.wide ? .75 : 1), (y - p[1]) * 1.5) < (n === 2 ? 105 : 150))) continue;
       if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 62 || this.nearGraves(x, y, 18)) continue;
       if (this.fields.some(f => Math.abs(x - f[0]) < 100 && Math.abs(y - f[1]) < 44)) continue;
       list.push([x, y, .85 + hash(i, 14) * .7, i]);
@@ -171,6 +174,7 @@ export class Painter {
     const seen = (x, y) => x > x0 && x < x1 && y > y0 && y < y1;
     const dry = scene.dry, dryAll = (dry[0] + dry[1]) / 2, dusk = scene.dusk || 0;
     const wild = scene.towns.map(t => t.left === null ? 0 : smooth(t.left / 45)); // how far each empty village has grown over
+    const camp = scene.towns[2]?.settled ? 1 - wild[2] : 0; // ground worn bare by Ninefold's tents
 
     for (let j = 0; j < TOP / 11 + 5; j++) for (let i = -1; i < W / 20 + 1; i++) {
       const x = i * 20 + hash(i, j) * 17, y = j * 11 + hash(i, j + 30) * 8;
@@ -194,6 +198,7 @@ export class Painter {
         [r, G, b] = wood ? [64, 120, 98] : [124, 162, 94];
         [r, G, b] = mixC([r, G, b], wood ? [112, 116, 82] : [188, 158, 96], d * .75);
         if (k.town < 170) [r, G, b] = mixC([r, G, b], [204, 170, 116], .5 * (1 - k.town / 170) + .06).map((v, i) => mix(v, [92, 142, 88][i], wild[k.side] * .6 * (1 - k.town / 170))); // grass takes back an empty village
+        if (camp && k.camp < 105) [r, G, b] = mixC([r, G, b], [204, 170, 116], camp * .5 * (1 - k.camp / 105));
         [r, G, b] = mixC([r, G, b], [120, 86, 134], smooth((k.h - .55) / .34));
         [r, G, b] = mixC([r, G, b], [238, 232, 247], smooth((k.h - 1.3) / .3));
         const s = k.slope;
@@ -221,7 +226,7 @@ export class Painter {
     this.crossing(g, scene);
 
     const items = [];
-    scene.towns.forEach((town, n) => { if (town.settled) this.field(g, n, town); });
+    scene.towns.forEach((town, n) => { if (!town.settled) return; if (n === 2) this.herd(items, g, town); else this.field(g, n, town); if (town.alive && town.habit) this.habit(items, g, n, scene); });
     this.saplings(scene).forEach(([x, y, z, i]) => items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, 0, dusk)]));
     for (const [x, y, z, i] of this.treeList()) items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, dry[x < this.river(y) ? 0 : 1], dusk)]);
     for (const house of scene.houses) {
@@ -288,11 +293,11 @@ export class Painter {
   // Trees that seed themselves in a village once nobody is there to clear them.
   saplings(scene) {
     const list = [];
-    scene.towns.forEach(({ left }, t) => {
-      if (left === null) return;
+    scene.towns.forEach(({ left, settled }, t) => {
+      if (left === null || !settled) return;
       const [cx, cy] = this.towns[t];
       for (let i = 0; i < 34; i++) {
-        const age = left - 8 - hash(i, 51 + t) * 55, a = i * 2.39996, d = 24 * Math.sqrt(i + 1), x = cx + Math.cos(a) * d * 1.15, y = cy + 40 + Math.sin(a) * d * .75;
+        const age = left - 8 - hash(i, 51 + t) * 55, a = i * 2.39996, d = (t === 2 ? 13 : 24) * Math.sqrt(i + 1), x = cx + Math.cos(a) * d * 1.15, y = cy + 40 + Math.sin(a) * d * .75;
         if (age <= 0 || x < 12 || x > this.W - 12 || y < 14 || y > this.depth || Math.abs(x - this.river(y)) < 34 || this.nearGraves(x, y, 14)) continue;
         if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 62 || scene.houses.some(h => Math.abs(h.x - x) < 24 && y > h.y - 8 && y - h.y < 34)) continue;
         list.push([x, y, (.25 + .75 * smooth(age / 30)) * (.85 + hash(i, 14) * .6), i]);
@@ -308,6 +313,59 @@ export class Painter {
     for (let i = 0; i < Math.round(26 * u); i++) {
       const a = x + (hash(i, n + 33) - .5) * 42 * s, b = z - hash(i, n + 34) ** 1.6 * (town ? 32 : 36) * s * u;
       dab(g, a, b + 3 * s, a + 2 * s, b - 3 * s, 3.8 * s, ["#4E7A54", "#6B975E", "#8DAF68"][i % 3]);
+    }
+  }
+
+  // Ninefold follows its goats instead of sowing a field. A good year brings more of them.
+  herd(items, g, { harvest, alive }) {
+    if (!alive) return;
+    const [cx, cy] = this.fields[2];
+    for (let i = 0; i < (harvest === "good" ? 12 : 6); i++) {
+      const x = cx + (hash(i, 71) - .5) * (this.wide ? 120 : 90), y = cy + (hash(i, 72) - .5) * 44, z = this.ground(x, y), s = this.size(y), d = hash(i, 73) > .5 ? 1 : -1, coat = ["#EFE6DC", "#C9A27C", "#6A5048"][i % 3];
+      items.push([y, () => {
+        oval(g, x, z + 1, 8 * s, 2.4 * s, "rgba(40,24,50,.3)");
+        for (const l of [-4, -2, 3, 5]) dab(g, x + l * s, z - 4 * s, x + l * s, z, 1.4 * s, "#3A2A3E");
+        dab(g, x - 4 * s, z - 6 * s, x + 4 * s, z - 6 * s, 5.5 * s, coat); dab(g, x + d * 6 * s, z - 8 * s, x + d * 8.5 * s, z - 7 * s, 3.4 * s, coat);
+        dab(g, x + d * 6 * s, z - 10 * s, x + d * 4 * s, z - 12.5 * s, 1.2 * s, "#4A3A44");
+      }]);
+    }
+  }
+
+  // What a village does differently now, because of something that happened to it.
+  habit(items, g, town, scene) {
+    const { habit } = scene.towns[town];
+    if (/well/.test(habit)) {
+      const [x, y] = this.greenPos(town, 1), z = this.ground(x, y), s = this.size(y);
+      items.push([y, () => {
+        oval(g, x + 2, z + 2, 17 * s, 6 * s, "rgba(40,24,50,.35)");
+        dab(g, x - 9 * s, z - 5 * s, x - 9 * s, z - 27 * s, 2.6 * s, "#5A3A32"); dab(g, x + 9 * s, z - 5 * s, x + 9 * s, z - 27 * s, 2.6 * s, "#5A3A32");
+        for (let i = 0; i < 7; i++) dab(g, x + (-10 + i * 3.4) * s, z - 2 * s, x + (-10 + i * 3.4) * s, z - 6 * s, 4 * s, ["#A898AC", "#8E809A", "#C4B6C2"][i % 3]);
+        oval(g, x, z - 9 * s, 10 * s, 3 * s, "#2A3A58"); dab(g, x, z - 25 * s, x, z - 13 * s, 1.1 * s, "#E0C088"); dab(g, x, z - 13 * s, x, z - 11 * s, 4 * s, "#8A5A44");
+        poly(g, [[x - 15 * s, z - 25 * s], [x, z - 37 * s], [x + 15 * s, z - 25 * s]], "#A85A48"); dab(g, x - 14 * s, z - 26 * s, x, z - 37 * s, 2 * s, "#E09A7E");
+      }]);
+      return;
+    }
+    for (const h of scene.houses) {
+      if (h.town !== town || h.fallen !== null || !h.people) continue;
+      const x = h.x + 34 * this.size(h.y) * (town === 2 ? .72 : 1), y = h.y + 7, z = this.ground(x, y), s = this.size(y);
+      items.push([y, () => {
+        if (/outdoors/.test(habit)) for (let i = 0; i < Math.min(h.people, 3); i++) { // beds in the open, away from the roof
+          const a = x + (i - .6) * 4 * s, b = z + (i - 1) * 7 * s;
+          oval(g, a, b + 2 * s, 11 * s, 3 * s, "rgba(40,24,50,.3)"); dab(g, a - 8 * s, b, a + 8 * s, b, 4.6 * s, "#EADBC2"); dab(g, a - 2 * s, b - .6 * s, a + 8 * s, b - .6 * s, 4.4 * s, CLOTHES[(h.n + i * 3) % 8]); dab(g, a - 7.5 * s, b - 1.4 * s, a - 6 * s, b - 1.4 * s, 3 * s, "#FFF6E6");
+        }
+        else if (/store/.test(habit)) { // a little barn on legs, with sacks under it
+          oval(g, x, z + 1, 12 * s, 3.6 * s, "rgba(40,24,50,.35)");
+          for (const d of [-7, 7]) dab(g, x + d * s, z, x + d * s, z - 8 * s, 2.2 * s, "#4A3038");
+          for (let i = 0; i < 3; i++) dab(g, x - 7 * s, z - (9 + i * 3.4) * s, x + 7 * s, z - (9 + i * 3.4) * s, 3.8 * s, i % 2 ? "#C98F5E" : "#B87C50");
+          poly(g, [[x - 12 * s, z - 17 * s], [x, z - 27 * s], [x + 12 * s, z - 17 * s]], "#7E3548"); dab(g, x - 11 * s, z - 17.5 * s, x, z - 27 * s, 1.8 * s, "#E09A7E");
+          oval(g, x - 2 * s, z - 2 * s, 3.4 * s, 3.4 * s, "#D2AC72"); oval(g, x + 3 * s, z - 2 * s, 3 * s, 3 * s, "#B08A54");
+        }
+        else if (/their own/.test(habit)) { // a fence, and a gate that's shut
+          const w = 27 * s * (town === 2 ? .8 : 1), v = this.ground(h.x, h.y + 15);
+          for (let i = 0; i <= 8; i++) dab(g, h.x - w + i * w / 4, v + 2 * s, h.x - w + i * w / 4, v - 7 * s, 2.4 * s, "#5A3A32");
+          for (const u of [-2, -5.5]) dab(g, h.x - w, v + u * s, h.x + w, v + u * s, 1.7 * s, "#A87850");
+        }
+      }]);
     }
   }
 
@@ -345,6 +403,14 @@ export class Painter {
       for (let i = 0; i < 6; i++) dab(g, x + (-22 + i * 4) * s, z - 28.5 * s, x + (-15 + i * 2.7) * s, z - (34 + i * 2) * s, 2.2 * s, i % 2 ? "rgba(255,214,170,.35)" : "rgba(60,20,40,.22)");
       dab(g, x - 25 * s, z - 27 * s, x - 3 * s, z - 49 * s, 2.4 * s, dim(empty ? "#94808A" : "#E09A7E"));
       dab(g, x + 4 * s, z - 11 * s, x + 4 * s, z - 20 * s, 6 * s, dim("#4A2C34"));
+    } else if (town === 2) { // Ninefold: hide tents that can be gone by morning
+      const [light, dark, band] = empty ? ["#8E7C78", "#665660", "#75616A"] : [["#E6C99A", "#B98E66", "#B8506A"], ["#DDB98C", "#AA7C5C", "#3F8A9A"], ["#EBD7B4", "#BE9A74", "#D8963F"]][n % 3];
+      for (const d of [-4, 0, 5]) dab(g, x + d * .4 * s, z - 34 * s, x - d * s, z - 44 * s, 1.8 * s, dim("#4A3038"));
+      poly(g, [[x - 19 * s, z + 2 * s], [x, z - 38 * s], [x + 5 * s, z + 4 * s]], dim(light)); poly(g, [[x + 5 * s, z + 4 * s], [x, z - 38 * s], [x + 19 * s, z]], dim(dark));
+      for (const u of [.3, .55]) dab(g, x - 19 * (1 - u) * s, z + 2 * s - 40 * u * s, x + 19 * (1 - u) * s, z - 38 * u * s, 2.8 * s, dim(band));
+      dab(g, x - 19 * s, z + 2 * s, x, z - 38 * s, 2 * s, dim(empty ? "#94808A" : "#FFF0CC")); poly(g, [[x - 11 * s, z + 3 * s], [x - 4 * s, z - 15 * s], [x + 1 * s, z + 4 * s]], dim("#3A2430"));
+      if (!empty) lamp(g, x - 5 * s, z - 3 * s, 2.2 * s, .7 + dusk * .3);
+      return;
     } else { // Cutter's Rest: cut stone under slate
       for (let j = 0; j < 5; j++) for (let i = 0; i < 4; i++) dab(g, x + (-16 + i * 9 + (j % 2) * 2) * s, z - (2 + j * 5) * s, x + (-10 + i * 9 + (j % 2) * 2) * s, z - (2.4 + j * 5) * s, 5.2 * s, dim(empty ? ["#77707E", "#676070"][(i + j) % 2] : ["#A898AC", "#BBAAB4", "#8E809A"][(i * 2 + j) % 3]));
       dab(g, x + 18 * s, z, x + 18 * s, z - 21 * s, 5 * s, dim("#62526E"));
@@ -363,7 +429,7 @@ export class Painter {
     oval(g, x, z + 1, 30 * s, 10 * s, `rgba(70,40,60,${.45 - grown * .25})`);
     for (let i = 0; i < 20; i++) {
       const u = (hash(i, n + 3) - .5) * 48 * s, up = hash(i, n + 5) * 13 * s * (1 - Math.abs(u) / 34 / s) * (1 - grown * .4), a = (hash(i, n + 7) - .5) * 1.9, len = (4 + hash(i, n + 9) * 8) * s;
-      dab(g, x + u - Math.cos(a) * len, z - up - Math.sin(a) * len * .6, x + u + Math.cos(a) * len, z - up + Math.sin(a) * len * .6, 3.6 * s, rgb(mixC((town ? [[142, 128, 150], [98, 86, 112]] : [[122, 76, 66], [168, 74, 80], [84, 54, 62]])[i % (town ? 2 : 3)], [104, 110, 92], grown * .7)));
+      dab(g, x + u - Math.cos(a) * len, z - up - Math.sin(a) * len * .6, x + u + Math.cos(a) * len, z - up + Math.sin(a) * len * .6, 3.6 * s, rgb(mixC([[[122, 76, 66], [168, 74, 80], [84, 54, 62]], [[142, 128, 150], [98, 86, 112]], [[214, 184, 140], [90, 60, 58]]][town][i % (town ? 2 : 3)], [104, 110, 92], grown * .7)));
     }
     for (let i = 0; i < 24 * grown; i++) {
       const u = (hash(i, n + 11) - .5) * 52 * s, v = hash(i, n + 12) * 10 * s;

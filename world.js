@@ -2,7 +2,7 @@
 // and handles acting, letting years pass, looking back, diaries and the opening.
 import { loadSim } from "./sim.js";
 import { History, TOWNS, short } from "./story.js";
-import { Painter, clamp, mix, smooth, hash } from "./paint.js";
+import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
 const $ = id => document.getElementById(id);
 const OPENING_SEED = 12540; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
@@ -33,9 +33,9 @@ function place(at) {
   if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
   if (at.stones) return p.stones;
   if (at.graves !== undefined) { const [x, y] = p.graveyard[at.graves]; return [x + 18, y + 26]; }
-  if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (at.bank ? 50 : -50), y]; }
+  if (at.bank !== undefined) { const y = p.towns[at.bank][1] + (at.bank ? 62 : 84); return [p.river(y) + (east(at.bank) ? 50 : -50), y]; }
   if (at.green !== undefined) return p.greenPos(at.green, at.n);
-  if (at.edge !== undefined) { const [x, y] = p.towns[at.edge], side = at.edge ? -1 : 1; return [x + side * (p.wide ? 118 : 62), y + 24 - (at.n % 3) * 26]; }
+  if (at.edge !== undefined) { const [x, y] = p.towns[at.edge], side = east(at.edge) ? -1 : 1; return [x + side * (p.wide ? 118 : 62), y + 24 - (at.n % 3) * 26]; }
   return p.towns[t];
 }
 
@@ -44,9 +44,11 @@ function buildScene(at, extra = {}) {
   for (const p of living) { if (!rooms.has(p.house)) rooms.set(p.house, []); rooms.get(p.house).push(p); }
   const houses = [...hist.houses.values()].filter(h => h.built <= at).map(h => { const [x, y] = paint.housePos(h.town, h.slot); return { ...h, x, y, people: rooms.get(h.n)?.length || 0, fallen: h.fell && h.fell.year <= at ? at - h.fell.year : null }; });
   const byNumber = new Map(houses.map(h => [h.n, h]));
+  // Ninefold never sleeps ten nights in one place, so its tents shift a little each year
+  for (const h of houses) if (h.town === 2 && h.fallen === null) { h.x += (hash(h.n, at) - .5) * 20; h.y += (hash(at, h.n) - .5) * 10; }
   const dry = TOWNS.map(town => { let bad = 0, n = 0; for (let y = Math.max(1, at - 4); y <= at; y++) for (const e of hist.inYear(y)) if (e.who === "the weather" && e.place === town) { n++; if (e.what === "was bad") bad += y > at - 2 ? 1.25 : .8; } return n ? clamp(bad / n - .22, 0, 1) : .1; });
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
-  const towns = TOWNS.map(town => ({ settled: true, left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
+  const towns = TOWNS.map(town => ({ settled: [...hist.people.values()].some(p => TOWNS[p.town] === town && p.from <= at), habit: state.villages.find(v => v.name === town)?.habit || null, left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
   const buried = [0, 0], graves = [];
   for (const p of hist.people.values()) if (p.died && p.died.year <= at) graves.push({ name: p.name, town: p.town, year: p.died.year, age: at - p.died.year, how: p.died.what });
   graves.sort((a, b) => a.year - b.year); // the yard holds 48, so the oldest stones wear away first
@@ -86,7 +88,7 @@ function show(to, { animate = false } = {}) {
   if (animate) {
     const n = scene.now;
     Object.assign(lasting, { act: n.act, souls: n.died.map(spot).filter(Boolean), births: n.born.map(spot).filter(Boolean), dust: n.fell.map(spot).filter(Boolean) });
-    if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: 1 - from }; }
+    if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: TOWNS.indexOf(n.raid.what.slice(7)) }; }
   }
   fx = lasting; yearStart = clock;
   $("slider").value = year; $("year").textContent = `Year ${year}`;
