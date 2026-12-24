@@ -5,6 +5,7 @@
 // around one valley, and the valley itself, which paint.js made. As you pull out, each one shrinks into
 // its place on the next and melts away at the edges.
 import { LANDS, clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp } from "./paint.js";
+import { boat, pack, party, traveler } from "./travelers.js";
 
 const RAD = Math.PI / 180;
 const REGION = 4.2; // how much closer the middle painting is than the whole planet
@@ -222,10 +223,12 @@ export class Globe {
       if (!q.seen) return;
       const dx = next.x - q.x, dy = next.y - q.y, d = Math.hypot(dx, dy) || 1, x = q.x - dy / d * side, y = q.y + dx / d * side;
       const angle = Math.acos(clamp(dot(this.valleys[a].at, this.valleys[b].at), -1, 1)), at3 = v => this.valleys[a].at.map((c, i) => (c * Math.sin((1 - v) * angle) + this.valleys[b].at[i] * Math.sin(v * angle)) / Math.sin(angle));
-      const wet = [-.02, 0, .02].filter(o => this.height(at3(clamp(w + o, 0, 1))) < 0).length > 1; // are they at sea?
+      const wet = [-.02, 0, .02].filter(o => { const p = at3(clamp(w + o, 0, 1)); return this.height(p) < 0 && Math.abs(p[1]) < .85; }).length > 1; // are they at sea, and not on the ice?
       const color = { army: "240,120,120", messenger: "150,240,208" }[trip.kind];
       if (color) line(v => { const p = way(v); return { ...p, x: p.x - dy / d * side, y: p.y + dx / d * side }; }, trip.begins, w, (trip.kind === "army" ? 2.6 : 1.8) * S, i => `rgba(${color},${.55 * i})`); // the way they've come
-      (wet ? this.boat : this.walker).call(this, g, trip, x, y, (dx < 0 ? -1 : 1), S * 1.15, still ? 0 : t);
+      const facing = dx < 0 ? -1 : 1, now = still ? 0 : t;
+      if (!wet) this.walker(g, trip, x, y, facing, S * 1.15, now);
+      else for (let i = trip.kind === "army" && trip.count > 3 ? 1 : 0; i >= 0; i--) boat(g, x - facing * i * 15 * S, y - i * 7 * S, S, facing, trip.kind, now + trip.event + i * 2); // a big army needs two
       this.walkers.push({ says: trip.says, x, y: y - 6 * S, r: 17 * S });
     });
     for (const letter of letters) {
@@ -238,29 +241,11 @@ export class Globe {
   }
   // Whoever is on the way, where they really are this year. A war is red, a family carries a lantern, and
   // someone running after an army is the same green as a letter.
-  boat(g, trip, x, y, way, S, t) {
-    const rock = Math.sin(t * 2 + trip.event) * 1.2 * S, many = trip.kind === "army" && trip.count > 3 ? 2 : 1;
-    for (let i = many - 1; i >= 0; i--) {
-      const bx = x - way * i * 13 * S, by = y - i * 6 * S + (i ? -rock : rock), sail = { army: "#D8505A", messenger: "#9CF2D2", family: "#F2D9A0", traders: "#FFF1D6" }[trip.kind];
-      dab(g, bx - 12 * S, by + 5 * S, bx + 12 * S, by + 5 * S, 2.4 * S, "rgba(214,240,240,.6)"); // the wake
-      g.fillStyle = "#2A1828"; g.beginPath(); g.moveTo(bx - 10 * S, by - 1 * S); g.lineTo(bx + 10 * S, by - 1 * S); g.lineTo(bx + 6 * S, by + 5 * S); g.lineTo(bx - 6 * S, by + 5 * S); g.fill();
-      dab(g, bx - 8 * S, by + .6 * S, bx + 8 * S, by + .6 * S, 1.8 * S, "#A8683E");
-      dab(g, bx, by, bx, by - 17 * S, 1.6 * S, "#2A1828");
-      g.strokeStyle = "#2A1828"; g.lineWidth = 1.4 * S; g.fillStyle = sail; g.beginPath(); g.moveTo(bx + way * S, by - 17 * S); g.quadraticCurveTo(bx + way * 13 * S, by - 9 * S, bx + way * 9 * S, by - 3 * S); g.lineTo(bx + way * S, by - 3 * S); g.closePath(); g.fill(); g.stroke();
-      if (trip.kind === "family") { disc(g, bx - way * 6 * S, by - 4 * S, 5 * S, "rgba(255,210,122,.35)"); disc(g, bx - way * 6 * S, by - 4 * S, 2 * S, "#FFD27A"); }
-    }
-  }
+  // They're painted by the same strokes as the people down in the valleys.
   walker(g, trip, x, y, way, S, t) {
-    const many = trip.kind === "messenger" || trip.suitor ? 1 : trip.kind === "traders" ? 2 : Math.min(5, Math.max(1, trip.count ?? 1)), coat = { army: "#D8505A", messenger: "#9CF2D2", family: "#F2C078", traders: "#FFF1D6" }[trip.kind];
-    oval(g, x, y + 2 * S, (6 + many * 4) * S, 4 * S, "rgba(30,18,44,.45)");
-    for (let i = many - 1; i >= 0; i--) {
-      const px = x - way * (i - (many - 1) / 2) * 6.5 * S, py = y + (i % 2) * 2.4 * S - Math.abs(Math.sin(t * (trip.kind === "messenger" ? 9 : 5) + i * 1.7)) * 1.5 * S;
-      dab(g, px, py, px, py - 6 * S, 6 * S, "#2A1828"); dab(g, px, py - .5 * S, px, py - 5.5 * S, 3.8 * S, coat); // a dark edge, so they show up on any ground
-      disc(g, px, py - 10.5 * S, 3.2 * S, "#2A1828"); disc(g, px, py - 10.5 * S, 2.2 * S, "#F3C9A4");
-      if (trip.kind === "army") { dab(g, px + way * 3.6 * S, py + S, px + way * 3.6 * S, py - 17 * S, 1.4 * S, "#2A1828"); if (i === 0) { g.fillStyle = "#D8505A"; g.beginPath(); g.moveTo(px + way * 3.6 * S, py - 18 * S); g.lineTo(px - way * 7 * S, py - 14.5 * S); g.lineTo(px + way * 3.6 * S, py - 11 * S); g.fill(); } }
-    }
-    if (trip.kind === "traders") { const px = x - way * 13 * S; oval(g, px, y - 5 * S, 7 * S, 4.6 * S, "#2A1828"); oval(g, px, y - 5 * S, 5.6 * S, 3.4 * S, "#8A5A3C"); dab(g, px - 3 * S, y - 2 * S, px - 3 * S, y + 2 * S, 1.8 * S, "#2A1828"); dab(g, px + 3 * S, y - 2 * S, px + 3 * S, y + 2 * S, 1.8 * S, "#2A1828"); oval(g, px, y - 9.5 * S, 4.4 * S, 3 * S, "#F0C24F"); }
-    if (trip.kind === "family") { const px = x + way * (many * 3.2 + 3) * S; disc(g, px, y - 7 * S, 6 * S, "rgba(255,210,122,.35)"); disc(g, px, y - 7 * S, 2.2 * S, "#FFD27A"); }
+    const s = S * .8, people = party(trip).slice(0, 6), long = trip.kind === "traders" ? 24 : 0, mid = people.reduce((sum, p) => sum + p.along, 0) / people.length;
+    if (trip.kind === "traders") pack(g, x - way * long * .8 * s, y + 1, s, way, t * 5);
+    people.map(who => ({ who, y: y + who.across * .7 * s })).sort((a, b) => a.y - b.y).forEach(({ who, y: py }) => traveler(this.p, g, who, { x: x + way * (who.along - mid + long * .5) * .85 * s, z: py, s, step: t * 5 + who.seed, gait: t ? 1 : 0 }, way, t));
   }
   deed(g, what, { x, y }, u, t, S, still) {
     const swell = still ? .8 : Math.sin(Math.PI * clamp(u, 0, 1));

@@ -30,6 +30,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 
 - `globe.js` paints the planet and the zoom, and `atlas.js` works out what you see from up there.
 - `paint.js` paints one valley and the old paintings underneath.
+- `travelers.js` paints everyone who's between valleys, for both `globe.js` and `paint.js`: armies, traders, families and boats.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food. `famine.py` decides when.
