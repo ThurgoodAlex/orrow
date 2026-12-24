@@ -1,11 +1,12 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log,
 // and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "famine.py"];
 const OPTIONAL = ["powers.py", "war.py"]; // strength and the newer acts, and wars
 const GLUE = `
 import json
 from dataclasses import asdict
+import famine
 import villager
 
 log = []
@@ -26,7 +27,8 @@ def strength(year):
     return villager.strength_in(log, year)
 
 def world_in(year):
-    return json.dumps({"people": [asdict(p) for p in villager.rebuild(log, year)], "villages": [asdict(v) for v in villager.rebuild_villages(log, year)]})
+    people, villages = villager.rebuild(log, year), villager.rebuild_villages(log, year)
+    return json.dumps({"people": [asdict(p) for p in people], "villages": [asdict(v) for v in villages], "warnings": famine.warnings(people, villages)})
 `;
 
 export async function loadSim() {
