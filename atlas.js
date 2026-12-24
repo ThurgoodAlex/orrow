@@ -1,6 +1,7 @@
 // What you see and what the captions say when you're looking at the whole planet. Like story.js, it
 // only reads the log, but it knows a little about every valley where story.js knows everything about one.
 import { letterLine, short } from "./story.js";
+import { visitors } from "./travelers.js";
 
 const NAMES = new Intl.ListFormat("en");
 const DID = { "shook the ground": v => `You shook ${v}.`, "sent rain": v => `You sent rain to ${v}.`, "lifted the stone": () => "You lifted the stone by Low Tansy.", "sent a storm": (v, on) => `You sent a storm to ${on[0]}.`, "melted the river": v => `You melted the river in ${v}.`, "raised a mountain": (v, on) => `You raised a mountain between ${on[0]} and ${on[1]}.`, "stayed silent": () => "You said nothing, and it was quiet everywhere." };
@@ -32,6 +33,14 @@ export class Atlas {
     for (const e of this.news) if (e.details.knows && e.year <= year) { const pair = [this.valleyOf(e.place), this.valleyOf(e.details.knows)].sort(); pairs.set(String(pair), pair); }
     const acts = this.actsIn(year).filter(e => !/^was too tired/.test(e.what)).map(e => ({ what: e.what, valley: e.details.valley ? this.map.valleys.findIndex(v => v.name === e.details.valley) : null }));
     return { towns, letters, trips, friends: [...pairs.values()], acts };
+  }
+  // Everyone from somewhere else who can be seen from one valley this year, and its own people as they leave.
+  visitors(n, year) {
+    return visitors(this.trips, year, this.map.valleys[n].towns).map(v => {
+      const came = v.what !== "arriving" ? null : this.news.find(e => e.caused_by === v.event && e.year === year && (e.details.sender || e.details.returned !== undefined));
+      const shut = came && this.news.some(e => e.caused_by === came.id && /^shut its gates/.test(e.what));
+      return { ...v, id: came?.id, fight: came?.details.surprised !== undefined && !shut, surprised: came?.details.surprised, says: !came ? this.tripLine(v) : came.details.sender ? letterLine(came, this.byId) : `${came.who} ${came.what}.` };
+    });
   }
   // Who that is, when you tap someone on the way.
   tripLine(t) {

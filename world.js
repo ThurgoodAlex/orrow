@@ -93,6 +93,9 @@ function buildScene(at, extra = {}) {
   made.watch = [...new Set(hist.watchFires(at).map(f => TOWNS.indexOf(f.town)))];
   made.wars = hist.wars.filter(w => w.start.year <= at && (w.end === null || w.end > at)).map(w => w.pair);
   for (const battle of now.battles) lineUp(made, battle);
+  const slots = [0, 0, 0]; // so that they don't all stand in the same place
+  made.visitors = opening ? [] : atlas.visitors(here, at).sort((a, b) => (b.kind === "army") - (a.kind === "army")).map(v => ({ ...v, slot: v.what === "coming" ? 0 : slots[v.town]++ })).filter(v => v.slot < 5);
+  for (const v of made.visitors) if (v.fight) defend(made, v);
   if (now.party) gather(made, now.party);
   return made;
 }
@@ -107,6 +110,16 @@ function lineUp(made, { pair, sides, fighters }) {
       p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side; p.shield = made.towns[village(p.name)].age;
     });
   }
+}
+
+// The village an army came for. If they thought there was peace, only half of them have a spear in time.
+function defend(made, { town, surprised }) {
+  const { to: [x, y] } = paint.road(town), side = -paint.side(town);
+  made.people.filter(p => !p.at && p.house?.town === town && p.age >= 16 && p.age <= 60 && !p.sick).slice(0, 10).forEach((p, i) => {
+    const py = y - 26 + (i % 5) * 13, px = x + side * (24 + Math.floor(i / 5) * 17 + (i % 2) * 5);
+    p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.05, step: 0, charge: -side };
+    if (!surprised || i % 2) { p.spear = -side; p.shield = made.towns[town].age; }
+  });
 }
 
 // Weddings, feasts and songs happen out in the world, where the log says they were held.
@@ -138,6 +151,7 @@ function show(to, { animate = false } = {}) {
     if (n.act === "sent a storm") lasting.stormOn = on.map(name => TOWNS.indexOf(name));
     if (n.act === "raised a mountain") { const [x, y] = paint.ridgePos(on.map(name => TOWNS.indexOf(name))); lasting.dust.push({ x, y }, { x: x - 40, y }, { x: x + 40, y }); }
     for (const battle of n.battles) { const [x, y] = paint.battlefield(battle.pair); for (let i = 0; i < battle.dead; i++) lasting.souls.push({ x: x + (hash(i, year) - .5) * 80, y: y + (hash(year, i) - .5) * 40 }); }
+    for (const v of scene.visitors) if (v.fight) { const { to: [x, y] } = paint.road(v.town); hist.effects(v.id).filter(e => /^died (in battle|far from home)$/.test(e.what)).forEach((e, i) => lasting.souls.push({ x: x + (hash(i, year) - .5) * 80, y: y + (hash(year, i) - .5) * 40 })); }
     if (n.raid) { const from = TOWNS.indexOf(n.raid.who); lasting.torches = { from, to: TOWNS.indexOf(n.raid.what.slice(7)) }; }
   }
   fx = lasting; yearStart = clock;
@@ -672,7 +686,7 @@ canvas.addEventListener("pointermove", e => {
     touch.last = p;
     return;
   }
-  if (!touch) { if (!looking && !opening) { const t = under(p); hover = t?.type === "spot" ? t.id : null; scene.hover = hover; canvas.classList.toggle("pointing", !!t); canvas.title = t ? (t.type === "spot" ? scene.spots.find(s => s.id === t.id)?.story.title || "" : short(t.name)) : ""; } return; }
+  if (!touch) { if (!looking && !opening) { const t = under(p); hover = t?.type === "spot" ? t.id : null; scene.hover = hover; canvas.classList.toggle("pointing", !!t); canvas.title = t ? (t.type === "spot" ? scene.spots.find(s => s.id === t.id)?.story.title || "" : t.name ? short(t.name) : "") : ""; } return; }
   if (e.pointerId !== touch.id) return;
   touch.moved = Math.max(touch.moved, Math.hypot(p[0] - touch.from[0], p[1] - touch.from[1]));
   if (looking?.picture) { const n = Math.max(1, Math.ceil(Math.hypot(p[0] - touch.last[0], p[1] - touch.last[1]) / 14)); for (let i = 1; i <= n; i++) rub(mix(touch.last[0], p[0], i / n), mix(touch.last[1], p[1], i / n), 2); }
@@ -695,7 +709,7 @@ canvas.addEventListener("pointerup", e => {
     if (moved > 10) return;
     const t = under(from);
     if (!t) return closeBook();
-    if (t.type === "spot") lookBack(scene.spots.find(s => s.id === t.id).story); else openDiary(t.name);
+    if (t.type === "spot") lookBack(scene.spots.find(s => s.id === t.id).story); else if (t.type === "visitor") { if (playing) stop(); say(t.says); } else openDiary(t.name);
   });
 });
 canvas.addEventListener("contextmenu", e => e.preventDefault());
@@ -747,7 +761,7 @@ function tick(dt) {
     else { news.trip = null; farButton(); if (scene.year !== year) show(year); else { say(caption(), atlas.elsewhere(here, year)); warn(); notice(); } idle(); } // you're down
     return nextYear(since);
   }
-  fx.still = calm; fx.moving = !!camMove;
+  fx.still = calm; fx.moving = !!camMove; fx.since = since;
   if (looking) fx.lamps = null;
   paint.live(scene, calm ? 1 : clock, fx);
   if (looking?.picture) {

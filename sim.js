@@ -46,7 +46,7 @@ def on_the_way():
     for trip in trips:
         details = log[trip.event].details
         found.append({"kind": trip.kind, "event": trip.event, "from": trip.origin, "to": trip.to, "sent": trip.sent, "arrives": trip.arrives, "begins": trip.begins, "ends": trip.ends,
-                      "until": trip.until, "count": details.get("army") or details.get("leaving") or details.get("soldiers") or 1, "goods": details.get("goods"), "suitor": details.get("suitor"), "home": "home_from" in details or "marched" in details})
+                      "until": trip.until, "count": details.get("army") or details.get("leaving") or details.get("soldiers") or 1, "goods": details.get("goods"), "suitor": details.get("suitor"), "arms": details.get("arms"), "home": "home_from" in details or "marched" in details})
     armies = {trip.event: trip for trip in trips}
     for event in log:
         if "called" in event.details:

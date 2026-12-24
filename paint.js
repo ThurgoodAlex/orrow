@@ -1,6 +1,8 @@
 // Everything that draws. It is handed a plain description of one year (a "scene", made in world.js)
 // and paints it. It never sees Python or the log, so painting can't change history.
 
+import { onTheRoad } from "./travelers.js";
+
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, k) => a + (b - a) * k;
 const smooth = u => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
@@ -70,7 +72,7 @@ export class Painter {
     this.fields = wide ? [[W * .235, D * .57], [W * .76, D * .59], [W * .16, D * .335]] : [[W * .62, D * .7], [W * .84, D * .42], [W * .4, D * .255]];
     this.grids = {};
     this.slots = [[], [], []];
-    this.trees = this.greens = this.forges = null;
+    this.trees = this.greens = this.forges = this.roads = null;
     this.home();
   }
 
@@ -146,6 +148,35 @@ export class Painter {
     }
     return this.forges[town] = [cx + (east(town) ? 60 : -60), cy + 60];
   }
+  // How strangers come into each village: over the hills, by the clearest way there is, to open ground at its edge.
+  road(town) {
+    this.roads ??= [];
+    if (this.roads[town]) return this.roads[town];
+    [0, 1, 2].forEach(t => { this.housePos(t, 1); this.forgePos(t); });
+    const { W, depth: D } = this, [cx, cy] = this.towns[town], small = this.wide ? 1 : .72;
+    const things = [0, 1, 2].flatMap(t => [...this.slots[t].slice(0, 11).map(([x, y]) => [x, y - 12, 48, 34]), [...this.fields[t], 105, 40], [this.graveyard[t][0] + 18, this.graveyard[t][1] + 20, 56, 42], [...this.forges[t], 34, 28]]);
+    if (this.land.stones) things.push([...this.stones, 60, 42]);
+    const room = (x, y) => Math.min(...things.map(([a, b, w, h]) => Math.hypot((x - a) / w, (y - b) / h) / small));
+    const ok = (x, y) => (x > this.river(y)) === east(town) && Math.abs(x - this.river(y)) > 30;
+    let to = [cx, cy + 40], best = -9;
+    for (let i = 0; i < 1400; i++) {
+      const a = i * 2.39996, d = 7 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.3, y = cy + Math.sin(a) * d;
+      if (x < 60 * small || x > W - 60 * small || y < D * .1 || y > D * (this.wide ? .5 : .44) || !ok(x, y) || Math.abs(x - this.river(y)) < 72 * small || this.height(x, y) > .55) continue;
+      const good = Math.min(1.7, room(x, y), room(x - 34 * small, y), room(x + 34 * small, y)) - d / 420;
+      if (good > best) { best = good; to = [x, y]; }
+    }
+    let from = [east(town) ? W : 0, to[1]], clear = -9;
+    for (const [x, y] of [...[.1, .2, .3, .42, .55].map(v => [east(town) ? W + 10 : -10, D * v]), ...[.04, .12, .2, .28, .36, .44, .6, .68, .76, .84, .92].map(u => [W * u, 6])]) {
+      const long = Math.hypot(to[0] - x, to[1] - y);
+      if ((x > this.river(y)) !== east(town) || long < 110) continue;
+      let least = 2, sum = 0;
+      for (let i = 0; i < 24; i++) { const u = i / 24, a = mix(x, to[0], u), b = mix(y, to[1], u), r = ok(a, b) ? Math.min(1.4, room(a, b)) * (this.height(a, b) > .6 ? .4 : 1) : 0; least = Math.min(least, r); sum += r; }
+      const good = least + sum / 24 - long / 900;
+      if (good > clear) { clear = good; from = [x, y]; }
+    }
+    return this.roads[town] = { from, to, long: Math.hypot(to[0] - from[0], to[1] - from[1]) };
+  }
+  side(town) { const { from, to } = this.road(town); return Math.abs(from[0] - to[0]) > 12 ? Math.sign(from[0] - to[0]) : east(town) ? 1 : -1; } // which side they come from
   minePos(town) { const m = this.mountain; return [m[0] + [-78, 34, -22][town] * (this.wide ? 1 : .6), m[1] + [34, 32, 24][town]]; }
   nearGraves(x, y, pad) { return this.graveyard.some(([gx, gy]) => x > gx - 34 - pad && x < gx + 74 + pad && y > gy - 22 - pad && y < gy + 74 + pad); }
   gravePos(town, i) { const [x, y] = this.graveyard[town], per = 6; return [x - 22 + (i % per) * 14 + (Math.floor(i / per) % 2) * 5, y - 10 + (Math.floor(i / per) % 8) * 11]; }
@@ -647,8 +678,11 @@ export class Painter {
       if (dusk) disc(g, house.x - 7 * s, z - 16 * s, (30 + Math.sin(t * 3 + house.n) * 2) * s, `rgba(255,190,90,${.13 * dusk})`);
     }
     this.targets = [];
-    const crowd = scene.people.map(p => ({ p, at: p.at?.charge && !fx.still ? this.charge(p, t) : p.at || this.whereIs(p, t) })).sort((a, b) => a.at.y - b.at.y);
-    for (const { p, at } of crowd) {
+    const crowd = scene.people.map(p => ({ p, at: p.at?.charge && !fx.still ? this.charge(p, t) : p.at || this.whereIs(p, t) }));
+    for (const v of scene.visitors || []) for (const one of onTheRoad(this, v, t, fx.since ?? 9, fx.still)) crowd.push({ ...one, v });
+    crowd.sort((a, b) => a.at.y - b.at.y);
+    for (const { p, at, v, draw } of crowd) {
+      if (v) { draw(g); this.targets.push({ type: "visitor", says: v.says, x: at.x, y: at.z - 10 * at.s, r: 13 }); continue; }
       this.person(g, at.x, at.z, at.s, p, fx.still ? {} : at);
       if (p.name === scene.chosen) { g.strokeStyle = "#FFD27A"; g.lineWidth = 2; g.beginPath(); g.ellipse(at.x, at.z + 1, 11, 4.5, 0, 0, 7); g.stroke(); }
       this.targets.push({ type: "person", name: p.name, x: at.x, y: at.z - 10 * at.s, r: 13 });
