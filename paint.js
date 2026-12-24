@@ -91,9 +91,9 @@ export class Painter {
         if (x < 40 || x > this.W - 44 || y < this.depth * .13 || y > this.depth * (this.wide ? .5 : .62)) continue;
         const side = x - this.river(y);
         if (east(town) ? side < 52 : side > -52) continue;
-        if (camp ? r > 105 : Math.abs(x - plains[0]) < 112 && Math.abs(y - plains[1]) < 66) continue; // Ninefold's tents stand close together
+        if (camp ? Math.abs(x - cx) > 94 || Math.abs(y - cy) > 60 : Math.abs(x - plains[0]) < 112 && Math.abs(y - plains[1]) < 66) continue; // Ninefold's tents stand close together
         if (Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 70 || this.nearGraves(x, y, 14)) continue;
-        if (slots.some(s => Math.abs(s[0] - x) < (camp ? 46 : 68) && Math.abs(s[1] - y) < (camp ? 34 : 54))) continue;
+        if (slots.some(s => Math.abs(s[0] - x) < (camp ? 40 : 68) && Math.abs(s[1] - y) < (camp ? 30 : 54))) continue;
         slots.push([x, y]);
       }
       if (!slots.length) slots.push([cx, cy]);
@@ -469,12 +469,14 @@ export class Painter {
   // --- people ---
   // step is how far through a stride they are, gait is 0 standing still to 1 walking, hop is for dancing.
   person(g, x, z, s, look, { step = 0, gait = 0, hop = 0 } = {}) {
-    const { cloth, age = 30, hungry, kind } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || age > 62 ? 2.6 * k : .4 * k;
+    const { cloth, age = 30, hungry, kind, sick, hears } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || sick || age > 62 ? 2.6 * k : .4 * k;
+    if (hears) for (const u of [1, 1.7]) { g.strokeStyle = `rgba(150,240,208,${.85 / u})`; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x, z + 1, 8 * u * k, 3 * u * k, 0, 0, 7); g.stroke(); } // you answer them
     oval(g, x, z + 1, 6 * k, 2 * k, "rgba(30,16,40,.35)");
     dab(g, x, z - 7 * k - bob, x - leg, z - (Math.max(0, -swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E"); dab(g, x, z - 7 * k - bob, x + leg, z - (Math.max(0, swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E");
     dab(g, x, z - 7 * k - bob, x + bend, z - 14.5 * k - bob, 5.6 * k, cloth);
     dab(g, x - 1.7 * k, z - 7 * k - bob, x - 1.7 * k + bend, z - 14 * k - bob, 1.4 * k, "rgba(255,236,206,.45)");
-    disc(g, x + bend * 1.3, z - 19 * k - bob, 3.1 * k, "#E8B894");
+    disc(g, x + bend * 1.3, z - 19 * k - bob, 3.1 * k, sick ? "#C3D0A0" : "#E8B894");
+    if (sick) { dab(g, x + bend * .1, z - 6 * k - bob, x + bend, z - 14 * k - bob, 7.4 * k, "#D9D3DE"); dab(g, x - 2 * k, z - 9 * k - bob, x + 3 * k, z - 8 * k - bob, 1.4 * k, "#A897B4"); } // wrapped in a blanket
     dab(g, x + bend * 1.3 - 2 * k, z - 21.2 * k - bob, x + bend * 1.3 + 1.6 * k, z - 21.6 * k - bob, 2.4 * k, age > 58 ? "#D9D3DE" : ["#3A2430", "#6A4030", "#8A5A34", "#2A2230"][kind % 4]);
     if (age > 62) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
   }

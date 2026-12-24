@@ -146,7 +146,7 @@ export class History {
     for (const [key, e] of groups) {
       const d = e.details, first = this.log[d.began], town = TOWNS.indexOf(e.place), home = TOWNS.indexOf(first.place), topic = d.topic;
       const way = d.way, sings = d.occasion === "sing to the stone";
-      const at = sings ? { stones: true } : way === "by the river" ? { bank: town } : d.occasion === "bury the dead" ? { graves: town } : d.occasion === "feast" ? { field: town } : { green: town, n: found.length };
+      const at = /silver/.test(d.occasion || topic) ? { mine: town } : sings ? { stones: true } : way === "by the river" ? { bank: town } : d.occasion === "bury the dead" ? { graves: town } : d.occasion === "feast" ? { field: town } : { green: town, n: found.length };
       const base = { id: `custom-${key}`, custom: d.custom, topic, began: d.began, event: first, since: e.year, town, home, at, weight: topic === "sing" ? 7 : 15, mark: null, title: `In ${e.place}, they ${d.custom}`, who: [] };
       if (first.caused_by === null) { // nothing set it off
         found.push({ ...base, kind: "song", origin: at, year: first.year, truth: "Nothing made them start. They were already singing when they got here, and you'd never made a sound." });
@@ -253,7 +253,19 @@ export class History {
       const mine = e.who === name, d = e.details, then = this.homeAt(name, e.id), near = TOWNS.indexOf(e.place) === then.town, age = e.year - me.born;
       if (e.year < me.born + 5) continue; // too young to write
       const kid = age < 12;
-      if (mine && e.what === "settled") add(e, "The water's good here. We're staying.", "Put the last beam up today. It's ours now.", "New place. I don't know the sounds yet.");
+      if (mine && e.what === "settled" && e.year > 0) add(e, "They let me in, and gave me soup. Nobody's asked where I'm from yet.");
+      if (/^took in a stranger/.test(e.what) && near) add(e, "Somebody walked in from nowhere. We made room.", "There's a stranger here. They don't know any of our songs.");
+      if (mine && e.what === "became sick") add(e, "My head's hot and my legs won't listen.", "I can hear everyone being quiet outside the door.");
+      if (mine && /^got better/.test(e.what)) add(e, /rain/.test(e.what) ? "It rained, and I woke up hungry. I'm better." : "I stood up today. The light's very bright.");
+      if (mine && /^began to hear/.test(e.what)) add(e, "The ground said something. I didn't tell anyone.");
+      if (mine && /^told everyone what the planet meant/.test(e.what)) add(e, "I told them what it meant. This time they listened.");
+      if (mine && /^said what the planet meant/.test(e.what)) add(e, "I told them what it meant. They laughed, and went back to work.");
+      if (mine && /^learned the real reason/.test(e.what)) add(e, "I know why we really do it now. Nobody's going to believe me.");
+      if (mine && /^began to love /.test(e.what)) add(e, `I keep finding reasons to walk past ${short(e.what.slice(14))}'s village.`);
+      if (mine && /^married .* from /.test(e.what)) add(e, `Married ${short(d.to || e.what.slice(8).replace(/ from .*/, ""))} today. Half the village wouldn't come.`);
+      if (/^made peace with /.test(e.what) && near && !kid) add(e, `No more torches. ${e.what.slice(16)} came over with bread.`);
+      if (/^blamed .* for taking/.test(e.what) && near && !kid) add(e, `Everybody's angry with ${e.what.slice(7).replace(/ for taking.*/, "")}. I think they were just in love.`);
+      if (mine && e.what === "settled" && e.year === 0) add(e, "The water's good here. We're staying.", "Put the last beam up today. It's ours now.", "New place. I don't know the sounds yet.");
       if (e.what === "fell" && near) add(e, kid ? "The floor jumped. I hid under the table." : "The ground shook. I still can't stand still without waiting for it.", `${cap(e.who)} is gone. I walked past it yesterday.`);
       if (mine && /^fed /.test(e.what)) add(e, `Gave ${short(d.to)} some of mine. We'll manage.`, `${short(d.to)} came to the door. I couldn't eat while they stood there.`);
       if (e.what === `fed ${name}`) add(e, `${short(e.who)} fed me. I won't forget it.`, `Ate because of ${short(e.who)}. I had to look at the floor.`);
@@ -290,10 +302,10 @@ export class History {
     const gifts = this.log.filter(e => e.year <= year && e.what === `fed ${name}` && state.people.find(p => p.name === e.who)?.status === "alive");
     const loves = spouse && state.people.find(p => p.name === spouse)?.status === "alive" ? `${short(spouse)}${home.length > 1 ? ", and everyone else at home" : ""}` : home.length ? some(home) : gifts.length ? `${short(gifts.at(-1).who)}, who fed me once` : "Nobody's left at home";
     const raided = this.log.some(e => e.year <= year && e.year >= me.from && e.what === `raided ${TOWNS[place.town]}`);
-    const fears = raided ? "Torches at night" : now.belief === "cruel" ? "The ground" : now.food < 2 ? "An empty bowl" : now.belief === "forgetful" ? "Calling out and hearing nothing" : year - me.born > 60 ? "Being forgotten" : "A bad harvest";
-    const thinks = { cruel: "You're cruel.", kind: "You're kind.", forgetful: "You've forgotten us.", unsure: "They aren't sure you're anything at all.", "a rock": "You're only a rock." }[now.belief] || `You're ${now.belief}.`;
+    const fears = raided ? "Torches at night" : now.sick ? "Not getting up again" : now.belief === "cruel" ? "The ground" : now.food < 2 ? "An empty bowl" : now.belief === "forgetful" ? "Calling out and hearing nothing" : year - me.born > 60 ? "Being forgotten" : "A bad harvest";
+    const thinks = now.hears ? "You talk to them. Nobody else can hear it." : { cruel: "You're cruel.", kind: "You're kind.", forgetful: "You've forgotten us.", unsure: "They aren't sure you're anything at all.", "a rock": "You're only a rock." }[now.belief] || `You're ${now.belief}.`;
     const end = me.died && me.died.year <= year ? `${cap(me.died.what)} in year ${me.died.year}, aged ${now.age}.` : "";
-    return { name: short(name), where: `${TOWNS[place.town]}, house ${place.house}`, age: now.age, alive, end, came: me.settled ? "One of the first" : `Born in year ${me.born}`, loves, fears, thinks, entries: kept.length ? kept : [{ year, text: year - me.born < 5 ? "(Too young to write. There's a drawing of a duck.)" : quiet }] };
+    return { name: short(name), where: `${TOWNS[place.town]}, house ${place.house}`, age: now.age, alive, end, came: me.settled ? me.from > 0 ? `Came from somewhere else in year ${me.from}` : "One of the first" : `Born in year ${me.born}`, loves, fears, thinks, entries: kept.length ? kept : [{ year, text: year - me.born < 5 ? "(Too young to write. There's a drawing of a duck.)" : quiet }] };
   }
 
   // --- one line for the year, in the planet's voice ---
