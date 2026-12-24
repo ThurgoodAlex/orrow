@@ -99,13 +99,14 @@ def on_the_road(here):
     import news
     for army in my_armies(here):
         for letter in news.deliver(here.world.mail, here.year, army.address):
-            if army.state != "marching":
+            # a messenger who gets there in the same year as the army is too late
+            if army.state != "marching" or here.year >= army.left + planet.distance(here.name, army.to) * journeys.ARMY_PACE:
                 continue
             if here.rng.next() < MISSED:
                 here.note(f"never found the army on its way to {army.to}", letter.event.id, missed=True)
                 continue
             # it has walked for this many years, so that's how long it takes to walk back
-            turned = here.add(here.year, here.name, f"the army from {here.name}", "heard about the peace, and turned back", letter.event.id, {"army_of": here.name, "marched": army.event})
+            turned = here.add(here.year, here.name, f"the army from {here.name}", "heard about the peace, and turned back", letter.event.id, {"army_of": here.name, "marched": army.event, "soldiers": len(army.people)})
             for sent in here.world.road:
                 if sent.event.id == army.event:
                     here.world.road.remove(sent)
@@ -215,7 +216,7 @@ def go_home(here, army, caused_by):
         return
     army.state = "going home"
     count = len(army.people)
-    left = here.add(here.year, here.name, f"the army from {army.home}", f"started home with {count} of its people" if count > 1 else "started home, and only one of them was left", caused_by, {"army_of": army.home, "marched": army.event, "plunder": here.log[caused_by].details.get("plunder", 0)})
+    left = here.add(here.year, here.name, f"the army from {army.home}", f"started home with {count} of its people" if count > 1 else "started home, and only one of them was left", caused_by, {"army_of": army.home, "marched": army.event, "soldiers": count, "plunder": here.log[caused_by].details.get("plunder", 0)})
     years = planet.distance(here.name, army.home) * journeys.ARMY_PACE
     news.send(here.world.road, left, here.year, army.home, years)
     here.world.trips.append(journeys.Trip("army", left.id, here.name, army.home, here.year, here.year + years))
@@ -252,6 +253,11 @@ def make_peace(here, name, what, caused_by):
     call_back(here, name, peace)
 
 
+def just_left(here, name):
+    """Did an army leave for there this year? Nobody changes their mind while they can still see them walking."""
+    return any(army.to == name and army.left == here.year for army in my_armies(here))
+
+
 def hear(here, got, event):
     """A letter came that's about a war with this village. event is years old, and they may have changed their minds since."""
     sender, me, foes = event.place, here.name, here.village.foes
@@ -268,14 +274,14 @@ def hear(here, got, event):
     elif event.what == f"took up arms against {me}" and sender not in foes:
         journeys.tell(here, sender, here.note(f"asked {sender} for peace", got.id))
     elif event.what == f"asked {me} for peace" and sender in foes:
-        if one_in(here.rng, 2):
+        if not just_left(here, sender) and one_in(here.rng, 2):
             make_peace(here, sender, f"made peace with {sender}", got.id)
         else:
             here.note(f"wouldn't hear of peace with {sender}", got.id)
     elif event.what == f"made peace with {me}":
         if sender not in foes:
             here.think(sender, f"was glad it was over with {sender}", got.id, trust=2)
-        elif not one_in(here.rng, 3):
+        elif not just_left(here, sender) and not one_in(here.rng, 3):
             make_peace(here, sender, f"made peace with {sender}", got.id)
 
 
@@ -286,6 +292,8 @@ def decide(here, act):
         if not here.grown():
             return
         since = here.village.foes[name]
+        if just_left(here, name) or here.log[since].year == here.year:
+            continue
         if act is not None and act.what == "shook the ground" and one_in(here.rng, 2):
             afraid = here.note(f"feared the planet more than {name}", act.id)
             make_peace(here, name, f"made peace with {name}", afraid.id)

@@ -201,6 +201,7 @@ function drawVillage(village, others, everyone, year) {
   if (village.shadow !== null) land.push("A mountain keeps some of their rain away.");
   if (village.soil !== null) land.push(log[village.soil].year === year ? "The fields are under water." : `Rich soil from the flood in year ${log[village.soil].year}.`);
   for (const [name, war] of Object.entries(village.wars)) box.append(el("p", `At war with ${name} since year ${log[war.since].year}, and has lost ${war.dead}. They say: “${war.reason}.”`, "feelings death"));
+  for (const [name, since] of Object.entries(village.foes)) box.append(el("p", `At war with ${name} since year ${log[since].year}. They say: “${log[since].details.reason}.”`, "feelings death"));
   for (const [name, met] of Object.entries(village.knows)) {
     const last = log.findLast(event => event.place === village.name && event.year <= year && event.id >= met && event.details.sender === name && !event.details.unread);
     box.append(el("p", `Knows ${name}. The last news from there came in year ${last.year}, and it was from year ${last.details.sent}.${village.believes[name] ? ` They think it's at ${village.believes[name]}.` : ""}`, "feelings"));
@@ -529,7 +530,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py", "ages.py", "famine.py", "planet.py", "letters.py", "news.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py", "ages.py", "famine.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);

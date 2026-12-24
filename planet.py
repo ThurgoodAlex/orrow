@@ -7,7 +7,8 @@ Villages in the same valley can see each other's smoke, so they're 0 valleys apa
 valleys, distance() measures the shortest way over the ground and counts how many valleys fit in it.
 
 Every valley goes through its own year without looking at the others. The only things that pass
-between valleys are your acts and the letters in letters.py.
+between valleys are your acts, the letters in letters.py, and people: traders and families
+(trade.py) and armies (marches.py). They all take years to get there.
 """
 from dataclasses import dataclass
 from math import acos, cos, degrees, radians, sin
