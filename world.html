@@ -28,6 +28,7 @@
   #bottom > * { pointer-events: auto; }
   #line { margin: 0 auto 12px; max-width: 34em; min-height: 1.3em; font-size: clamp(21px, 2.1vw, 28px); line-height: 1.28; text-align: center; text-wrap: balance; pointer-events: none; }
   #line small { display: block; margin-top: 6px; font: 400 17px/1.4 "Alegreya Sans", system-ui, sans-serif; color: var(--dim); }
+  #famine { margin: -4px auto 12px; max-width: 40em; text-align: center; text-wrap: balance; color: #ffb3a1; font-weight: 500; } #famine:empty { display: none; }
   #choices { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 12px; min-height: 44px; }
   #strength { display: flex; align-items: center; justify-content: center; gap: 10px; margin: -4px 0 10px; font-size: 16px; color: var(--dim); }
   #strength span { display: flex; gap: 4px; } #strength i { width: 14px; height: 8px; border-radius: 4px; background: rgba(251, 240, 221, .2); } #strength i.full { background: var(--gold); }
@@ -79,6 +80,7 @@
 
 <div id="bottom" hidden>
   <p id="line" aria-live="polite"></p>
+  <p id="famine" role="status"></p>
   <div id="strength" hidden></div>
   <div id="choices"></div>
   <div id="time">

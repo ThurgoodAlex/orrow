@@ -90,6 +90,7 @@ export class History {
     if (e.who === "the river") return `the river ${e.what}`;
     if (e.who === "the weather") return `the harvest in ${e.place} ${e.what}`;
     if (e.what === "lost food due to earthquake") return `the shaking cost ${short(e.who)} food`;
+    if (e.what === "begged the planet for food") return `${e.who} begged you for food`;
     const none = e.what.match(/^had no food for (\d+)/);
     if (none) return `${count(+none[1]).toLowerCase()} ${people(+none[1])} in ${e.who} had nothing to eat`;
     return `${short(e.who)} ${trim(e.what)}`;
@@ -346,6 +347,7 @@ export class History {
       if (e.who === "the silver mine" && e.what === "fell in" && near) add(e, "The mine fell in. We dug until dark.", "I heard the mine go. Everyone ran up the hill.");
       if (/^opened a silver mine/.test(e.what) && near && !kid) add(e, "We're digging for silver now. It sings when you hit it.");
       if (mine && /^crossed the river/.test(e.what)) add(e, "I crossed the river. There are people over there!");
+      if (e.what === "begged the planet for food" && near) add(e, kid ? "We took turns shouting at the ground for food." : "We went out to the stones and begged it for food. I counted the sacks again after.");
       if (mine && /^stole/.test(e.what)) add(e, `I took food from ${short(d.from)}. I waited until the lamp was out.`);
       if (e.what === `stole food from ${name}`) add(e, "Somebody's been in the store. There are wet footprints.");
       if (mine && /^sent food/.test(e.what)) add(e, `Sent a sack of food to ${short(d.to)}. I've never met them.`);

@@ -2,6 +2,7 @@
 // and handles acting, letting years pass, looking back, diaries and the opening.
 import { loadSim } from "./sim.js";
 import { History, TOWNS, short } from "./story.js";
+import { famineLine } from "./warning.js";
 import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
 const $ = id => document.getElementById(id);
@@ -128,6 +129,13 @@ function show(to, { animate = false } = {}) {
   const alive = scene.people.length;
   $("slider").setAttribute("aria-valuetext", `Year ${year}, ${alive} alive`);
   if (!looking && !opening) say(hist.caption(year));
+  warn();
+}
+
+// Which villages are running out of food this year. It stays up while you watch and while you choose.
+function warn() {
+  const text = looking || opening ? "" : famineLine(scene.state.warnings);
+  if ($("famine").textContent !== text) $("famine").textContent = text; // so it's only read out when it changes
 }
 
 function newHistory() {
@@ -238,6 +246,7 @@ function lookBack(story, viewer = null) {
   const spotNow = story.origin || story.at, [x, y] = place(spotNow), state = scene.state;
   const seen = viewer ? hist.told(story, viewer, year, state) : { kind: story.kind, variant: story.variant || (story.alone ? "alone" : ""), text: story.truth };
   looking = { story, viewer, seen, x, y, rubs: [], near: 0, told: false, open: 0, want: 0, picture: null };
+  warn();
   fx = { fade: 1, quiet: true };
   $("line").classList.remove("truth");
   const they = viewer ? `You're looking as ${short(viewer)} now.` : `${story.custom ? `${story.title}. ` : ""}They say: “${hist.sayings(story, year, state)}”`;
@@ -271,7 +280,7 @@ function leaveLook() {
   if (!looking) return;
   looking = null; closeBook();
   moveCamera({ x: paint.W / 2, y: paint.H / 2, z: 1 }, 700);
-  say(hist.caption(year)); idle();
+  say(hist.caption(year)); warn(); idle();
 }
 
 function rub(x, y, n) {

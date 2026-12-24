@@ -10,6 +10,7 @@ import sys
 from multiprocessing import Pool
 
 import beliefs
+import famine
 import powers
 import settling
 import villager
@@ -431,10 +432,55 @@ def check_surprises(log):
     return problems
 
 
+def check_famine(log):
+    """A village begs as soon as half of it could starve in a bad year, and stops only when most have enough again."""
+    problems = []
+    food = {}
+    homes = {}  # everyone alive, and their village
+    begging = set()
+
+    def end_year(year, harvested):
+        for place in harvested:
+            here = [name for name, home in homes.items() if home == place]
+            low = sum(food[name] < famine.LOW_STORES for name in here)
+            if here and low >= famine.BEG * len(here) and place not in begging:
+                problems.append(f"Year {year}: {place} is running out of food and nobody said so")
+            if low <= famine.ENOUGH * len(here) and place in begging:
+                problems.append(f"Year {year}: {place} is still begging, but has enough food")
+
+    year = 0
+    harvested = set()
+    for event in log:
+        if event.year != year:
+            end_year(year, harvested)
+            year, harvested = event.year, set()
+        details = event.details
+        if event.who == "the weather":
+            harvested.add(event.place)
+        if event.what in ("settled", "was born"):
+            homes[event.who] = event.place
+            food[event.who] = details["food"]
+        elif event.who in homes:
+            food[event.who] += details.get("food", 0)
+            other = details.get("to") or details.get("from")
+            if other is not None:
+                food[other] -= details.get("food", 0)
+            if event.what.startswith("moved to "):
+                homes[event.who] = event.place
+            if event.what in villager.DEATHS:
+                homes.pop(event.who)
+        if "begging" in details:
+            if details["begging"] == (event.place in begging):
+                problems.append(f"Year {event.year}: {event.place} began or stopped begging twice")
+            (begging.add if details["begging"] else begging.discard)(event.place)
+    end_year(year, harvested)
+    return problems
+
+
 def check_seed(seed):
     acts = pick_acts(seed)
     log, people, villages = quiet_run(seed, acts)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log) + check_wars(log)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_houses(log, people) + check_villages(log) + check_customs(log) + check_habits(log) + check_silver(log) + check_land(log) + check_surprises(log) + check_wars(log) + check_famine(log)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
         problems.insert(0, "the villages rebuilt from the log don't match the real ones")
     if (log, people, villages) != quiet_run(seed, acts):
