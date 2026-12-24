@@ -1,5 +1,8 @@
 from dataclasses import dataclass, field
 
+# what each act looks like in the log
+ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent"}
+
 @dataclass
 class Person:
     name: str
@@ -11,6 +14,7 @@ class Person:
     last_refusal: int | None = None
     last_shake: int | None = None
     belief: str = "unsure"
+    grudge: int = 0  # how many rains it takes to be forgiven
     memories: list = field(default_factory=list)
 
 @dataclass
@@ -49,15 +53,17 @@ def check_rules(log):
     return problems
 
 
-def rebuild(log, until=100):
+def rebuild(log, until=None):
     people = {}
     for event in log:
-        if event.year > until:
+        if until is not None and event.year > until:
             break
         if event.what == "settled" or event.what == "was born":
             people[event.who] = Person(event.who, event.details["age"], event.details["food"], kind=event.details["kind"])
         elif event.who in people:
             people[event.who].food += event.details.get("food", 0)
+            people[event.who].grudge += event.details.get("grudge", 0)
+            people[event.who].belief = event.details.get("belief", people[event.who].belief)
             if event.what.startswith("fed"):
                 people[event.details["to"]].food -= event.details["food"]
                 people[event.who].last_gift = event.id
@@ -66,7 +72,6 @@ def rebuild(log, until=100):
                 people[event.details["to"]].last_refusal = event.id
                 people[event.details["to"]].memories.append(event.id)
             if event.what == "lost food due to earthquake":
-                people[event.who].belief = "cruel"
                 people[event.who].last_shake = event.id
                 people[event.who].memories.append(event.id)
         if event.what == "starved" or event.what == "died of old age":
@@ -81,7 +86,8 @@ def rebuild(log, until=100):
 
 
 
-def run(seed):
+# one act every ten years, so the number of acts decides how long the run is
+def run(seed, acts=("silence",) * 10):
     rng = Random(seed)
 
     names = ["Tamsin", "Toby", "Wren", "Rory", "Milo", "Luna", "Jasper", "Ivy", "Finn", "Eloise", "Dahlia", "Caspian", "Aurora", "Bram", "Celeste", "Dorian", "Elara", "Felix", "Gideon", "Hazel"]
@@ -92,7 +98,6 @@ def run(seed):
     log = []
     for person in people:
         log.append(Event(id = len(log), year = 0, place = "Low Tansy", who = person.name, what = "settled", details = {"age": person.age, "food": person.food, "kind": person.kind}))
-    shake_years = [4]
 
     def show(event):
         if event.caused_by is None:
@@ -101,22 +106,45 @@ def run(seed):
             cause = log[event.caused_by]
             print(f"Year {event.year}: {event.who} {event.what}, because {cause.who} {cause.what}")
 
-    for year in range(1, 101):
+    for year in range(1, len(acts) * 10 + 1):
         alive = [person for person in people if person.status == "alive"]
+
+        # act
+        acting = year % 10 == 1
+        if acting:
+            act = acts[year // 10]
+            act_event = Event(id = len(log), year = year, place = "Low Tansy", who = "the planet", what = ACTS[act])
+            log.append(act_event)
+
+        # weather
         weather = rng.choice(["good", "bad", "bad"])
-        weather_choice = Event(id = len(log), year = year, place = "Low Tansy", who = "the weather", what = f"was {weather}")
+        weather_cause = None
+        if acting and act == "rain":
+            weather = "good"
+            weather_cause = act_event.id
+        weather_choice = Event(id = len(log), year = year, place = "Low Tansy", who = "the weather", what = f"was {weather}", caused_by = weather_cause)
         log.append(weather_choice)
         if weather == "good" and 0 < len(alive) < 20:
             baby = Person(f"{rng.choice(names)} of year {year}", 0, 5, kind=rng.choice([True, False]))
             people.append(baby)
             log.append(Event(id = len(log), year = year, place = "Low Tansy", who = baby.name, what = "was born", caused_by = weather_choice.id, details = {"age": baby.age, "food": baby.food, "kind": baby.kind}))
-        if year in shake_years:
-            shake = Event(id = len(log), year = year, place = "Low Tansy", who = "the planet", what = "shook the ground")
-            log.append(shake)
 
         for person in alive:
             # age
             person.age += 1
+
+            # rain
+            if acting and act == "rain":
+                hungry = person.food < 5
+                if person.grudge > 0:
+                    person.grudge -= 1
+                    log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "forgave the planet a little", caused_by = act_event.id, details = {"grudge": -1}))
+                if person.grudge == 0 and hungry and person.belief != "kind":
+                    person.belief = "kind"
+                    log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "began to think the planet is kind", caused_by = act_event.id, details = {"belief": "kind"}))
+                elif person.grudge == 0 and person.belief == "cruel":
+                    person.belief = "unsure"
+                    log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "stopped thinking the planet is cruel", caused_by = act_event.id, details = {"belief": "unsure"}))
 
             # gather
             if weather == "good":
@@ -129,10 +157,11 @@ def run(seed):
             log.append(harvest)
 
             # shake
-            if year in shake_years:
+            if acting and act == "shake":
                 person.food -= 3
                 person.belief = "cruel"
-                loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = shake.id, details = {"food": -3})
+                person.grudge += 2
+                loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = act_event.id, details = {"food": -3, "belief": "cruel", "grudge": 2})
                 log.append(loss)
                 person.last_shake = loss.id
                 person.memories.append(loss.id)
@@ -150,22 +179,25 @@ def run(seed):
         for person in alive:
             if person.food < 0:
                 needed = -person.food
+                # still short from an earthquake, or just a bad year?
+                hunger_cause = weather_choice.id if person.last_shake is None else person.last_shake
                 for neighbor in alive:
                     if neighbor.food >= needed and neighbor.kind:
                         neighbor.food -= needed
                         person.food += needed
-                        gift = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"fed {person.name}", caused_by = weather_choice.id, details = {"food": -needed, "to": person.name})
+                        gift = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"fed {person.name}", caused_by = hunger_cause, details = {"food": -needed, "to": person.name})
                         log.append(gift)
                         neighbor.last_gift = gift.id
                         neighbor.memories.append(gift.id)
                         break
                     elif neighbor.food >= needed:
-                        refusal = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"refused to feed {person.name}", caused_by = weather_choice.id, details = {"to": person.name})
+                        refusal = Event(id = len(log), year = year, place = "Low Tansy", who = neighbor.name, what = f"refused to feed {person.name}", caused_by = hunger_cause, details = {"to": person.name})
                         log.append(refusal)
                         person.last_refusal = refusal.id
                         person.memories.append(refusal.id)
 
         # check
+        starved = []
         for person in alive:
             if person.age > 70:
                 person.status = "dead"
@@ -181,8 +213,16 @@ def run(seed):
                 else:
                     cause = weather_choice.id
                 person.status = "dead"
+                starved.append(person)
                 log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "starved", caused_by = cause))
                 print(f"Year {year}: {person.name} starved at {person.age}")
+
+        # silence
+        if act == "silence" and starved:
+            for person in alive:
+                if person.status == "alive" and person.belief != "forgetful":
+                    person.belief = "forgetful"
+                    log.append(Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = f"felt forgotten when {starved[0].name} starved", caused_by = act_event.id, details = {"belief": "forgetful"}))
 
     print("\nEvent Log:")
     for event in log:

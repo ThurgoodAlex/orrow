@@ -30,6 +30,12 @@
   .death { color: var(--bad); }
   .why { font-size: .85rem; padding: 0 6px; margin-left: 4px; }
   details { margin-top: 12px; }
+  #act { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 16px 0; }
+  #act p { margin: 0 0 8px; }
+  #act .controls + .controls { margin-top: 12px; }
+  #past button[aria-pressed="true"] { outline: 2px solid; }
+  .planet { font-weight: 600; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -37,12 +43,25 @@
   <h1>Low Tansy</h1>
   <form id="seedForm">
     <label>Seed <input id="seed" type="number" step="1" min="0" max="4294967295" value="1" required></label>
-    <button id="runButton" disabled>Run</button>
+    <button id="runButton" disabled>New village</button>
   </form>
 </header>
 <p id="status" role="status">Loading Python…</p>
 
 <div id="village" hidden>
+  <section id="act" aria-label="Your acts">
+    <p id="question"></p>
+    <div class="controls">
+      <button type="button" data-act="rain">Send rain</button>
+      <button type="button" data-act="shake">Shake</button>
+      <button type="button" data-act="silence">Stay silent</button>
+      <button type="button" id="cancel" hidden>Never mind</button>
+    </div>
+    <div class="controls" id="pastRow" hidden>
+      <span class="soft">Go back to:</span>
+      <span class="controls" id="past"></span>
+    </div>
+  </section>
   <div class="controls">
     <button id="play" type="button">Play</button>
     <div class="timeline">
@@ -67,7 +86,7 @@
 
 <script type="module">
 // villager.py does all the simulating. This page only asks it for two things,
-// the log from run(seed) and the villagers from rebuild(log, year), and draws them.
+// the log from run(seed, acts) and the villagers from rebuild(log, year), and draws them.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const GLUE = `
 import json
@@ -76,9 +95,9 @@ import villager
 
 log = []
 
-def start(seed):
+def start(seed, acts):
     global log
-    log, _ = villager.run(seed)
+    log, _ = villager.run(seed, json.loads(acts))
     return json.dumps([asdict(event) for event in log])
 
 def village_in(year):
@@ -88,10 +107,14 @@ const ROUTINE = ["gathered food", "ate", "lost food to rot"];
 const DEATHS = ["starved", "died of old age"];
 
 const names = new Intl.ListFormat("en");
-const isRefusal = event => event.what.startsWith("refused to feed");
+// Events that say the same thing for the same reason share one line. Deaths always get their own.
+const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.what}|${event.caused_by}`;
 
 const $ = id => document.getElementById(id);
+const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence" };
 let python, log = [], diedIn = {}, timer = null;
+let seed = 1, acts = [];
+let choosing = 0; // which act the buttons set: acts.length is the next one, lower means going back
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -157,19 +180,19 @@ function drawPeople(people, year) {
 function drawEvents(year) {
   const list = $("events");
   list.replaceChildren();
-  // Refusals to the same person share one line, so they don't bury everything else.
-  const refusers = {};
-  for (const event of log) {
-    if (event.year !== year || !isRefusal(event)) continue;
-    (refusers[event.details.to] ??= []).push(event.who);
-  }
+  const lines = new Map();
   for (const event of log) {
     if (event.year !== year) continue;
-    const together = isRefusal(event) ? refusers[event.details.to] : null;
-    if (together && together[0] !== event.who) continue;
     if (ROUTINE.includes(event.what) && !$("routine").checked) continue;
+    const key = ROUTINE.includes(event.what) ? event.id : sameLine(event);
+    if (!lines.has(key)) lines.set(key, []);
+    lines.get(key).push(event);
+  }
+  for (const events of lines.values()) {
+    const event = events[0];
     const item = el("li");
-    item.append(el("span", together ? `${names.format(together)} ${event.what}` : sentence(event), DEATHS.includes(event.what) ? "death" : ""));
+    const text = events.length > 1 ? `${names.format(events.map(e => e.who))} ${event.what}` : sentence(event);
+    item.append(el("span", text, DEATHS.includes(event.what) ? "death" : event.who === "the planet" ? "planet" : ""));
     const chain = causes(event);
     if (chain.length) {
       const button = el("button", "Why?", "why");
@@ -211,41 +234,97 @@ function step() {
   draw();
 }
 
-function runSeed(seed) {
+// Run the village again from the start with the current acts, then show the given year.
+function replay(year) {
   stop();
-  log = JSON.parse(python.globals.get("start")(seed));
+  log = JSON.parse(python.globals.get("start")(seed, JSON.stringify(acts)));
   const deaths = log.filter(event => DEATHS.includes(event.what));
   diedIn = Object.fromEntries(deaths.map(event => [event.who, event.year]));
 
-  const last = log.at(-1).year;
+  const last = acts.length * 10;
   $("year").max = last;
-  $("year").value = 0;
+  $("year").value = year;
+  $("year").disabled = $("play").disabled = last === 0;
   $("marks").replaceChildren(...[...new Set(deaths.map(event => event.year))].map(year => {
     const mark = el("span");
     mark.style.left = `${100 * year / last}%`;
     return mark;
   }));
   $("village").hidden = false;
+  choosing = acts.length;
   draw();
+  drawActs();
   say(`Seed ${seed}: ${log.length} events over ${last} years.`);
+}
+
+function drawActs() {
+  const year = choosing * 10 + 1;
+  const goingBack = choosing < acts.length;
+  const later = acts.length - choosing - 1;
+  $("question").textContent = goingBack
+    ? `You're back before year ${year}, when you chose ${ACT_NAMES[acts[choosing]]}. What do you do instead?` +
+      (later ? ` This erases the ${later === 1 ? "act" : `${later} acts`} after it.` : "")
+    : `It's about to be year ${year}. What do you do? Ten years pass after you act.`;
+  $("cancel").hidden = !goingBack;
+  $("pastRow").hidden = acts.length === 0;
+  $("past").replaceChildren(...acts.map((act, i) => {
+    const button = el("button", `Year ${i * 10 + 1}: ${ACT_NAMES[act]}`);
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(i === choosing));
+    button.onclick = () => choose(i, i * 10);
+    return button;
+  }));
+}
+
+// Point the act buttons at one of your acts and show the village as it was just before it.
+function choose(index, year) {
+  stop();
+  choosing = index;
+  $("year").value = year;
+  draw();
+  drawActs();
+}
+
+function doAct(act) {
+  const start = choosing * 10;
+  acts = [...acts.slice(0, choosing), act];
+  replay(start);
+  play();
+}
+
+function play() {
+  $("play").textContent = "Pause";
+  timer = setInterval(step, 800);
+}
+
+function attempt(action) {
+  try {
+    action();
+  } catch (error) {
+    stop();
+    console.error(error);
+    say(`villager.py stopped with an error: ${error.message}`, true);
+  }
 }
 
 $("play").onclick = () => {
   if (timer) return stop();
   if ($("year").value === $("year").max) { $("year").value = 0; draw(); }
-  $("play").textContent = "Pause";
-  timer = setInterval(step, 800);
+  play();
 };
+for (const button of document.querySelectorAll("[data-act]")) {
+  button.onclick = () => attempt(() => doAct(button.dataset.act));
+}
+$("cancel").onclick = () => choose(acts.length, acts.length * 10);
 $("year").oninput = () => { stop(); draw(); };
 $("routine").onchange = () => drawEvents(Number($("year").value));
 $("seedForm").onsubmit = event => {
   event.preventDefault();
-  try {
-    runSeed($("seed").valueAsNumber);
-  } catch (error) {
-    console.error(error);
-    say(`villager.py stopped with an error: ${error.message}`, true);
-  }
+  attempt(() => {
+    seed = $("seed").valueAsNumber;
+    acts = [];
+    replay(0);
+  });
 };
 
 try {
@@ -258,7 +337,8 @@ try {
   python.setStdout({ batched: () => {} }); // run() prints thousands of lines we don't need here
   python.FS.writeFile("villager.py", source);
   python.runPython(GLUE);
-  runSeed($("seed").valueAsNumber);
+  seed = $("seed").valueAsNumber;
+  replay(0);
   $("runButton").disabled = false;
 } catch (error) {
   console.error(error);

@@ -1,36 +1,61 @@
-"""Run every seed twice and report any seed that breaks a promise.
+"""Run every seed twice with its own mix of acts, and report any that breaks a promise.
 
 Usage: python check.py        (1,000 seeds)
        python check.py 50     (the first 50 seeds)
 """
 import contextlib
 import io
+import random
 import sys
 
 import villager
 
 
-def quiet_run(seed):
+def quiet_run(seed, acts):
     with contextlib.redirect_stdout(io.StringIO()):
-        return villager.run(seed)
+        return villager.run(seed, acts)
+
+
+def pick_acts(seed):
+    """1 to 12 acts, and always the same ones for the same seed."""
+    picker = random.Random(seed)
+    return picker.choices(list(villager.ACTS), k=picker.randint(1, 12))
+
+
+def check_acts(log, acts):
+    """Every act is logged once, in the right year, and the right things follow from it."""
+    problems = []
+    logged = [(event.year, event.what) for event in log if event.who == "the planet"]
+    if logged != [(i * 10 + 1, villager.ACTS[act]) for i, act in enumerate(acts)]:
+        problems.append("the acts in the log aren't the ones that were played")
+    for event in log:
+        if "belief" in event.details and log[event.caused_by].who != "the planet":
+            problems.append(f"Year {event.year}: {event.who} changed belief without an act")
+        if event.caused_by is not None and log[event.caused_by].what == "sent rain" and event.who == "the weather" and event.what != "was good":
+            problems.append(f"Year {event.year}: it rained but the harvest was bad")
+    return problems
 
 
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
     bad_seeds = 0
     for seed in range(count):
-        log, people = quiet_run(seed)
-        problems = villager.check_rules(log)
-        # This check switches itself on once villager.py has a rebuild function.
-        if hasattr(villager, "rebuild") and villager.rebuild(log) != people:
+        acts = pick_acts(seed)
+        log, people = quiet_run(seed, acts)
+        problems = villager.check_rules(log) + check_acts(log, acts)
+        if villager.rebuild(log) != people:
             problems.insert(0, "the village rebuilt from the log doesn't match the real one")
-        if (log, people) != quiet_run(seed):
+        if (log, people) != quiet_run(seed, acts):
             problems.insert(0, "two runs gave different histories")
+        # Going back relies on this: a new act must never change the years before it.
+        years_before = (len(acts) - 1) * 10
+        if quiet_run(seed, acts[:-1])[0] != [event for event in log if event.year <= years_before]:
+            problems.insert(0, "the last act changed the years before it")
         if problems:
             bad_seeds += 1
             if bad_seeds <= 5:
-                print(f"Seed {seed}: {problems[0]} ({len(problems)} problems)")
-    print(f"Checked {count} seeds twice each. {bad_seeds} had problems.")
+                print(f"Seed {seed}, acts {', '.join(acts)}: {problems[0]} ({len(problems)} problems)")
+    print(f"Checked {count} seeds twice each, with varied acts. {bad_seeds} had problems.")
     return 1 if bad_seeds else 0
 
 

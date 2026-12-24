@@ -15,10 +15,14 @@ The full spec is the [Orrow world guide](https://claude.ai/artifact/QEpKPhCFHfXd
 
 ## Watch it in the browser
 
-`index.html` plays a village back year by year. It runs `villager.py` in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
+`index.html` lets you play the planet. Send rain, shake or stay silent, watch the next ten years, then act again or go back and choose differently. It runs `villager.py` in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
 
 ```
 python -m http.server 8000 --bind 127.0.0.1
 ```
 
 Then open http://localhost:8000. Reload the page after you save `villager.py` to see your change. Press Ctrl+C to stop the server.
+
+## Check that nothing broke
+
+`python check.py` plays 1,000 villages with different acts. It reports any that breaks a rule, can't be rebuilt from its log, or changes when it's run again.
