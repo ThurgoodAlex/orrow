@@ -49,9 +49,11 @@ def check_rules(log):
     return problems
 
 
-def rebuild(log):
+def rebuild(log, until=100):
     people = {}
     for event in log:
+        if event.year > until:
+            break
         if event.what == "settled" or event.what == "was born":
             people[event.who] = Person(event.who, event.details["age"], event.details["food"], kind=event.details["kind"])
         elif event.who in people:
@@ -202,3 +204,5 @@ if __name__ == "__main__":
     print(check_rules(log))
     rebuilt = rebuild(log)
     print(rebuilt == people)
+    for person in rebuild(log, 4)[:3]:
+        print(person.name, person.age, person.food)
