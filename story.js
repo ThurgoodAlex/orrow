@@ -162,8 +162,8 @@ export class History {
     return wars;
   }
   // What a village says it's fighting about. Each side has its own reason, and it drifts.
-  warReason(town, foe, year) {
-    const e = this.log.findLast(e => e.year <= year && e.who === town && e.details.reason && foeIn(e) === foe && (WAR_STARTS.test(e.what) || /^(mixed up|forgot) why/.test(e.what)));
+  warReason(war, town, foe, year) {
+    const e = this.log.findLast(e => e.year >= war.start.year && e.year <= Math.min(year, war.end ?? year) && e.who === town && e.details.reason && foeIn(e) === foe && (WAR_STARTS.test(e.what) || /^(mixed up|forgot) why/.test(e.what)));
     return e && { reason: e.details.reason, story: /^forgot/.test(e.what) ? "lost" : /^mixed up/.test(e.what) ? "mixed up" : "true" };
   }
 
@@ -235,7 +235,7 @@ export class History {
     if (story.kind === "door" || story.kind === "hunger") return story.mourners || mood === "forgetful" ? "The planet forgot us that year." : mood === "cruel" ? "The planet took the harvest." : "There wasn't enough to go around. It was nobody's fault.";
     if (story.alone) return `${short(story.event.who)} was never careful with food.`;
     if (story.trade) return "We've always looked after each other.";
-    if (story.kind === "battle") { const mine = this.warReason(TOWNS[story.town], TOWNS[story.war.pair.find(t => t !== story.town)], year); return !mine || mine.story === "lost" ? "Nobody remembers what it was about." : tidy(mine.reason); }
+    if (story.kind === "battle") { const mine = this.warReason(story.war, TOWNS[story.town], TOWNS[story.war.pair.find(t => t !== story.town)], year); return !mine || mine.story === "lost" ? "Nobody remembers what it was about." : tidy(mine.reason); }
     if (story.kind === "raid") return `${TOWNS[story.from]} came for no reason at all.`;
     if (story.kind === "rain") return mood === "cruel" ? "Even that rain was a trick." : "It rained because it loves us.";
     return "Nobody talks about it.";
@@ -256,7 +256,7 @@ export class History {
     if (story.kind === "mine") return here ? { text: `${start} ${belief === "cruel" ? "It closed its hand on them." : belief === "kind" ? "The props were old. It tried to warn us." : "The roof came in. They still hadn't had lunch."}`, kind: "mine" } : { text: "They dig over there. I heard it went wrong once.", kind: "none" };
     if (story.kind === "battle") {
       if (!story.war.pair.includes(home.town)) return { text: `${start} It wasn't our war. We could hear it from here.`, kind: "quiet" };
-      const foe = TOWNS[story.war.pair.find(t => t !== home.town)], mine = this.warReason(TOWNS[home.town], foe, year), e = story.event;
+      const foe = TOWNS[story.war.pair.find(t => t !== home.town)], mine = this.warReason(story.war, TOWNS[home.town], foe, year), e = story.event;
       const claimed = this.inYear(e.year).some(x => x.who === TOWNS[home.town] && /^claimed it won/.test(x.what)), won = e.details.winner === TOWNS[home.town] || claimed ? "We won." : `${foe} won that day.`;
       if (!mine || mine.story === "lost") return { text: `${start} I couldn't tell you what it was about. ${won}`, kind: "quiet" };
       return { text: `${start} ${tidy(mine.reason)} ${won}`, kind: mine.story === "true" ? "battle" : "raid" };
@@ -374,8 +374,10 @@ export class History {
 
   // --- one line for the year, in the planet's voice ---
   caption(year) {
-    const act = this.inYear(year).some(e => e.who === "the planet"), war = this.warCaption(year), line = this.yearCaption(year, act ? "" : war);
-    return act && war && !this.empties.some(s => s.year === year) && (line.length + war.length < 200 || this.inYear(year).some(e => /^laid down its weapons/.test(e.what))) ? `${line} ${war}` : line;
+    const act = this.inYear(year).find(e => e.who === "the planet"), war = this.warCaption(year);
+    if (act?.what === "stayed silent" && war && !this.empties.some(s => s.year === year)) return `You said nothing. ${war}`; // a war is bigger news than anything else that year
+    const line = this.yearCaption(year, act ? "" : war);
+    return act && war && !this.empties.some(s => s.year === year) && (line.length + war.length < 200 || this.inYear(year).some(e => /^(laid down its weapons|went to war with)/.test(e.what))) ? `${line.length + war.length < 200 ? line : line.replace(/ [^.]* (was|were) outside\./, "")} ${war}` : line; // the start and end of a war always get said
   }
   yearCaption(year, war) {
     const all = this.inYear(year), has = test => all.filter(e => test.test(e.what)), act = all.find(e => e.who === "the planet"), fell = has(/^fell$/), dead = all.filter(e => this.DEATHS.includes(e.what)), raids = has(/^raided /);
@@ -466,7 +468,7 @@ export class History {
     const asks = has(/^asked the planet to strike/);
     if (asks.length) return asks.length > 1 ? "Both sides of the war are asking you to strike the other." : `${asks[0].who} is asking you to strike ${foeIn(asks[0])}.`;
     const joined = has(/^took .* side against/)[0], start = has(/^went to war with/)[0];
-    if (start) return `${start.who} went to war with ${foeIn(start)}.${start.details.reason ? ` They say: “${tidy(start.details.reason)}”` : ""}${joined ? ` ${joined.who} ${joined.what}.` : ""}`;
+    if (start) return `${start.who} went to war with ${foeIn(start)}.${start.details.reason ? ` They say: “${tidy(start.details.reason.replace(`, in year ${year}`, "").replace(` in year ${year}`, ""))}”` : ""}${joined ? ` ${joined.who} ${joined.what}.` : ""}`;
     if (joined) return `${joined.who} ${joined.what}.`;
     const wet = has(/^wouldn't fight in the rain/)[0]; if (wet) return `${has(/^wouldn't fight in the rain/).length > 1 ? "Nobody would" : `${wet.who} wouldn't`} fight in the rain.`;
     const forgot = has(/^forgot why it was fighting/)[0]; if (forgot) return `Nobody in ${forgot.who} remembers why they're fighting ${foeIn(forgot)}. They're still fighting.`;
