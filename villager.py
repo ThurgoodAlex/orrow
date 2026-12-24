@@ -281,7 +281,8 @@ def visit(log, rng, year, village, other, here, there, hunger):
 
 
 # one act every ten years, so the number of acts decides how long the run is
-def run(seed, acts=("silence",) * 10):
+# print_all also prints every villager every year and the whole log, which is slow in the browser
+def run(seed, acts=("silence",) * 10, print_all=False):
     rng = Random(seed)
 
     villages = [Village(name) for name in VILLAGES]
@@ -419,7 +420,8 @@ def run(seed, acts=("silence",) * 10):
                     spoiled = person.food - 10
                     person.food -= spoiled
                     log.append(Event(id = len(log), year = year, place = village.name, who = person.name, what = "lost food to rot", caused_by = harvest.id, details = {"food": -spoiled}))
-                print(f"Year {year} ({weather}): {person.name} is {person.age}, food {person.food}, thinks you are {person.belief}, memories {[log[m].what for m in person.memories]}")
+                if print_all:
+                    print(f"Year {year} ({weather}): {person.name} is {person.age}, food {person.food}, thinks you are {person.belief}, memories {[log[m].what for m in person.memories]}")
 
             # share
             for person in alive:
@@ -511,23 +513,24 @@ def run(seed, acts=("silence",) * 10):
             alive = [person for person in living(people) if person.village == village.name]
             customs.forget(customs_before[village.name], alive, year, village.name, log, add)
 
-    print("\nEvent Log:")
-    for event in log:
-        show(event)
+    if print_all:
+        print("\nEvent Log:")
+        for event in log:
+            show(event)
 
-    print("\nWhy they died:")
-    for event in log:
-        if event.what in DEATHS and event.caused_by is not None:
-            event_id = event.id
-            while event_id is not None:
-                show(log[event_id])
-                event_id = log[event_id].caused_by
+        print("\nWhy they died:")
+        for event in log:
+            if event.what in DEATHS and event.caused_by is not None:
+                event_id = event.id
+                while event_id is not None:
+                    show(log[event_id])
+                    event_id = log[event_id].caused_by
 
     print(f"\nAlive at the end: {sum(1 for person in people if person.status == 'alive')}")
     return log, people, villages
 
 if __name__ == "__main__":
-    log, people, villages = run(1)
+    log, people, villages = run(1, print_all=True)
     print(check_rules(log))
     rebuilt = rebuild(log)
     print(rebuilt == people)
