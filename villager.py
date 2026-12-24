@@ -111,6 +111,9 @@ class Random:
     def choice(self, items):
         return items[int(self.next() * len(items))]
 
+# the pages ask for this through villager.py
+strength_in = powers.strength_in
+
 def check_rules(log):
     problems = []
     dead = []
@@ -479,7 +482,7 @@ def run(seed, acts=("silence",) * 10, print_all=False):
         # act
         if acting:
             act, targets = powers.split_act(acts[year // 10])
-            able, strength = powers.spend(act, powers.strength_in(log, year))
+            able, strength = powers.spend(act, strength_in(log, year))
             silent_before = year > 1 and acts[year // 10 - 1] == "silence"
             act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act], details = {"strength": strength})
             if targets:
