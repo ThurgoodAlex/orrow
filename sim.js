@@ -12,7 +12,7 @@ log = []
 def start(seed, acts):
     global log
     log = villager.run(seed, json.loads(acts))[0]
-    return json.dumps([asdict(event) for event in log])
+    return json.dumps([vars(event) for event in log])
 
 def world_in(year):
     return json.dumps({"people": [asdict(p) for p in villager.rebuild(log, year)], "villages": [asdict(v) for v in villager.rebuild_villages(log, year)]})
