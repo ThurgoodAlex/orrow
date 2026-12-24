@@ -158,10 +158,10 @@ def run(seed, acts=("silence",) * 10):
 
             # shake
             if acting and act == "shake":
-                person.food -= 3
+                person.food -= 2
                 person.belief = "cruel"
                 person.grudge += 2
-                loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = act_event.id, details = {"food": -3, "belief": "cruel", "grudge": 2})
+                loss = Event(id = len(log), year = year, place = "Low Tansy", who = person.name, what = "lost food due to earthquake", caused_by = act_event.id, details = {"food": -2, "belief": "cruel", "grudge": 2})
                 log.append(loss)
                 person.last_shake = loss.id
                 person.memories.append(loss.id)
