@@ -302,7 +302,13 @@ def check_land(log):
                 del cut_off[pair]
         if wrong:
             problems.append(f"Year {event.year}: {place} {wrong}")
-    for pair in cut_off:
+    # every flood goes back down once, on time
+    floods = [event.year + powers.FLOOD_YEARS for event in log if event.what == "flooded"]
+    if [event.year for event in log if event.what == "went back down"] != floods:
+        problems.append("a flood didn't go back down when it should have")
+    for pair, barrier in cut_off.items():
+        if log[barrier].what == "flooded":
+            problems.append(f"{pair[0]} is still cut off by a flood that ended")
         if (pair[1], pair[0]) not in cut_off:
             problems.append(f"{pair[0]} can't reach {pair[1]}, but {pair[1]} can reach {pair[0]}")
     return problems

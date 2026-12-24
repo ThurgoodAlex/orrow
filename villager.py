@@ -792,6 +792,8 @@ def run(seed, acts=("silence",) * 10, print_all=False):
                 if feeling.trust < MOST_TRUST or feeling.fear > 0:
                     feel(log, year, village, other, f"had a quiet year with {other.name}", feeling.met, trust=QUIET_TRUST, fear=-1)
 
+        powers.go_back_down(villages, year, log, add)
+
         # the wars
         def take_food(village, here, there, attack):
             loot(log, year, village, here, there, attack)

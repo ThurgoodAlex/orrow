@@ -71,6 +71,19 @@ def flood(villages, act, year, add):
                 cut_off(village, other, "by the flood", water, year, add)
 
 
+def go_back_down(villages, year, log, add):
+    """The water goes down after FLOOD_YEARS, even if a mountain is in the way or nobody is left to see it."""
+    floods = [village.soil for village in villages if village.soil is not None]
+    if not floods or year - log[max(floods)].year != FLOOD_YEARS:
+        return
+    water = log[max(floods)]
+    down = add(year, "Orrow", "the river", "went back down", water.id, {})
+    for village in villages:
+        for other in villages:
+            if village.cut_off.get(other.name) == water.id:
+                reach(village, other, down, year, add)
+
+
 def is_flooded(village, year, log):
     return village.soil is not None and log[village.soil].year == year
 
@@ -108,17 +121,16 @@ def cut_off(village, other, how, cause, year, add):
     add(year, village.name, village.name, f"was cut off from {other.name} {how}", cause.id, {"cut_off": other.name, "by": cause.id})
 
 
+def reach(village, other, way, year, add):
+    del village.cut_off[other.name]
+    add(year, village.name, village.name, f"could reach {other.name} again", way.id, {"cut_off": other.name, "by": None})
+
+
 def find_a_way(first, second, climbers, year, rng, log, add):
-    """Water goes down by itself. A mountain waits until somebody climbs it."""
+    """A mountain waits until somebody climbs it. Water goes down by itself, in go_back_down."""
     barrier = log[first.cut_off[second.name]]
-    if barrier.who == "the river":
-        if year - barrier.year < FLOOD_YEARS:
-            return
-        way = add(year, "Orrow", "the river", "went back down", barrier.id, {})
-    else:
-        if not climbers or rng.next() >= WAY_CHANCE:
-            return
-        way = add(year, first.name, rng.choice(climbers).name, f"found a way over the mountain to {second.name}", barrier.id, {"found": second.name})
-    for village, other in [(first, second), (second, first)]:
-        del village.cut_off[other.name]
-        add(year, village.name, village.name, f"could reach {other.name} again", way.id, {"cut_off": other.name, "by": None})
+    if barrier.who == "the river" or not climbers or rng.next() >= WAY_CHANCE:
+        return
+    way = add(year, first.name, rng.choice(climbers).name, f"found a way over the mountain to {second.name}", barrier.id, {"found": second.name})
+    reach(first, second, way, year, add)
+    reach(second, first, way, year, add)
