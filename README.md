@@ -1,21 +1,30 @@
 # Orrow
 
-A single-player world sim where you are a living planet and a civilization grows on you.
+**You are a living planet, and a civilization is growing on you.**
 
-## Step 0: the handwritten village
+![The painted world: three villages around a river and a snowy mountain, with the acts you can choose along the bottom](docs/valley.jpg)
 
-A text-only village in Python, written by hand. It starts with one villager, Tamsin, and grows to 20 people.
+Send rain, shake the ground, raise a mountain or stay silent, then let ten years go by. People make up their own reasons for what you did. They turn them into customs, trade, feuds and wars, and they write it all down in their diaries. You can look back at what really happened, and go back to choose differently.
 
-It's done when:
+Every event remembers what caused it, so you can ask "Why?" and follow the answer back through the years. The same seed and the same acts always give the same history.
 
-- The same seed prints exactly the same 100 years twice.
-- The villagers do something unexpected, and the cause can be traced.
+Orrow is a work in progress. So far there are five valleys, and villages that can reach the Bronze and Iron ages.
 
-The full spec is the [Orrow world guide](https://claude.ai/artifact/QEpKPhCFHfXd77evruuQV3).
+![The whole planet from far away, with the number of people living in each valley](docs/planet.jpg)
 
-## Play it
+## Run it
 
-`world.html` is the painted world. It starts at a wedding, and then you're the planet. You act, look back at what really happened, and read people's diaries. Start the server below, then open http://localhost:8000/world.html.
+You need [Python](https://www.python.org/downloads/), a browser and an internet connection. There's nothing else to install. Download or clone this repo, and from its folder run:
+
+```
+python -m http.server 8000 --bind 127.0.0.1
+```
+
+Then open http://localhost:8000/world.html. The first load takes a little while, because the browser has to download Python too. Press Ctrl+C to stop the server.
+
+## The painted world
+
+`world.html` is the game. It starts at a wedding, and then you're the planet. You act, look back at what really happened, and read people's diaries.
 
 "See all of Orrow" pulls out to the whole planet, and so does scrolling out. There are five valleys. Tap one to look at it, then go down into it to act there.
 
@@ -28,15 +37,11 @@ The full spec is the [Orrow world guide](https://claude.ai/artifact/QEpKPhCFHfXd
 
 It only reads the log, so it can't change history.
 
-## Watch it in the plain view
+## The plain view
 
-`index.html` lets you play the planet. A turn is ten years. Send rain, shake or raise a mountain as often as you have the strength for, in any valley, or stay silent. Then end your turn, watch the ten years go by, and act again or go back and choose differently. It runs the simulation (`villager.py` and the files it imports) in the browser with [Pyodide](https://pyodide.org), so it needs an internet connection. From this folder, run:
+`index.html` lets you play the planet. A turn is ten years. Send rain, shake or raise a mountain as often as you have the strength for, in any valley, or stay silent. Then end your turn, watch the ten years go by, and act again or go back and choose differently. It's at http://localhost:8000.
 
-```
-python -m http.server 8000 --bind 127.0.0.1
-```
-
-Then open http://localhost:8000. Reload the page after you save `villager.py` to see your change. Press Ctrl+C to stop the server.
+Both pages run the simulation (`villager.py` and the files it imports) in the browser with [Pyodide](https://pyodide.org). Reload the page after you change a Python file to see the difference.
 
 ## The planet and its news
 
