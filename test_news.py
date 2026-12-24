@@ -4,6 +4,7 @@ from villager import Event
 
 PEACE = Event(id=0, year=20, place="Low Tansy", who="Low Tansy", what="made peace with Ninefold")
 WAR = Event(id=1, year=20, place="Low Tansy", who="Low Tansy", what="went to war with Ninefold")
+SURRENDER = Event(id=3, year=20, place="Low Tansy", who="Low Tansy", what="laid down its weapons against Ninefold")
 BIRTH = Event(id=2, year=20, place="Low Tansy", who="Bram of year 20", what="was born")
 
 
@@ -48,6 +49,10 @@ def test_war_starts_the_attacks():
 
 def test_war_letter_keeps_a_war_going():
     expect_attacks(WAR, 3, "war", years=[20, 21, 22, 23, 24])
+
+
+def test_surrender_stops_the_attacks():
+    expect_attacks(SURRENDER, 3, "war", years=[20, 21, 22])
 
 
 def test_other_news_changes_nothing():

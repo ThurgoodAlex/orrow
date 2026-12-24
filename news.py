@@ -28,6 +28,8 @@ def update_belief(event, belief):
         belief = "peace"
     if event.what.startswith("went to war"):
         belief = "war"
+    if event.what.startswith("laid down its weapons"):
+        belief = "peace"
     return belief
 
 
