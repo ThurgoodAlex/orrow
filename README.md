@@ -60,3 +60,7 @@ Every village starts in the Stone Age. `ages.py` decides who finds bronze or iro
 ## Check that nothing broke
 
 `python check.py` plays 1,000 worlds with different acts, which takes a few minutes. `python check.py 50` is quicker. It reports any that breaks a rule, can't be rebuilt from its log, or changes when it's run again.
+
+## License
+
+[MIT](LICENSE). You can use and change the code, as long as you keep the copyright notice.
