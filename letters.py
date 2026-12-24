@@ -57,7 +57,9 @@ def act_on_old_news(village, alive, year, rng, log, add):
 
     Nothing yet. village.believes has "war" or "peace" for each faraway village it has news of.
     """
-
+    for sender in village.believes:
+        if village.believes[sender] == "war":
+            add(year, village.name, village.name, f"lit watch fires because of the war in {sender}", None, {})
 
 # ---- writing ----
 
