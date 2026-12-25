@@ -2,17 +2,18 @@
 // The planet and the valleys both use this, so an army looks the same from far away and from up close.
 import { clamp, mix, hash, dab, disc, oval, lamp, shotAt } from "./paint.js";
 import { airship } from "./works.js";
+import { cart } from "./ways.js";
 
 const REDS = ["#B8322E", "#A32A36", "#C6483A", "#96263A"], PALE = ["#EAD9B8", "#D9BE94", "#F0E4CC"], WARM = ["#D8963F", "#C46A4A", "#A8788A", "#E0B060"];
 const SOON = 1; // you can see an army on the hills this many years before it gets here
 
 // Who is walking, and where in the line. along is forward, and across is to the side.
 export function party({ kind, event, count = 1, suitor, arms }) {
-  const n = kind === "messenger" || suitor ? 1 : kind === "traders" ? 2 : clamp(count, 1, 10), rows = kind === "army" ? 2 : 1;
+  const n = kind === "messenger" || suitor ? 1 : kind === "traders" ? 2 : kind === "builders" ? 4 : clamp(count, 1, 10), rows = kind === "army" ? 2 : 1;
   return Array.from({ length: n }, (_, i) => {
-    const seed = event * 7 + i * 13, cloth = { army: REDS, traders: PALE, family: WARM, messenger: ["#6FC8AE"] }[kind];
+    const seed = event * 7 + i * 13, cloth = { army: REDS, traders: PALE, family: WARM, messenger: ["#6FC8AE"], builders: WARM }[kind];
     return { seed, kind: seed, cloth: cloth[Math.floor(hash(seed, 5) * cloth.length)], age: kind === "family" && i > 1 ? 6 + hash(seed, 6) * 9 : 22 + hash(seed, 7) * 26,
-      armed: kind === "army", shield: arms, flag: kind === "army" && i === 0, bundle: kind === "family" && i < 2, lantern: kind === "family" && i === 0,
+      armed: kind === "army", shield: arms, flag: kind === "army" && i === 0, bundle: kind === "family" && i < 2, lantern: kind === "family" && i === 0, holds: kind === "builders" && i % 2 === 0 ? "shovel" : undefined,
       along: -Math.floor(i / rows) * 13 - (i % rows) * 5 - (hash(seed, 8) - .5) * 3, across: (i % rows) * 8 + (hash(seed, 9) - .5) * 4 };
   });
 }
@@ -20,7 +21,7 @@ export function party({ kind, event, count = 1, suitor, arms }) {
 export function traveler(p, g, who, { x, z, s, step = 0, gait = 0, shot = 0 }, way, t) {
   if (who.flag) flag(g, x - way * 4 * s, z, s, way, t);
   if (who.bundle) { dab(g, x - way * 4.6 * s, z - 12 * s, x - way * 5.6 * s, z - 15 * s, 6 * s, "#7A5240"); dab(g, x - way * 5 * s, z - 15 * s, x - way * 6 * s, z - 16.5 * s, 3 * s, "#C89A6A"); }
-  p.person(g, x, z, s, { ...who, spear: who.armed ? way : 0 }, { step, gait, shot });
+  p.person(g, x, z, s, { ...who, spear: who.armed ? way : 0, way }, { step, gait, shot });
   if (who.lantern) lamp(g, x + way * 6 * s, z - 10 * s, 1.8 * s);
 }
 function flag(g, x, z, s, way, t) {
@@ -67,7 +68,9 @@ export function visitors(trips, year, towns) {
 
 // An army with engines comes and goes by air, under red cloth.
 export const RED_SHIP = { cloth: ["#B8322E", "#D05A42", "#96263A", "#E08A5C"], stripe: "#3A2434" };
-export const flies = trip => trip.kind === "army" && trip.arms === "Steampunk";
+export const flies = trip => trip.by === "airship" || trip.kind === "army" && trip.arms === "Steampunk";
+// Everyone else flies under plain cloth, with a blue stripe.
+export const shipOf = trip => trip.kind === "army" ? RED_SHIP : { cloth: ["#EAD9B8", "#D9BE94", "#F0E4CC", "#C8A878"], stripe: "#3F6A8A" };
 
 const FROM = 95, PACE = 48; // how far out you first see them, and how far they walk in a second
 // Where each of them is at this moment, for the painter to draw. since is how long this year has been on the screen.
@@ -88,11 +91,11 @@ export function onTheRoad(p, v, t, since, still) {
   if (flies(v)) { // it stays over their heads, and sorts in front so that nothing covers it
     if (v.what === "coming") found.length = 0; // from far off, you can only see the ship
     const side = v.fight ? p.side(v.town) * 46 : 0, x = clamp(from[0] + ux * d + side, 58, p.W - 58), y = from[1] + uy * d, s = p.size(y) * 1.25, up = p.ground(x, y) - (v.what === "coming" ? 70 : 96) * s;
-    found.push({ at: { x, y: y + 60, z: Math.max(up + 10 * s, 50 * s), s }, draw: g => airship(g, x, Math.max(up, 40 * s), s, way, still ? 0 : t, RED_SHIP) });
+    found.push({ at: { x, y: y + 60, z: Math.max(up + 10 * s, 50 * s), s }, draw: g => airship(g, x, Math.max(up, 40 * s), s, way, still ? 0 : t, shipOf(v)) });
   }
-  if (v.kind === "traders") {
+  if (v.kind === "traders" && !flies(v)) {
     const turn = leaving ? -1 : 1, x = from[0] + ux * (d - turn * 32), y = from[1] + uy * (d - turn * 32) + 3, s = p.size(y);
-    found.push({ at: { x, y, z: p.ground(x, y), s }, draw: g => pack(g, x, p.ground(x, y), s, way, moving ? walked * .3 : 0) });
+    found.push({ at: { x, y, z: p.ground(x, y), s }, draw: g => { pack(g, x, p.ground(x, y), s, way, moving ? walked * .3 : 0); if (v.by === "road") cart(g, x - way * 16 * s, p.ground(x, y), s, way, walked * .12 * way); } });
   }
   return found;
 }

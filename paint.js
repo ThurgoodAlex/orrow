@@ -5,6 +5,7 @@ import { onTheRoad } from "./travelers.js";
 import { airship, cannon, engine, musket, observatory, running, smoke, strider, sulfur, well } from "./works.js";
 import { home } from "./homes.js";
 import { bucket, holyPlace, torch } from "./temples.js";
+import { market, road as paintRoad, ship } from "./ways.js";
 import { bread, openDoor, pit, sack, shovel } from "./ruins.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -155,7 +156,8 @@ export class Painter {
     return this.forges[town] = [cx + (east(town) ? 60 : -60), cy + 60];
   }
   // Where the later ages build, at the edge of each village like the forge: 0 is the observatory, as far back
-  // as it can stand, 1 is the engine house, 2 is the sulfur pit, 3 to 5 are wells, and 6 is for a shrine, statue or temple.
+  // as it can stand, 1 is the engine house, 2 is the sulfur pit, 3 to 5 are wells, 6 is for a shrine, statue or temple,
+  // and 7 is the market.
   worksPos(town, k) {
     this.works ??= [];
     if (!this.works[town]) {
@@ -171,14 +173,14 @@ export class Painter {
       };
       // Ninefold is so close to Low Tansy that they could mix up whose temple is whose
       const mixedUp = (x, y) => town === 2 ? Math.max(0, 230 * small - Math.hypot(x - this.towns[0][0], y - this.towns[0][1])) * 2 : town === 0 ? Math.max(0, 170 * small - Math.hypot(x - this.worksPos(2, 6)[0], y - this.worksPos(2, 6)[1])) * 6 : 0;
-      const wants = [[26, y => y * .8], [40, y => Math.abs(y - cy) * .3], [26, () => 0], [18, () => 0], [18, () => 0], [18, () => 0], [38, (y, x) => Math.max(0, y - D * (town === 2 ? .5 : .4)) * 6 + Math.max(0, 118 * small - Math.abs(x - this.river(y))) * 4 + mixedUp(x, y)]]; // clear of the crossing, the words at the bottom and the other villages
-      const placed = [], order = town === 2 ? [6, 0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]; // there's so little room in Ninefold that the biggest goes first
+      const wants = [[26, y => y * .8], [40, y => Math.abs(y - cy) * .3], [26, () => 0], [18, () => 0], [18, () => 0], [18, () => 0], [38, (y, x) => Math.max(0, y - D * (town === 2 ? .5 : .4)) * 6 + Math.max(0, 118 * small - Math.abs(x - this.river(y))) * 4 + mixedUp(x, y)], [38, () => 0]]; // clear of the crossing, the words at the bottom and the other villages
+      const placed = [], order = town === 2 ? [6, 0, 1, 2, 3, 4, 5, 7] : [0, 1, 2, 3, 4, 5, 6, 7]; // there's so little room in Ninefold that the biggest goes first
       for (const k of order) {
         const [r, cost] = wants[k];
         let best = null, least = Infinity;
         for (const tight of [1, .7, .45]) { // if there's no room, stand closer
           for (let i = 40; i < 1300; i++) { const a = i * 2.39996, d = 7 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.35, y = cy + Math.sin(a) * d * .85, c = d + cost(y, x) + (1 - tight) * 120; if (c < least && room(x, y, r * small * tight)) { least = c; best = [x, y]; } }
-          if (best && k < 6 && town !== 2) break; // but it's worth it for a better place to build a temple
+          if (best && k !== 6 && town !== 2) break; // but it's worth it for a better place to build a temple
         }
         found.push(placed[k] = best ?? [clamp(cx + (east(town) ? 1 : -1) * (60 + found.length * 14), 40, W - 40), cy + 56 + found.length * 8]);
       }
@@ -187,9 +189,9 @@ export class Painter {
     return this.works[town][k];
   }
   // Everything of that kind that's standing in a scene: [x, y, size, which one].
-  worksIn({ dome, engine: engines, powder, shut, wells = 0, holy }, n) {
+  worksIn({ dome, engine: engines, powder, shut, wells = 0, holy, market: stalls, alive }, n) {
     const small = this.wide ? 1 : .86, at = (k, big) => { const [x, y] = this.worksPos(n, k); return [x, y, this.size(y) * big * small, k]; };
-    return [...(dome ? [at(0, 1.2)] : []), ...(engines ? [at(1, 1.15)] : []), ...(powder || shut ? [at(2, 1)] : []), ...[3, 4, 5].slice(0, wells).map(k => at(k, 1)), ...(holy ? [at(6, { shrine: 1.3, statue: 1.1, temple: n === 2 ? .8 : 1 }[holy])] : [])]; // Ninefold's is smaller, like its tents
+    return [...(dome ? [at(0, 1.2)] : []), ...(engines ? [at(1, 1.15)] : []), ...(powder || shut ? [at(2, 1)] : []), ...[3, 4, 5].slice(0, wells).map(k => at(k, 1)), ...(stalls && alive ? [at(7, .85)] : []), ...(holy ? [at(6, { shrine: 1.3, statue: 1.1, temple: n === 2 ? .8 : 1 }[holy])] : [])]; // Ninefold's is smaller, like its tents
   }
   // How strangers come into each village: over the hills, by the clearest way there is, to open ground at its edge.
   road(town) {
@@ -220,6 +222,8 @@ export class Painter {
     return this.roads[town] = { from, to, long: Math.hypot(to[0] - from[0], to[1] - from[1]) };
   }
   side(town) { const { from, to } = this.road(town); return Math.abs(from[0] - to[0]) > 12 ? Math.sign(from[0] - to[0]) : east(town) ? 1 : -1; } // which side they come from
+  // Where each village ties up its ships: below the bridge, above it, or further up the river.
+  shipPos(town) { const y = this.towns[0][1] + (this.wide ? [92, -58, -112] : [18, -112, -150])[town]; return [this.river(y), Math.max(y, 20)]; }
   minePos(town) { const m = this.mountain; return [m[0] + [-78, 34, -22][town] * (this.wide ? 1 : .6), m[1] + [34, 32, 24][town]]; }
   nearGraves(x, y, pad) { return this.graveyard.some(([gx, gy]) => x > gx - 34 - pad && x < gx + 74 + pad && y > gy - 22 - pad && y < gy + 74 + pad); }
   gravePos(town, i) { const [x, y] = this.graveyard[town], per = 6; return [x - 22 + (i % per) * 14 + (Math.floor(i / per) % 2) * 5, y - 10 + (Math.floor(i / per) % 8) * 11]; }
@@ -285,7 +289,7 @@ export class Painter {
     const camp = scene.towns[2]?.settled ? 1 - wild[2] : 0; // ground worn bare by Ninefold's tents
 
     const haze = Math.min(1, scene.towns.reduce((sum, t) => sum + t.heat, 0) / 10); // a fever colors the sky
-    const built = scene.towns.flatMap((t, n) => this.worksIn(t, n)), clear = (x, y) => !built.some(([a, b, s, k]) => Math.abs(x - a) < (k === 1 || k === 6 ? 52 : 30) && y > b - 14 && y - b < 40);
+    const built = scene.towns.flatMap((t, n) => this.worksIn(t, n)), clear = (x, y) => !built.some(([a, b, s, k]) => Math.abs(x - a) < (k === 1 || k === 6 || k === 7 ? 52 : 30) && y > b - 14 && y - b < 40);
 
     for (let j = 0; j < TOP / 11 + 5; j++) for (let i = -1; i < W / 20 + 1; i++) {
       const x = i * 20 + hash(i, j) * 17, y = j * 11 + hash(i, j + 30) * 8;
@@ -341,6 +345,7 @@ export class Painter {
       dab(g, x, z, x + 5 + hash(i, 33) * 9, z - 4 - hash(i, 34) * 6, 2.4, i % 3 ? "#C9CEE4" : "#F2F4FF");
     }
     for (const scar of scene.scars) this.crack(g, scar);
+    scene.towns.forEach((town, n) => { if (town.roads?.length) paintRoad(this, g, this.road(n), { broken: town.roads.some(r => r.broken), paved: ["Renaissance", "Steampunk"].includes(town.age) }); });
     this.crossing(g, scene);
 
     const items = [];
@@ -367,6 +372,7 @@ export class Painter {
         else if (k === 1) engine(g, x, z, s, town.engine === "lit" && town.alive > 0);
         else if (k === 2) sulfur(g, x, z, s, town.powder);
         else if (k === 6) holyPlace(g, x, z, s, { holy: town.holy, faith: town.alive ? town.faith : null }, n);
+        else if (k === 7) market(g, x, z, s);
         else well(g, x, z, s, town.engine === "lit" && town.alive > 0, town.heat / 10, k * 7 + n);
       }]);
       if (town.digs && n < 2) this.pits(items, g, n, town.digs);
@@ -482,7 +488,7 @@ export class Painter {
       const a = i / 110 * 6.283, x = cx + Math.cos(a) * rx, y = cy + 6 + Math.sin(a) * ry;
       if (i % 28 < 4 || x < 8 || x > this.W - 8 || y < 10 || Math.abs(x - this.river(y)) < 24 || (x > this.river(y)) !== east(town) || this.nearGraves(x, y, 0)) continue;
       if (homes.some(h => Math.abs(h.x - x) < 30 && y - h.y > -46 && y - h.y < 22)) continue; // the wall runs up to a house and goes on behind it
-      if (built.some(([a, b, , k]) => Math.abs(a - x) < (k === 6 ? 50 : 34) && y - b > -30 && y - b < 26)) continue;
+      if (built.some(([a, b, , k]) => Math.abs(a - x) < (k > 5 ? 50 : 34) && y - b > -30 && y - b < 26)) continue;
       if (stone) {
         items.push([y, () => {
           const z = this.ground(x, y), s = this.size(y);
@@ -775,6 +781,7 @@ export class Painter {
       if (dusk) disc(g, house.x - 7 * s, z - 16 * s, (30 + Math.sin(t * 3 + house.n) * 2) * s, `rgba(255,190,90,${.13 * dusk})`);
     }
     this.machines(g, scene, t, fx.still);
+    scene.towns.forEach((town, n) => { if (town.ships && town.alive) { const [x, y] = this.shipPos(n); ship(g, x, this.ground(x, y), this.size(y) * (this.wide ? 1.05 : .9), east(n) ? -1 : 1, fx.still ? 0 : t, false); } });
     this.targets = [];
     const crowd = scene.people.map(p => ({ p, at: p.at?.charge && !fx.still ? this.charge(p, t) : p.at || this.whereIs(p, t) }));
     for (const v of scene.visitors || []) for (const one of onTheRoad(this, v, t, fx.since ?? 9, fx.still)) crowd.push({ ...one, v });

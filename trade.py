@@ -3,6 +3,7 @@
 Traders go to villages they've heard of and don't mind. They carry something their village is known
 for, any metal it has, and food if the last news was that the other village was hungry. They also
 carry one custom each way, because people talk, and they can show how things are made where they come from. If two customs clash, somebody is offended.
+In later ages there are roads, ships and airships (roads.py), so traders get further and go more often.
 
 When a village is starving, some of its households walk to another valley and stay there. They bring
 every custom they have, and what they think of you.
@@ -15,15 +16,15 @@ import ages
 import customs
 import journeys
 import marches
-import planet
+import roads
 from journeys import one_in
 
 GOODS = {"Low Tansy": "baskets", "Cutter's Rest": "cut stone", "Ninefold": "goat's wool", "Greywater": "salt", "Eelstrand": "smoked eel",
          "High Candle": "candles", "Farrowby": "barley seed", "Hob's Ladder": "rope", "Thornapple": "dried apples"}
 
-TRADERS = 24      # one in this many years, a village sends traders to each village it knows
-TRADE_REACH = 7   # traders won't walk further than this many valleys
-WALK_REACH = 5    # and families won't walk further than this
+TRADERS = {roads.FOOT: 24, roads.ROAD: 18, roads.SHIP: 18, roads.AIRSHIP: 14}  # one in this many years, a village sends traders to each village it knows
+TRADE_REACH = 7   # traders won't be on the way for longer than this many years
+WALK_REACH = 5    # and families won't be for longer than this
 TOO_FEW = 6       # with fewer grown-ups than this, nobody can be spared
 SPARE = 6         # someone with this much food can give some to the traders
 GIVE = 3          # how much each of them gives
@@ -102,10 +103,14 @@ def can_spare_anyone(here):
     return len(here.grown()) >= TOO_FEW and not here.village.wars
 
 
+def years_to(here, name):
+    return roads.years_between(here.world.ways, here.name, name, here.year)
+
+
 def is_friendly(here, name, reach, trust=0):
     """Would they send someone there? They go by the last they heard, and it may be out of date."""
     return (name in here.village.feelings and here.trust(name) >= trust and name not in here.village.foes
-            and here.village.believes.get(name) != "war" and planet.distance(here.name, name) <= reach)
+            and here.village.believes.get(name) != "war" and years_to(here, name) <= reach)
 
 
 # ---- traders arriving ----
@@ -125,12 +130,13 @@ def traders_come(here, event):
     what = f"saw its traders come home from {sender} with {goods_in(load)}" if back else f"had traders come from {sender} with {goods_in(load)}"
     usable = ages.can_use(here.village, load.get("metal"))
     came = journeys.arrival(here, event, what, **({"supply": load["metal"]} if usable else {}))
+    here.world.visits.setdefault(here.name, []).append(came)
     if usable:
         here.village.supply = came.id
     if not back and sender in here.village.foes:
         # someone from over there is standing right in front of them
         robbed = here.note(f"robbed the traders from {sender}", here.village.foes[sender], goods=load["goods"], home_from=here.name, robbed=True)
-        journeys.set_out(here, "traders", robbed, sender)
+        journeys.set_out(here, "traders", robbed, sender, by=load.get("by", roads.FOOT))
         return
     if "load" in load:
         journeys.share_out(here, load["load"], came, "got food from the traders")
@@ -139,7 +145,7 @@ def traders_come(here, event):
     if not back:
         gift, givers = pack(here, False)
         home = here.note(f"sent the traders home to {sender} with {goods_in(gift)}", came.id, home_from=here.name, **gift)
-        journeys.set_out(here, "traders", home, sender)
+        journeys.set_out(here, "traders", home, sender, by=load.get("by", roads.FOOT))  # they go home the way they came
     if offense is not None:
         marches.take_offense(here, sender, offense.id, f"They mocked how we do things, in year {here.year}")
 
@@ -194,7 +200,7 @@ def flee(here):
     leavers = who_leaves(here) if places else []
     if not leavers:
         return
-    to = min(places, key=lambda name: (planet.distance(here.name, name), -here.trust(name)))
+    to = min(places, key=lambda name: (years_to(here, name), -here.trust(name)))
     event = here.note(f"saw {len(leavers)} of its people leave for {to}", here.village.begging, leaving=len(leavers), **ages.carries(here.village))
     journeys.set_out(here, "family", event, to, travelers=leavers)
 
@@ -287,7 +293,7 @@ def decide(here):
     """Who sets out this year."""
     flee(here)
     for name in list(here.village.knows):
-        if can_spare_anyone(here) and is_friendly(here, name, TRADE_REACH) and one_in(here.rng, TRADERS):
+        if can_spare_anyone(here) and is_friendly(here, name, TRADE_REACH) and one_in(here.rng, TRADERS[roads.fastest(here.world.ways, here.name, name, here.year)]):
             send_traders(here, name, here.village.knows[name])
         if can_spare_anyone(here) and is_friendly(here, name, WALK_REACH, SUIT_TRUST) and one_in(here.rng, SUITORS):
             send_suitor(here, name)

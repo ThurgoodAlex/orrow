@@ -20,13 +20,14 @@ import news
 import nights
 import planet
 import powers
+import roads
 import settling
 import villager
 
 
-def quiet_run(seed, acts, mail=None, trips=None):
+def quiet_run(seed, acts, mail=None, trips=None, ways=None):
     with contextlib.redirect_stdout(io.StringIO()):
-        return villager.run(seed, acts, mail=mail, trips=trips)
+        return villager.run(seed, acts, mail=mail, trips=trips, ways=ways)
 
 
 def is_gone(event):
@@ -816,7 +817,7 @@ def came_over_the_hills(event, log):
     return way.year == event.year and way.place == event.place and "sender" in way.details and event.caused_by < log[way.caused_by].id
 
 
-def check_roads(log, trips):
+def check_roads(log, trips, ways):
     """Everyone who sets out gets somewhere, on time, and nobody is in two places. Armies are slower than letters, and only turn back for a reason."""
     problems = []
     away = {}  # everyone who's on the road, and the journey they're on
@@ -829,9 +830,14 @@ def check_roads(log, trips):
     for trip in trips:
         left = log[trip.event]
         army = log[left.details["marched"]] if "marched" in left.details else left  # an army goes home the way it came
-        pace = army.details["pace"] if trip.kind == "army" else 1
-        years = planet.distance(trip.origin, trip.to) * pace
+        by = left.details.get("by", roads.FOOT)
+        years = planet.distance(trip.origin, trip.to) * army.details["pace"] if trip.kind == "army" else roads.years_by(by, trip.origin, trip.to)
         wrong = None
+        if "home_from" in left.details:
+            if by != log[log[left.caused_by].caused_by].details.get("by", roads.FOOT) and "robbed" not in left.details:
+                wrong = "didn't go home the way it came"
+        elif trip.kind != "army" and by != (roads.FOOT if trip.kind == "builders" else roads.fastest(ways, trip.origin, trip.to, trip.sent)):
+            wrong = "didn't take the fastest way there was"
         if trip.until is not None:
             if trip.kind != "army" or trip.event in got_there or not trip.sent < trip.until < trip.arrives:
                 wrong = "turned back at the wrong time"
@@ -900,7 +906,80 @@ def check_roads(log, trips):
     return problems
 
 
-def check_letters(log, mail, trips):
+def check_ways(log, ways):
+    """Every road, ship and airship in the list is in the log too. They're made by people who know how, for a reason, and break when they should."""
+    problems = []
+    listed = {}  # everything the ways say happened: (year, valley or village, what)
+    def expect(year, where, what):
+        listed[year, where, what] = listed.get((year, where, what), 0) + 1
+    for way in ways:
+        if way.kind == roads.ROAD:
+            if way.opened is not None:
+                if way.opened != way.began + planet.distance(way.origin, way.to):
+                    problems.append(f"Year {way.began}: the road from {way.origin} to {way.to} took the wrong time to build")
+                expect(way.opened, way.to, "road_from")
+            for valley, broke, mended in way.breaks:
+                expect(broke, valley.name, "road_broke")
+                if mended is not None:
+                    expect(mended, valley.name, "road_mended")
+        else:
+            expect(way.began, way.origin, "ships" if way.kind == roads.SHIP else "route")
+            if way.closed is not None:
+                listed[way.closed, way.origin, "grounded"] = 1  # they all stop at once
+    roads_between = [frozenset((planet.VALLEY_OF[way.origin].name, planet.VALLEY_OF[way.to].name)) for way in ways if way.kind == roads.ROAD and way.opened is not None]
+    if len(set(roads_between)) != len(roads_between):
+        problems.append("two valleys have two roads between them")
+    logged = {}
+    age = {}
+    markets = {}  # each valley, and its market town
+    visits = {}  # the years traders came to each village, or came home
+    for event in log:
+        details = event.details
+        wrong = None
+        if "age" in details and event.who == event.place:
+            age[event.place] = details["age"]
+        if event.what.startswith("was settled again by"):
+            markets = {valley: name for valley, name in markets.items() if name != event.place}
+            visits[event.place] = []
+        if "sender" in details and not details.get("unread") and "goods" in log[event.caused_by].details and "robbed" not in log[event.caused_by].details:
+            visits.setdefault(event.place, []).append((event.year, details["sender"]))
+        for what in ("road_from", "road_broke", "road_mended", "ships", "route", "grounded"):
+            if what in details:
+                where = planet.VALLEY_OF[event.place].name if what in ("road_broke", "road_mended") else event.place
+                logged[event.year, where, what] = logged.get((event.year, where, what), 0) + 1
+        now = age.get(event.place, ages.STONE)
+        if "road_to" in details:
+            came = [year for year, sender in visits.get(event.place, []) if planet.VALLEY_OF[sender] is planet.VALLEY_OF[details["road_to"]] and year > event.year - roads.REMEMBERED]
+            if now == ages.STONE or len(came) < roads.ROAD_VISITS or planet.distance(event.place, details["road_to"]) > roads.ROAD_REACH:
+                wrong = "began a road without a reason, or without the tools for it"
+        if "road_broke" in details and log[event.caused_by].what != "shook the ground":
+            wrong = "lost a road, and you hadn't shaken it"
+        if "road_mended" in details and (now == ages.STONE or log[event.caused_by].details.get("road_broke") != details["road_mended"]):
+            wrong = "mended a road that wasn't broken"
+        if "ships" in details and (now not in (ages.RENAISSANCE, ages.STEAMPUNK) or not planet.has_sea(event.place)):
+            wrong = "built ships too early, or too far from the sea"
+        if "route" in details and now != ages.STEAMPUNK or "grounded" in details and now == ages.STEAMPUNK:
+            wrong = "flew without engines, or stopped while it had them"
+        if "market" in details:
+            valley = planet.VALLEY_OF[event.place].name
+            if details["market"] and (valley in markets or now == ages.STONE or sum(year > event.year - roads.MARKET_YEARS for year, _ in visits.get(event.place, [])) < roads.MARKET_VISITS):
+                wrong = "became a market town for no reason, or when there was one already"
+            if not details["market"] and markets.get(valley) != event.place:
+                wrong = "closed a market it didn't have"
+            if details["market"]:
+                markets[valley] = event.place
+            else:
+                markets.pop(valley, None)
+        if "market_food" in details and markets.get(planet.VALLEY_OF[event.place].name) != event.place:
+            wrong = "sold food at a market it didn't have"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.place} {wrong}")
+    if logged != listed:
+        problems.append("the roads, ships and airships don't match the log")
+    return problems
+
+
+def check_letters(log, mail, trips, ways):
     """No village knows anything about another valley before a letter could have got there, and every letter gets there once."""
     problems = []
     arrived = {}  # each letter's event and who got it, and the year they did
@@ -918,7 +997,13 @@ def check_letters(log, mail, trips):
             knows = {pair for pair in knows if pair[0] != event.place}
         if "sender" in details:
             sent = log[event.caused_by]
-            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + planet.distance(sent.place, event.place) * sent.details.get("pace", 1):
+            if "pace" in sent.details:
+                years = planet.distance(sent.place, event.place) * sent.details["pace"]
+            elif sent.id in walks or "answers" in sent.details:
+                years = roads.years_by(sent.details.get("by", roads.FOOT), sent.place, event.place)
+            else:
+                years = roads.years_between(ways, sent.place, event.place, sent.year)
+            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + years:
                 wrong = "got a letter too early, too late, or from the wrong village"
             if planet.VALLEY_OF[sent.place] is planet.VALLEY_OF[event.place]:
                 wrong = "got a letter from its own valley"
@@ -946,9 +1031,9 @@ def check_letters(log, mail, trips):
         event = letter.event
         limit = letters.reach(event.what, event.details)
         to = letter.to.removeprefix(letters.LOST_ON_THE_WAY)
-        if to in planet.VALLEY_OF and limit is not None and planet.distance(event.place, to) > limit:
+        if to in planet.VALLEY_OF and limit is not None and roads.years_between(ways, event.place, to, event.year) > limit:
             problems.append(f"Year {event.year}: news from {event.place} went too far")
-        if to != letter.to and (limit is None or not event.year < letter.arrives <= event.year + planet.distance(event.place, to)):
+        if to != letter.to and (limit is None or not event.year < letter.arrives <= event.year + roads.years_between(ways, event.place, to, event.year)):
             problems.append(f"Year {event.year}: a letter from {event.place} got lost that shouldn't have, or in the wrong place")
         if to != letter.to and news.update_belief(event, None) is not None:
             problems.append(f"Year {event.year}: news from {event.place} about war or peace got lost")
@@ -969,8 +1054,9 @@ def check_seed(seed):
     acts = pick_acts(seed)
     mail = []
     trips = []
-    log, people, villages = quiet_run(seed, acts, mail, trips)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_letters(log, mail, trips) + check_roads(log, trips)
+    ways = []
+    log, people, villages = quiet_run(seed, acts, mail, trips, ways)
+    problems = villager.check_rules(log) + check_acts(log, acts) + check_letters(log, mail, trips, ways) + check_roads(log, trips, ways) + check_ways(log, ways)
     for name, valley_log in planet.logs_by_valley(log).items():
         problems += check_valley(valley_log, people, name)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:
