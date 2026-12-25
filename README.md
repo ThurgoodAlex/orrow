@@ -48,7 +48,7 @@ It only reads the log, so it can't change history.
 
 ## The plain view
 
-`index.html` lets you play the planet. A turn is ten years. Send rain, shake or raise a mountain as often as you have the strength for, in any valley, or stay silent. Then end your turn, watch the ten years go by, and act again or go back and choose differently. It's at http://localhost:8000.
+`index.html` lets you play the planet. A turn is ten years. Send rain, shake or raise a mountain as often as you have the strength for, in any valley, or stay silent. Then end your turn, watch the ten years go by, and act again or go back and choose differently. It's at http://localhost:8000. It also says when a village became a market town.
 
 Both pages run the simulation (`villager.py` and the files it imports) in the browser with [Pyodide](https://pyodide.org). Reload the page after you change a Python file to see the difference.
 
