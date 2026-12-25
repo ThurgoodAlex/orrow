@@ -11,6 +11,7 @@ from multiprocessing import Pool
 
 import ages
 import beliefs
+import faith
 import famine
 import journeys
 import planet
@@ -596,6 +597,69 @@ def check_ages(log):
     return problems
 
 
+def check_faith(log):
+    """Nobody asks twice before they've had an answer, a faith only ends for a reason, and what they built never gets smaller."""
+    problems = []
+    now = {}     # who each village thinks you are
+    asked = {}   # the last time each village asked, if it's still waiting
+    missed = {}  # how many times in a row it hasn't worked
+    holy = {}
+    age = {}
+    ended = {}   # the last year a faith ended in each village
+    for event in log:
+        details = event.details
+        place = event.place
+        wrong = None
+        if event.what.startswith("was settled again by"):
+            now[place] = asked[place] = None
+            ended.pop(place, None)
+        if "asks" in details:
+            if now.get(place) is None or asked.get(place) is not None or event.year % faith.ASK_EVERY:
+                wrong = "asked for something at the wrong time"
+            asked[place] = event
+        if "answered" in details:
+            request = asked.get(place)
+            if request is None or not request.year < event.year <= request.year + faith.ASK_EVERY:
+                wrong = "had an answer to something it didn't ask"
+            elif event.year < request.year + faith.ASK_EVERY and log[event.caused_by].who != "the planet":
+                wrong = "stopped waiting too early"
+            elif details["answered"] and now[place] == faith.GIVER and not details.get("luck") and log[event.caused_by].what not in faith.GENTLE:
+                wrong = "thanked you for something you didn't do"
+            asked[place] = None
+            missed[place] = 0 if details["answered"] else missed[place] + 1
+        if "holy" in details:
+            if details["holy"] is not None and faith.SIZES.index(details["holy"]) < faith.SIZES.index(holy.get(place)):
+                wrong = "built something smaller than what it had"
+            if details["holy"] == faith.TEMPLE and age.get(place, ages.STONE) in faith.BUILDS and holy.get(place) != faith.TEMPLE:
+                wrong = "built a temple without iron"
+            holy[place] = details["holy"]
+        if "faith" in details:
+            if event.caused_by is None or details["faith"] == now.get(place):
+                wrong = "changed its faith for no reason, or didn't change it"
+            if details["faith"] is not None and now.get(place) is None and event.year - ended.get(place, -99) <= faith.FORGET_YEARS:
+                wrong = "started a faith too soon after the last one"
+            if event.what.startswith("gave up on") and missed[place] != faith.PATIENCE[holy[place]]:
+                wrong = "gave up at the wrong time"
+            if details["faith"] is None:
+                ended[place] = event.year
+            now[place] = details["faith"]
+            asked[place] = None
+            missed[place] = 0
+        if "rule" in details and details["rule"] not in faith.RULES:
+            wrong = "made up a rule"
+        if "counted" in details and age.get(place) != ages.RENAISSANCE:
+            wrong = "had scholars before the Renaissance"
+        if "quenchers" in details and age.get(place) != ages.STEAMPUNK:
+            wrong = "argued about a fever it didn't cause"
+        if "priests" in details and holy.get(details["priests"]) != faith.TEMPLE:
+            wrong = "had priests come from a village with no temple"
+        if "age" in details and event.who == place:
+            age[place] = details["age"]
+        if wrong:
+            problems.append(f"Year {event.year}: {place} {wrong}")
+    return problems
+
+
 def check_famine(log):
     """A village begs when half of it could starve in a bad year and no friend can feed it, and stops only when
     most have enough again or a friend can."""
@@ -814,7 +878,7 @@ def check_letters(log, mail, trips):
 def check_valley(log, people, name):
     """Everything that has to be true inside one valley."""
     people = [person for person in people if planet.VALLEY_OF[person.village].name == name]
-    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_famine]
+    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_faith, check_famine]
     return check_houses(log, people) + [problem for check in checks for problem in check(log)]
 
 

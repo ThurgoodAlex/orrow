@@ -23,6 +23,7 @@ Steampunk     Once they've measured you right, they know where your heat is, and
          the hotter the ground gets, the more good years turn dry for everyone in that valley. Rain cools
          it, and so does a flood. If nothing does, the boilers burst. Shaking can break the engines too.
          A village that has studied you goes back to doing that, and drills again when the ground has cooled.
+         People argue about whether to stop, and sometimes the ones who want to stop win (faith.py).
          Their armies go by airship, as fast as a letter, so no message can ever catch up with one.
 
 Iron, studying you and drilling for your heat all spread from place to place. People learn from a friend in the
@@ -339,6 +340,12 @@ def turns_dry(villages, rng):
     return heat > 0 and rng.next() < heat * FEVER_DRY
 
 
+def can_still_make(village, villages, homes, year, log):
+    """What's left if they lose everything better than bronze."""
+    friends = any(can_trade(village, other, homes, 0) for other in suppliers(village, villages))
+    return BRONZE if friends or has_supply(village, year, log) else STONE
+
+
 def without_engines(village, after, log):
     """What they go back to when the engines break. If they've ever studied you, they still know how to do that."""
     studied = any(event.place == village.name and event.details.get("age") == RENAISSANCE for event in log)
@@ -366,7 +373,7 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
         become(village, STONE, "had nobody left who could work metal", ends[-1].id if ends else village.age_since, year, log, add)
         return
 
-    after = BRONZE if friends or has_supply(village, year, log) else STONE  # what they can still make if they lose the rest
+    after = can_still_make(village, villages, homes, year, log)
 
     # steampunk
     if village.age == STEAMPUNK:

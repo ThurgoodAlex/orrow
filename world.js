@@ -4,7 +4,7 @@ import { loadSim } from "./sim.js";
 import { History, TOWNS, lookAt, short } from "./story.js";
 import { Atlas } from "./atlas.js";
 import { Globe } from "./globe.js";
-import { famineLine } from "./warning.js";
+import { asksLine, famineLine } from "./warning.js";
 import { findMoments } from "./moments.js";
 import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
@@ -71,7 +71,7 @@ function buildScene(at, extra = {}) {
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
   const village = town => { // the habit, and the mine if they have one
     const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && !s.sulfur && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
-    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), powder: v?.powder != null, shut: v?.shut != null, heat: v?.heat || 0, wrong: v?.wrong ?? null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
+    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), holy: v?.holy ?? null, faith: v?.faith ?? null, rules: v?.rules ?? [], powder: v?.powder != null, shut: v?.shut != null, heat: v?.heat || 0, wrong: v?.wrong ?? null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
   };
   const towns = TOWNS.map(town => ({ settled: state.people.some(p => p.village === town) || hist.emptied(TOWNS.indexOf(town), at) !== null, ...village(town), left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
   const washedOut = v => { const id = v?.cut_off?.[TOWNS[1]]; return id !== undefined && hist.log[id]?.what !== "raised a mountain"; }; // a flood took the crossing
@@ -100,6 +100,8 @@ function buildScene(at, extra = {}) {
   for (const v of made.visitors) if (v.fight) defend(made, v);
   towns.forEach((t, n) => { t.away = atlas?.trips.some(trip => trip.kind === "army" && trip.arms === "Steampunk" && (trip.home ? trip.to : trip.from) === TOWNS[n] && trip.sent <= at && (trip.until ?? trip.arrives) > at); }); // is its airship somewhere else?
   if (now.party) gather(made, now.party);
+  for (const e of now.quarrels) quarrel(made, e);
+  for (const e of now.rites) kneel(made, e);
   return made;
 }
 
@@ -141,6 +143,26 @@ function gather(made, event) {
   if (!sing && !made.now.battles.some(b => Math.hypot(paint.battlefield(b.pair)[0] - x, paint.battlefield(b.pair)[1] - y) < 110)) made.party = { x, y, wedding: d.occasion === "marry" };
 }
 
+// Everyone at a village's shrine, statue or temple, in the last year of a turn when they ask you for something.
+function kneel(made, { place: name }) {
+  const town = TOWNS.indexOf(name), [x, y] = paint.worksPos(town, 6), wide = { shrine: 34, statue: 40, temple: 60 }[made.towns[town].holy], bank = paint.river(y);
+  const here = made.people.filter(p => !p.at && p.house?.town === town && p.age >= 8 && !p.sick).slice(0, 11);
+  here.forEach((p, i) => {
+    const a = here.length > 1 ? i / (here.length - 1) * 3.14 : 1.57, px = x + Math.cos(a) * wide, py = y + 7 + Math.sin(a) * wide * .42;
+    if (Math.abs(px - bank) < 22 || (px > bank) !== east(town)) return; // not in the river
+    p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0 }; p.kneel = Math.cos(a) > 0 ? -1 : 1;
+  });
+}
+// The Quenchers with their buckets on one side of the engine house, and the Stokers with their torches on the other.
+function quarrel(made, { place: name }) {
+  const town = TOWNS.indexOf(name), [x, y] = paint.worksPos(town, 1), sides = [[], []];
+  for (const p of made.people) if (!p.at && p.house?.town === town && p.age >= 16 && !p.sick) { const q = made.state.people.find(q => q.name === p.name); sides[q.hears || q.belief === "kind" || q.belief === "unsure" && q.kind ? 0 : 1].push(p); }
+  sides.forEach((side, n) => side.slice(0, 7).forEach((p, i) => {
+    const way = n ? -1 : 1, px = x - way * (20 + (i % 4) * 13 + (i > 3 ? 7 : 0)), py = y + 12 + (i % 4) * 4 + (i > 3 ? 11 : 0);
+    p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0 }; p.holds = n ? "torch" : "bucket"; p.way = way;
+  }));
+}
+
 function show(to, { animate = false } = {}) {
   year = to;
   if (isFar()) return showFar();
@@ -175,9 +197,11 @@ function showFar() {
 }
 const caption = () => isFar() ? atlas.caption(year) : hist.caption(year);
 
-// Which villages are running out of food this year. It stays up while you watch and while you choose.
+// Which villages are running out of food this year, and what they're asking you for. It stays up while you watch and while you choose.
 function warn() {
   const text = looking || opening || isFar() ? "" : famineLine(scene.state.warnings);
+  const asks = looking || opening || isFar() || year % 10 ? "" : asksLine(scene.state.villages, sim.patience); // they ask in the last year of a turn
+  if ($("asks").textContent !== asks) $("asks").textContent = asks;
   if ($("famine").textContent !== text) $("famine").textContent = text; // so it's only read out when it changes
 }
 
@@ -328,7 +352,7 @@ function moveCamera(to, ms = 900, done) {
 function lookBack(story, viewer = null) {
   stop(false); choosing = null; closeBook();
   const spotNow = story.origin || story.at, [x, y] = place(spotNow), state = scene.state;
-  const seen = viewer ? hist.told(story, viewer, year, state) : { kind: story.kind, variant: story.variant || (story.alone ? "alone" : ""), text: story.truth };
+  const seen = viewer ? hist.told(story, viewer, year, state) : { kind: story.kind, variant: story.variant || (story.alone ? "alone" : ""), text: hist.truthOf(story, year), holy: story.holy, faith: story.faith };
   looking = { story, viewer, seen, x, y, rubs: [], near: 0, told: false, open: 0, want: 0, picture: null };
   warn();
   fx = { fade: 1, quiet: true };
@@ -429,6 +453,14 @@ function metalLine(town) { // which age they're in, and what they call the years
   return el("p", `${age} Age.${works}${before ? ` They call the years before it ${before}.` : ""}${woods < 10 ? ` ${woods === 0 ? "No trees are" : `About ${woods * 10}% of the trees are`} left.` : ""}`, { className: "soft" });
 }
 
+function faithLine(town) { // what they think you are, and how it's going
+  const { holy, faith } = scene.towns[TOWNS.indexOf(town)], v = scene.state.villages.find(v => v.name === town);
+  if (!holy) return [];
+  if (!faith) return [el("p", `There's an old ${holy} here. Nobody goes to it.`, { className: "soft" })];
+  const done = v.rites - (v.asked === null ? 0 : 1), does = { "the Giver": "They ask you for rain", "the Angry One": "They leave out bread so that you'll stay still", "the Sleeper": "They ring a bell to wake you" }[faith];
+  return [el("p", `They call you ${faith}, and they have a ${holy} for you. ${does}${v.rules.length ? `, ${AND.format(v.rules)}` : ""}.${done ? ` They think it's worked ${v.worked} time${v.worked === 1 ? "" : "s"} out of ${done}.` : ""}`, { className: "soft" })];
+}
+
 // What a village has heard from other valleys. It's as old as the letter was, and it may not be true anymore.
 function farLines(town) {
   const heard = hist.farNews(town, year, scene.state);
@@ -454,7 +486,7 @@ function openStories() {
   if (playing) stop();
   const names = town => scene.state.people.filter(p => p.status === "alive" && p.village === town).map(p => button(`${short(p.name)}, ${p.age}`, () => openDiary(p.name)));
   openBook("Stories", el("h2", "Stories"), el("p", scene.spots.length ? "What they talk about this year. Pick one to look underneath." : "Nothing has left a mark on them yet.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story)))),
-    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
+    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...faithLine(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
 }
 
 function openMenu() {

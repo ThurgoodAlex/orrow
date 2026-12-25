@@ -7,7 +7,7 @@ const STONE = ["#A898AC", "#C4B6C2", "#8E809A", "#D2C4C6"], BRICK = ["#9A5A44", 
 const GRASS = ["#5E8A5A", "#7FA866", "#A9BC6E"];
 
 // Grass comes up around things that nobody uses anymore.
-function weeds(g, x, z, s, wide, seed) { for (let i = 0; i < 16; i++) { const u = (hash(i, seed) - .5) * wide * s; dab(g, x + u, z + 3 * s, x + u + 2, z - (3 + hash(i, seed + 1) * 9) * s, 2.8 * s, GRASS[i % 3]); } }
+export function weeds(g, x, z, s, wide, seed) { for (let i = 0; i < 16; i++) { const u = (hash(i, seed) - .5) * wide * s; dab(g, x + u, z + 3 * s, x + u + 2, z - (3 + hash(i, seed + 1) * 9) * s, 2.8 * s, GRASS[i % 3]); } }
 
 // A round stone tower with a copper dome that's gone green. The long brass eye in it is looking at the sky,
 // and the ring beside it is how they measure you.

@@ -34,10 +34,11 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `paint.js` paints one valley and the old paintings underneath.
 - `travelers.js` paints everyone who's between valleys, for both `globe.js` and `paint.js`: armies, traders, families and boats.
 - `works.js` paints what the later ages build, for both `globe.js` and `paint.js`: observatories, sulfur pits, wells, engines and airships.
+- `temples.js` paints the shrines, statues and temples people build for you, and their ruins.
 - `homes.js` paints the houses each age builds after the first huts.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
-- `warning.js` words the warning when a village is running out of food. `famine.py` decides when.
+- `warning.js` words the warning when a village is running out of food, and says what people are asking you for. `famine.py` and `faith.py` decide when.
 - `moments.js` picks what's worth telling you about the places you aren't looking at. To add a new kind of news, add an entry to its `KINDS` list.
 - `world.js` ties them together: the opening, acting, looking back.
 
@@ -66,6 +67,12 @@ People cross between valleys too, and the planet shows each of them where they r
 Every village starts in the Stone Age. The later ages are Bronze, Iron, the Renaissance and Steampunk. `ages.py` decides who gets to each one, what they take from the planet to do it, and how they lose it again. Ideas spread from place to place: villages learn from friendly neighbors, traders, families and letters, so the nearest ones get them first. Its top comment has the rules, and the numbers just below it are the ones to change.
 
 ![One valley in years 12, 60, 93 and 119, as its villages go from huts to engines and airships](docs/ages.jpg)
+
+## Faith
+
+Once most of a village agrees on what you are, it builds you somewhere to be talked to: a shrine in the Stone Age, a statue in Bronze, a temple from Iron on. Every ten years they ask you for something, and then they wait. `faith.py` decides what they make of your answer, or your silence, and when they stop believing. Renaissance scholars count how often asking worked, and Steampunk villages argue about your fever. Its top comment has the rules.
+
+![People kneeling at two temples and a statue, in year 90 of a world where the planet kept sending rain](docs/faith.jpg)
 
 ## Check that nothing broke
 
