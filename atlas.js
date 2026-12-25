@@ -34,7 +34,7 @@ export class Atlas {
   scene(year) {
     const towns = Object.fromEntries(Object.keys(this.alive).map(town => [town, { alive: this.alive[town][year], settled: this.settled(town, year), begging: this.latest(town, year, "begging") || false, ...this.built(town, year) }]));
     // a letter is on its way from the year after it's sent until the year it gets there
-    const letters = this.letters.filter(l => l.sent < year && l.arrives >= year).map(l => ({ from: l.from, to: l.to, gone: year - l.sent, takes: l.arrives - l.sent }));
+    const letters = this.letters.filter(l => l.sent < year && (l.lost ?? l.arrives) >= year).map(l => ({ from: l.from, to: l.to, gone: year - l.sent, takes: l.arrives - l.sent, lost: l.lost === year }));
     // the same for everyone who's walking or sailing. An army that turned around stops being on its way there
     const trips = this.trips.filter(t => t.sent < year && (t.until ?? t.arrives) >= year).map(t => ({ ...t, gone: year - t.sent, takes: t.arrives - t.sent, says: this.tripLine(t) }));
     const pairs = new Map();
@@ -88,7 +88,7 @@ export class Atlas {
     const acts = this.actsIn(year), act = acts[0];
     lines.push(...this.told(acts));
     if (acts.length === 1) {
-      const told = this.letters.filter(l => l.sent === year && this.byId[all.find(e => e.place === l.from && e.caused_by === act.id && e.details.words)?.id]).sort((a, b) => a.arrives - b.arrives);
+      const told = this.letters.filter(l => l.sent === year && !l.lost && this.byId[all.find(e => e.place === l.from && e.caused_by === act.id && e.details.words)?.id]).sort((a, b) => a.arrives - b.arrives);
       if (told.length) lines.push(`The news will reach ${told[0].to} in year ${told[0].arrives}.`);
     }
     for (const town of Object.keys(this.alive)) if (this.alive[town][year] === 0 && this.alive[town][year - 1] > 0) lines.push(`The last light in ${town} went out.`);
@@ -103,6 +103,7 @@ export class Atlas {
     for (const e of all) if (e.details.sender && e.details.surprised === undefined && !e.details.goods && !/traders/.test(e.what)) { const line = letterLine(e, this.byId) + (e === first ? " Until now, nobody knew there was anyone else on you." : ""); if (!lines.includes(line)) lines.push(line); }
     for (const e of has(/^went to war with/)) lines.push(`${e.who} ${e.what}.`);
     const over = has(/^laid down its weapons/)[0]; if (over) lines.push(`${over.who} ${over.what}.`);
+    const lost = this.letters.find(l => l.lost === year); if (lost) lines.push(`A letter from ${lost.from} to ${lost.to} got lost in the hills. Neither of them will ever know.`);
     for (const e of has(/^measured the planet, and got it right/)) lines.push(`${e.who} measured how far around you are, and got it right.`);
     for (const e of has(/^(learned to make|began to study|drilled into|burst its boilers|lost its engines|lost its sulfur)/)) lines.push(`${e.who} ${toYou(e.what)}.`);
     for (const e of has(/^measured the planet, and was/)) lines.push(`${e.who} tried to measure how far around you are. They were off by ${e.details.wrong} valley${e.details.wrong > 1 ? "s" : ""}.`);
@@ -115,7 +116,7 @@ export class Atlas {
       if (told.length > 1) told[0] = told[0].replace("You said nothing, and it was quiet everywhere.", "You said nothing."); // it wasn't quiet
       return told.join(" ");
     }
-    const next = this.letters.filter(l => l.sent < year && l.arrives > year).sort((a, b) => a.arrives - b.arrives)[0];
+    const next = this.letters.filter(l => l.sent < year && !l.lost && l.arrives > year).sort((a, b) => a.arrives - b.arrives)[0];
     if (next && year % 2) { const left = next.arrives - year; return `Someone is walking from ${next.from} to ${next.to}. ${left === 1 ? "They'll be there next year." : `They have ${left} years to go.`}`; }
     const n = this.anyone(year), towns = Object.keys(this.alive).filter(town => this.alive[town][year]);
     return n ? `${n} people live on you, in ${towns.length} village${towns.length > 1 ? "s" : ""}.` : "Nobody lives on you now.";

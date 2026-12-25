@@ -13,6 +13,8 @@ import ages
 import beliefs
 import famine
 import journeys
+import letters
+import news
 import planet
 import powers
 import settling
@@ -805,6 +807,16 @@ def check_letters(log, mail, trips):
                 wrong = f"{event.what}, because of something in another valley"
         if wrong:
             problems.append(f"Year {event.year}: {event.place} {wrong}")
+    for letter in mail:
+        event = letter.event
+        limit = letters.reach(event.what, event.details)
+        to = letter.to.removeprefix(letters.LOST_ON_THE_WAY)
+        if to in planet.VALLEY_OF and limit is not None and planet.distance(event.place, to) > limit:
+            problems.append(f"Year {event.year}: news from {event.place} went too far")
+        if to != letter.to and (limit is None or not event.year < letter.arrives <= event.year + planet.distance(event.place, to)):
+            problems.append(f"Year {event.year}: a letter from {event.place} got lost that shouldn't have, or in the wrong place")
+        if to != letter.to and news.update_belief(event, None) is not None:
+            problems.append(f"Year {event.year}: news from {event.place} about war or peace got lost")
     last = log[-1].year
     if sorted((letter.event.id, letter.to) for letter in mail if letter.arrives <= last and letter.to in planet.VALLEY_OF) != sorted(arrived):
         problems.append("a letter got lost, or came from nowhere")

@@ -246,9 +246,10 @@ export class Globe {
     });
     for (const letter of letters) {
       const a = home(letter.from), b = home(letter.to), way = path(a, b), w = clamp((letter.gone - 1 + u) / letter.takes, 0, 1), q = way(w), tail = Math.max(0, w - .16);
-      line(way, tail, w, 2 * S, i => `rgba(255,246,214,${.75 * i})`);
-      if (q.seen) { disc(g, q.x, q.y, 7 * S, "rgba(150,240,208,.28)"); disc(g, q.x, q.y, 3.1 * S, "#EFFFF4"); }
-      if (letter.gone === letter.takes && u > .8 && at[b].seen) { const v = (u - .8) * 5; g.strokeStyle = `rgba(150,240,208,${(1 - v) * fade})`; g.lineWidth = 2.4 * S; g.beginPath(); g.arc(at[b].x, at[b].y, (8 + 30 * v) * S, 0, 7); g.stroke(); }
+      const left = letter.lost ? Math.max(0, 1 - u * 1.4) : 1; // the light of a lost letter goes out on the way
+      line(way, tail, w, 2 * S, i => `rgba(255,246,214,${.75 * i * left})`);
+      if (q.seen && left) { disc(g, q.x, q.y, 7 * S, `rgba(150,240,208,${.28 * left})`); disc(g, q.x, q.y, 3.1 * S, `rgba(239,255,244,${left})`); }
+      if (!letter.lost && letter.gone === letter.takes && u > .8 && at[b].seen) { const v = (u - .8) * 5; g.strokeStyle = `rgba(150,240,208,${(1 - v) * fade})`; g.lineWidth = 2.4 * S; g.beginPath(); g.arc(at[b].x, at[b].y, (8 + 30 * v) * S, 0, 7); g.stroke(); }
     }
     for (const label of labels) label();
   }

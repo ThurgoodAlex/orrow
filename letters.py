@@ -3,7 +3,12 @@
 Nobody can see from one valley into another. At the start, nobody even knows there are other valleys.
 Now and then a village sends someone to look. If the traveler finds people, the two villages know each
 other, and from then on each one writes when something big happens: you acted there, a war began or
-ended, or they learned to work metal, to study you, or to drill for your heat.
+ended, they're starving, or they learned to work metal, to study you, or to drill for your heat.
+
+News fades with distance. If the ground shook, a mountain went up or there's a war, everyone they know
+hears about it, however far away they are. Smaller news only goes as far as REACH says. It can also get
+lost in the hills, and the further it has to go, the more often that happens. Nobody finds out that it was
+lost. A letter meant for one village, like an answer or a plea for peace, always gets there.
 
 People go over the hills too, to trade, to get away from a famine, to marry or to fight. That's in
 trade.py and marches.py, and it starts from what the letters here say.
@@ -25,6 +30,20 @@ LOOK = 40       # one in this many years, a village sends someone to look for ot
 EXPLORERS = 6   # it needs this many grown-ups to spare one
 MOVED = 5       # one in this many grown-ups changes their mind about you because of a letter
 
+# How many valleys away people still hear about it. Anything that isn't here goes everywhere and never gets lost.
+# News about wars has to stay that way, or a village could believe in a war for good after it ended
+REACH = {
+    "sent word that the planet sent rain": 4,
+    "sent word that the planet sent a storm": 5,
+    "sent word that the planet melted the river": 5,
+    "learned to make": 4,
+    "began to study": 7,
+    "drilled into": 7,
+}
+HUNGER_REACH = 5  # the same, for a village that's starving
+LOST = 10         # for each valley it crosses, one in this many of those letters gets lost
+LOST_ON_THE_WAY = "the hills on the way to "  # and this is where it ends up
+
 FRIGHTENING = ["shook the ground", "sent a storm", "melted the river", "raised a mountain"]
 WONDERFUL = ["sent rain", "lifted the stone"]
 UNDENIABLE = ["raised a mountain", "lifted the stone"]  # even someone who thinks you're a rock has to wonder
@@ -44,6 +63,35 @@ def post(mail, event, year, to):
     news.send(mail, event, year, to, planet.distance(event.place, to))
 
 
+def reach(what, details):
+    """How many valleys away people still hear about something. None means everywhere."""
+    if details.get("begging"):
+        return HUNGER_REACH
+    for words in REACH:
+        if what.startswith(words):
+            return REACH[words]
+    return None
+
+
+def near_enough(place, knows, what, details):
+    """Which of the villages they know would hear about it."""
+    limit = reach(what, details)
+    return [name for name in knows if limit is None or planet.distance(place, name) <= limit]
+
+
+def tell_everyone(mail, event, year, knows, rng):
+    """Write to every faraway village they know that's near enough to hear about it. Some of the letters never arrive."""
+    import news
+    fades = reach(event.what, event.details) is not None
+    for name in near_enough(event.place, knows, event.what, event.details):
+        valleys = planet.distance(event.place, name)
+        lost = next((crossed for crossed in range(1, valleys + 1) if one_in(rng, LOST)), None) if fades else None
+        if lost is None:
+            post(mail, event, year, name)
+        else:
+            news.send(mail, event, year, LOST_ON_THE_WAY + name, lost)  # nobody lives there, so nobody reads it
+
+
 def live_through(village, alive, act, year, rng, log, mail, add):
     """The end of one village's year: read the letters that came, and write the new ones. act is what you did here this year, or None."""
     import news
@@ -52,7 +100,7 @@ def live_through(village, alive, act, year, rng, log, mail, add):
     if not grown(alive):
         return
     act_on_old_news(village, alive, year, rng, log, add)
-    write(village, act, year, log, mail, add)
+    write(village, act, year, rng, log, mail, add)
     look_around(village, alive, year, rng, log, mail, add)
 
 
@@ -95,7 +143,9 @@ def big_news(village, act, year, log, add):
     if act is not None and act.what in FRIGHTENING + WONDERFUL and village.name in act.details.get("targets", [village.name]):
         # you did this one, so the village writes down what it saw
         words = f"the planet {act.what} in {planet.VALLEY_OF[village.name].name}"
-        found.append(add(year, village.name, village.name, f"sent word that {words}", act.id, {"words": words}))
+        what, details = f"sent word that {words}", {"words": words}
+        if near_enough(village.name, village.knows, what, details):
+            found.append(add(year, village.name, village.name, what, act.id, details))
     mine = [event for event in customs.events_in(log, year) if event.who == village.name]
     for event in mine:
         if "war" in event.details and event.details["story"] == "true":
@@ -108,12 +158,11 @@ def big_news(village, act, year, log, add):
     return found
 
 
-def write(village, act, year, log, mail, add):
+def write(village, act, year, rng, log, mail, add):
     if not village.knows:
         return
     for event in big_news(village, act, year, log, add):
-        for name in village.knows:
-            post(mail, event, year, name)
+        tell_everyone(mail, event, year, village.knows, rng)
 
 
 # ---- reading ----
