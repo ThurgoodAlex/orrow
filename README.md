@@ -37,6 +37,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `temples.js` paints the shrines, statues and temples people build for you, and their ruins.
 - `ruins.js` paints the pits people dig, the cracks you open, and what's at the bottom.
 - `ways.js` paints roads, market towns, ships and carts, for both `globe.js` and `paint.js`.
+- `forts.js` paints horses, forts and the ground armies have fought on, for both `globe.js` and `paint.js`.
 - `homes.js` paints the houses each age builds after the first huts.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
@@ -62,7 +63,7 @@ Later ages find faster ways to go, and `roads.py` has the rules. From the Bronze
 
 ![The planet in year 100, with roads, a ship's wake and airship routes between the valleys](docs/roads.jpg)
 
-People cross between valleys too, and the planet shows each of them where they really are that year. `journeys.py` keeps track of who is on the way. `trade.py` has the traders, the customs and metal they carry, the families who leave a famine, and the weddings between valleys. `marches.py` has the wars. An army takes two years per valley, so peace can be made while it's still walking, and the messenger sent after it doesn't always find it.
+People cross between valleys too, and the planet shows each of them where they really are that year. `journeys.py` keeps track of who is on the way. `trade.py` has the traders, the customs and metal they carry, the families who leave a famine, and the weddings between valleys. `marches.py` has the wars. An army on foot takes two years per valley, so peace can be made while it's still walking, and the messenger sent after it doesn't always find it.
 
 ## Turns and strength
 
@@ -73,6 +74,14 @@ People cross between valleys too, and the planet shows each of them where they r
 Every village starts in the Stone Age. The later ages are Bronze, Iron, the Renaissance and Steampunk. `ages.py` decides who gets to each one, what they take from the planet to do it, and how they lose it again. Ideas spread from place to place: villages learn from friendly neighbors, traders, families and letters, so the nearest ones get them first. Its top comment has the rules, and the numbers just below it are the ones to change.
 
 ![One valley in years 12, 60, 93 and 119, as its villages go from huts to engines and airships](docs/ages.jpg)
+
+## War
+
+Wars change with the ages. From the Bronze Age on, villages learn to ride, and riders are twice as fast and win battles in the open. From the Iron Age on, they build forts, which stop anyone without guns. Steampunk airships fly over forts, and they catch armies that are still on the way, unless it rains. Every kind of army is good against one thing and no use against another.
+
+Battles tear up the ground. After a bad one, nothing much grows there for years, and people who have to look at it are quicker to make peace. Rain and floods help it heal, but you can always see where it was. `arms.py` has the rules, `war.py` has the wars inside a valley, and `marches.py` has the ones between valleys.
+
+![Riders on the plains, a stone fort with cannons, a river bank full of craters, and an airship catching an army at sea](docs/war.jpg)
 
 ## Faith
 

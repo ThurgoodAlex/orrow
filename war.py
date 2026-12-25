@@ -6,10 +6,13 @@ may take a side. Each side keeps its own reason for the war, and forgets it over
 
 A war ends when they're tired of it, when a wedding ends it, when you frighten both sides, when
 they can't reach each other any more, or when one side has nobody left to fight.
+
+What they fight with is in ages.py, and arms.py has the horses, the forts and what a battle does to the ground.
 """
 from dataclasses import dataclass
 
 import ages
+import arms
 import customs
 import planet
 
@@ -25,6 +28,7 @@ GRIEF = 12            # how much trust is lost when someone who married into ano
 
 # each year, the chance of peace is one in this many: when both are tired, when one is, and when neither is
 PEACE = {2: 3, 1: 8, 0: 40}
+HORROR = 2            # it's this many times as likely when one of them has to look at a deep scar
 
 @dataclass
 class War:
@@ -165,6 +169,8 @@ def talk(one, two, homes, start, year, rng, add, feel):
     odds = PEACE[len(tired)]
     if "lost" in (one.wars[two.name].story, two.wars[one.name].story):
         odds *= 2
+    if max(one.scar, two.scar) >= arms.DEEP:
+        odds = max(2, odds // HORROR)
     if not one_in(rng, odds):
         return None
     asking = tired[0] if tired else one
@@ -190,11 +196,13 @@ def battle(villages, one, two, homes, start, year, rng, add, loot):
         return
 
     # more people, with more food in them and better weapons, win more often. Nobody is ever sure to
-    arms = {village.name: ages.arms_of(village) for side in sides for village in side}
-    power = [sum((10 + max(0, person.food)) * ages.ARMS[arms[person.village]] for person in army) for army in armies]
+    weapons = {village.name: ages.arms_of(village) for side in sides for village in side}
+    riders = [village.name for i, side in enumerate(sides) for village in side
+              if field == "on the plains" and arms.can_charge(village, [weapons[enemy.name] for enemy in sides[1 - i]])]
+    power = [sum((10 + max(0, person.food)) * ages.ARMS[weapons[person.village]] * (arms.CHARGE if person.village in riders else 1) for person in army) for army in armies]
     won = 0 if rng.next() * sum(power) < power[0] else 1
     winner, loser = (one, two) if won == 0 else (two, one)
-    fight = add(year, one.name, one.name, f"fought {two.name} {field}", start.id, {"field": field, "winner": winner.name, "fighters": [person.name for army in armies for person in army], "arms": arms})
+    fight = add(year, one.name, one.name, f"fought {two.name} {field}", start.id, {"field": field, "winner": winner.name, "fighters": [person.name for army in armies for person in army], "arms": weapons, "riders": riders})
     for i, army in enumerate(armies):
         most = max(2, len(army) // 6)
         for n in range(min(rng.randint(1, 2 if i == won else most), len(army))):
@@ -207,10 +215,16 @@ def battle(villages, one, two, homes, start, year, rng, add, loot):
             if fallen:
                 village.wars[enemy.name].dead += fallen
                 add(year, village.name, village.name, f"lost {fallen} of its people in the battle", fight.id, {"enemy": enemy.name, "fallen": fallen})
-    if ages.held_by_walls(arms[winner.name], loser):
+    for village in (one, two):
+        arms.tear_up(village, weapons.values(), fight, year, add)
+    if ages.held_by_walls(weapons[winner.name], loser):
         add(year, loser.name, loser.name, "was safe behind its walls", fight.id, {})
+    elif arms.held_by_fort(weapons[winner.name], loser):
+        add(year, loser.name, loser.name, "was safe behind its fort", fight.id, {})
+    elif loser.fort is not None:
+        arms.knock_down(loser, f"had its fort knocked down by {winner.name}", fight.id, year, add)
     else:
-        if arms[winner.name] in ages.BREAKS_WALLS and loser.age not in ages.WALLED:
+        if weapons[winner.name] in ages.BREAKS_WALLS and loser.age not in ages.WALLED:
             ages.besiege(winner, loser, homes[loser.name], fight, year, add)
         loot(winner, homes[winner.name], homes[loser.name], fight)
     if one_in(rng, 3):

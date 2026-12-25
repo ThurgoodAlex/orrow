@@ -53,6 +53,11 @@ export const KINDS = {
   market: { is: e => e.details.market === true, weight: 5, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
   ships: { is: e => e.details.ships === true, weight: 6, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
   route: { is: e => e.details.route !== undefined, weight: 6, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
+  riders: { is: e => e.details.horses === true, weight: 5, mood: "odd", once: true, say: e => `${e.who} ${e.what}.` },
+  fort: { is: e => e.details.fort === true, weight: 5, mood: "odd", quiet: 40, say: e => `${e.who} ${e.what}.` },
+  fortFell: { is: e => e.details.fort === false, weight: 6, mood: "bad", quiet: 20, say: e => `${e.who} ${e.what.replace("the ground shook", "you shook")}.` },
+  caught: { is: e => e.details.caught !== undefined, weight: 8, mood: "bad", far: true, with: e => e.details.caught, say: e => e.details.winner === e.place ? `${e.who}'s airship caught the army from ${e.details.caught} before it got there.` : `The army from ${e.details.caught} shot down ${e.who}'s airship.` },
+  scar: { is: e => e.details.scar >= 3 && /^had its ground torn up/.test(e.what), weight: 6, mood: "bad", quiet: 40, say: e => `Nothing much will grow where ${e.who} fought.` },
   leaving: { is: e => e.details.leaving !== undefined, weight: 6, mood: "bad", far: true, quiet: 20, say: e => `People are leaving ${e.who} for ${e.what.replace(/^.* leave for /, "")}.` },
   arrived: { is: e => /^took in /.test(e.what), weight: 5, mood: "good", quiet: 20, say: e => `${e.who} ${e.what}.` },
 };

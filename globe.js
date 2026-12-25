@@ -8,6 +8,7 @@ import { LANDS, clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp } fro
 import { boat, flies, pack, party, shipOf, traveler } from "./travelers.js";
 import { airship, engine, observatory, running } from "./works.js";
 import { holyPlace } from "./temples.js";
+import { clash, farFort, farScar } from "./forts.js";
 import { airRoute, cart, farMarket, farRoad, seaLane, ship } from "./ways.js";
 
 const RAD = Math.PI / 180;
@@ -188,7 +189,7 @@ export class Globe {
   }
 
   // The lights, the letters, and what you're doing to them.
-  overlay(g, { towns, letters, trips, friends, acts, news = [], roads, lanes, routes }, t, u, here, still) {
+  overlay(g, { towns, letters, trips, friends, acts, news = [], roads, lanes, routes, clashes = [] }, t, u, here, still) {
     const fade = g.globalAlpha, R = this.R, S = clamp(R / 230, .8, 1.5), at = this.valleys.map(v => this.place(v.at));
     const home = name => this.valleys.findIndex(v => v.towns.includes(name));
     // A path over the ground, a little above it. w is how far along: 0 at one valley, 1 at the other.
@@ -211,16 +212,19 @@ export class Globe {
       if (!seen || z < .06) return;
       const live = v.towns.map((name, i) => name && towns[name].settled ? { name, i, ...towns[name] } : null).filter(Boolean), open = .5 + .5 * z;
       if (n === here) { g.strokeStyle = "rgba(255,210,122,.95)"; g.lineWidth = 2 * S; g.setLineDash([6 * S, 6 * S]); g.lineDashOffset = still ? 0 : -t * 6; g.beginPath(); g.ellipse(x, y, 30 * S * open, 25 * S, 0, 0, 7); g.stroke(); g.setLineDash([]); }
+      const scar = Math.max(0, ...live.map(town => town.scar)); if (scar > 1) farScar(g, x + 2 * S, y + 21 * S, S * open, scar); // where armies fought, on the near side so that you can see it
       for (const town of live) {
         const tx = x + ([-10, 11, -3][town.i] * (live.length > 1 ? 1 : 0)) * S * open, ty = y + ([2, 0, -12][town.i] * (live.length > 1 ? 1 : 0)) * S;
         if (town.alive) lamp(g, tx, ty, (1.7 + Math.sqrt(town.alive) * .42) * S * (still ? 1 : 1 + .06 * Math.sin(t * 2.4 + n * 2 + town.i)), 1);
         if (town.alive && town.faith) holyPlace(g, tx + (town.i === 1 ? 1 : -1) * (["Renaissance", "Steampunk"].includes(town.age) ? 40 : 21) * S * open, ty + 7 * S, { shrine: .62, statue: .5, temple: .38 }[town.holy] * S, { holy: town.holy, faith: town.faith }, n);
         if (town.alive && town.market) farMarket(g, tx + (town.i === 1 ? 6 : -6) * S * open, ty + 15 * S, S);
+        const out = (town.i === 1 ? 1 : -1) * 30 * S * open, [mx, my] = this.middle(); // on the outside, unless that's off the edge of you
+        if (town.alive && town.fort) farFort(g, tx + (Math.hypot(tx + out - mx, ty - my) > R * .96 ? -out : out), ty - 9 * S, S * .9, town.masons);
         if (town.alive && town.age === "Renaissance") observatory(g, tx + (town.i === 1 ? 17 : -17) * S * open, ty + 7 * S, .42 * S, true);
         if (town.alive && town.age === "Steampunk") {
           const ex = tx + (town.i === 1 ? 21 : -21) * S * open, side = town.i === 1 ? 1 : -1, a = t * .16 + n;
           engine(g, ex, ty + 8 * S, .42 * S, true); running(g, ex, ty + 8 * S, .42 * S, still ? 0 : t, n);
-          if (!trips.some(trip => flies(trip) && (trip.from === town.name || trip.home && trip.to === town.name))) airship(g, tx + side * 6 * S + (still ? 0 : Math.sin(a) * 15 * S), ty - 38 * S, .4 * S, still || Math.cos(a) > 0 ? 1 : -1, still ? 0 : t, { lights: false });
+          if (!clashes.some(c => c.by === town.name) && !trips.some(trip => flies(trip) && (trip.from === town.name || trip.home && trip.to === town.name))) airship(g, tx + side * 6 * S + (still ? 0 : Math.sin(a) * 15 * S), ty - 38 * S, .4 * S, still || Math.cos(a) > 0 ? 1 : -1, still ? 0 : t, { lights: false });
         }
         if (!town.alive) { disc(g, tx, ty, 3.6 * S, "rgba(34,20,44,.85)"); disc(g, tx, ty, 1.7 * S, "#7A6C82"); } // nobody left to light a lamp
       }
@@ -253,6 +257,7 @@ export class Globe {
       else for (let i = trip.kind === "army" && trip.count > 3 ? 1 : 0; i >= 0; i--) boat(g, x - facing * i * 15 * S, y - i * 7 * S, S, facing, trip.kind === "builders" ? "traders" : trip.kind, now + trip.event + i * 2); // a big army needs two
       this.walkers.push({ says: trip.says, x, y: y - (fly ? 20 : 6) * S, r: (fly ? 24 : 17) * S });
     });
+    for (const c of clashes) { const q = path(home(c.from), home(c.to), 0)(c.at); if (!q.seen) continue; const now = still ? 1.3 : t, v = still ? .5 : clamp(u * 1.4 - .4, 0, 1); clash(g, q.x, q.y, S * 1.3, v, now); if (v < 1 || c.won) airship(g, q.x + (1 - v) * 26 * S, q.y - (30 + (1 - v) * 12) * S, .6 * S, -1, still ? 0 : t); }
     for (const letter of letters) {
       const a = home(letter.from), b = home(letter.to), way = path(a, b), w = clamp((letter.gone - 1 + u) / letter.takes, 0, 1), q = way(w), tail = Math.max(0, w - .16);
       const left = letter.lost ? Math.max(0, 1 - u * 1.4) : 1; // the light of a lost letter goes out on the way

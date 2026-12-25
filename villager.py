@@ -2,6 +2,7 @@ from dataclasses import dataclass, field
 from itertools import combinations, permutations
 
 import ages
+import arms
 import beliefs
 import customs
 import digs
@@ -130,6 +131,11 @@ class Village:
     rules: list = field(default_factory=list)  # everything they do while they ask, because of the times it didn't work
     lapsed: int | None = None  # the event where their last faith ended
     market: int | None = None  # the event where they became a market town, for as long as they are one
+    horses: int | None = None  # the event where they learned to ride, until they lose their horses
+    fort: int | None = None  # the event where they built it, until it falls
+    fort_lost: int | None = None
+    scar: int = 0  # how torn up the ground is where they last fought
+    scar_since: int | None = None
     nights: dict = field(default_factory=dict)  # each night they keep because of something shameful, and the last event that changed it
 
 @dataclass
@@ -309,6 +315,16 @@ def rebuild_villages(log, until=None):
             village.heat = event.details["heat"]
             if "takes" in event.details:
                 village.last_drill = event.id
+        if "horses" in event.details:
+            village.horses = event.id if event.details["horses"] else None
+        if "fort" in event.details:
+            village.fort = event.id if event.details["fort"] else None
+            if village.fort is None:
+                village.fort_lost = event.id
+        if "scar" in event.details:
+            if event.details["scar"] > village.scar:
+                village.scar_since = event.id
+            village.scar = event.details["scar"]
         faith.remember(village, event)
         nights.remember(village, event)
         village.woods = event.details.get("woods", village.woods)
@@ -387,6 +403,11 @@ def meet(village, other, meeting, caused_by):
 def raid(log, rng, year, village, other, here, there, caused_by):
     if ages.held_by_walls(ages.arms_of(village), other):
         turned_back = feel(log, year, village, other, f"was turned back at the walls of {other.name}", caused_by, fear=ages.WALL_FEAR)
+        turned_back.details["last_raid"] = None
+        village.feelings[other.name].last_raid = None
+        return
+    if arms.held_by_fort(ages.arms_of(village), other):
+        turned_back = feel(log, year, village, other, f"was turned back at the fort of {other.name}", caused_by, fear=ages.WALL_FEAR)
         turned_back.details["last_raid"] = None
         village.feelings[other.name].last_raid = None
         return
@@ -599,6 +620,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     digs_rng = Random(seed + 6000000)
     nights_rng = Random(seed + 7000000)
     ways_rng = Random(seed + 8000000)
+    arms_rng = Random(seed + 9000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -858,10 +880,11 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
                 best_harvest -= 1
             if village.mine:
                 best_harvest += 1
-            best_harvest += ages.better_harvest(village)
+            best_harvest += ages.better_harvest(village) + arms.spoiled_harvest(village)
             worst_harvest = beliefs.worst_harvest(village)
             best_harvest += powers.richer(village, year, log)
             worst_harvest += powers.richer(village, year, log)
+            best_harvest = max(best_harvest, worst_harvest)
             if powers.is_flooded(village, year, log):
                 worst_harvest = 0
                 best_harvest = powers.FLOOD_HARVEST
@@ -1012,6 +1035,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         for village in villages:
             here = here_in(village, year)
             marches.on_the_road(here)
+            marches.watch_the_hills(here, act_event if acting and act != "nothing" else None)
             for arrived in journeys.arrivals(here):
                 if "army" in arrived.details:
                     marches.army_comes(here, arrived)
@@ -1119,6 +1143,10 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         homes = {village.name: living_in(village.name) for village in villages}
         for village in villages:
             ages.live_through(village, villages, homes, act_event if acting else None, year, age_rng, log, add, change)
+
+        # their horses and forts, and the ground where they fought
+        for village in villages:
+            arms.live_through(village, villages, homes, act_event if acting and act != "nothing" else None, year, arms_rng, log, add, change)
 
         # what they've built for you, what they ask you for, and whether they think you answered
         for village in villages:

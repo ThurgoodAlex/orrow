@@ -28,7 +28,7 @@ export class Atlas {
   built(town, year) {
     const last = this.news.findLast(e => e.place === town && e.year <= year && e.details.before), measured = this.news.findLast(e => e.place === town && e.year <= year && e.details.wrong !== undefined);
     return { age: last?.details.age ?? "Stone", heat: this.latest(town, year, "heat") ?? 0, wrong: last && measured && measured.id > last.id ? measured.details.wrong : null,
-      market: this.latest(town, year, "market") ?? false, holy: this.latest(town, year, "holy") ?? null, faith: this.latest(town, year, "faith") ?? null, asks: (this.years.get(year) || []).some(e => e.place === town && e.details.asks) };
+      market: this.latest(town, year, "market") ?? false, fort: this.latest(town, year, "fort") ?? false, masons: this.news.some(e => e.place === town && e.year <= year && ["Renaissance", "Steampunk"].includes(e.details.age)), scar: this.latest(town, year, "scar") ?? 0, holy: this.latest(town, year, "holy") ?? null, faith: this.latest(town, year, "faith") ?? null, asks: (this.years.get(year) || []).some(e => e.place === town && e.details.asks) };
   }
 
   // Everything globe.js needs to draw one year.
@@ -41,7 +41,11 @@ export class Atlas {
     const pairs = new Map();
     for (const e of this.news) if (e.details.knows && e.year <= year) { const pair = [this.valleyOf(e.place), this.valleyOf(e.details.knows)].sort(); pairs.set(String(pair), pair); }
     const acts = this.actsIn(year).filter(e => !/^was too tired/.test(e.what)).map(e => ({ what: e.what, valley: e.details.valley ? this.map.valleys.findIndex(v => v.name === e.details.valley) : null }));
-    return { towns, letters, trips, friends: [...pairs.values()], acts, ...this.waysIn(year, pairs) };
+    return { towns, letters, trips, clashes: this.clashes(year), friends: [...pairs.values()], acts, ...this.waysIn(year, pairs) };
+  }
+  // Where an airship caught an army on the way, and how far the army had come.
+  clashes(year) {
+    return (this.years.get(year) || []).filter(e => e.details.caught).map(e => { const trip = this.trips.find(t => t.event === e.caused_by); return { from: trip.from, to: trip.to, by: e.place, won: e.details.winner === e.place, at: (year - trip.sent) / (trip.arrives - trip.sent) }; });
   }
   // Every road, sea lane and airship route in one year, as pairs of valleys.
   waysIn(year, pairs) {
@@ -73,8 +77,8 @@ export class Atlas {
   // Who that is, when you tap someone on the way.
   tripLine(t) {
     const [there, when] = [t.to, `They'll get there in year ${t.arrives}.`];
-    if (t.kind === "messenger") return `Someone from ${t.from} is running after its army, to tell it about the peace. ${t.ends < 1 ? `They could meet in year ${t.arrives}, if they take the same path.` : "They're too late to catch it."}`;
-    if (t.kind === "army") return t.home ? `${t.count > 1 ? `${t.count} people are` : "Someone is"} ${flies(t) ? "flying" : "walking"} home ${t.begins < 1 && t.ends === 0 ? `to ${t.from}. They turned back before they reached ${t.to}` : `from the war in ${t.from}`}. They'll be there in year ${t.arrives}.` : `${flies(t) ? `An airship from ${t.from} is on its way to ${there}, with an army of ${t.count}` : `An army of ${t.count} from ${t.from} is on its way to ${there}`}. ${when}`;
+    if (t.kind === "messenger") return `Someone from ${t.from} is ${t.riders ? "riding" : "running"} after its army, to tell it about the peace. ${t.ends < 1 ? `They could meet in year ${t.arrives}, if they take the same path.` : "They're too late to catch it."}`;
+    if (t.kind === "army") return t.home ? `${t.count > 1 ? `${t.count} people are` : "Someone is"} ${flies(t) ? "flying" : t.riders ? "riding" : "walking"} home ${t.begins < 1 && t.ends === 0 ? `to ${t.from}. They turned back before they reached ${t.to}` : `from the war in ${t.from}`}. They'll be there in year ${t.arrives}.` : `${flies(t) ? `An airship from ${t.from} is on its way to ${there}, with an army of ${t.count}` : `An army of ${t.count} from ${t.from} is ${t.riders ? "riding" : "on its way"} to ${there}`}. ${when}`;
     const by = { road: " by road", ship: " by ship", airship: " by airship" }[t.by] ?? "";
     if (t.kind === "builders") return `People from ${t.from} are building a road to ${there}. ${when}`;
     if (t.kind === "traders") return t.home ? `Traders are on their way home to ${there}${by}, with ${t.goods} from ${t.from}. ${when}` : `Traders from ${t.from} are taking ${t.goods} to ${there}${by}. ${when}`;
@@ -86,6 +90,7 @@ export class Atlas {
     const peace = e.details.surprised && this.news.findLast(x => x.place === e.details.sender && x.details.no_foe === e.place && x.year >= e.details.sent && x.year < e.year);
     return peace ? `${e.details.sender} made peace in year ${peace.year}, but its army never heard.` : "";
   }
+  caughtLine(e) { const { caught, winner } = e.details; return winner === caught ? `${e.who}'s airship found the army from ${caught} on its way, and they shot it down.` : `${e.who}'s airship caught the army from ${caught} before it got there.`; }
   // What you did in a year. It can be several things, but only one in each valley.
   actsIn(year) { return (this.years.get(year) || []).filter(e => e.who === "the planet"); }
   told(acts) {
@@ -115,8 +120,9 @@ export class Atlas {
     }
     for (const town of Object.keys(this.alive)) if (this.alive[town][year] === 0 && this.alive[town][year - 1] > 0) lines.push(`The last light in ${town} went out.`);
     for (const e of has(/^was attacked by the army/)) lines.push(`${letterLine(e, this.byId)}${this.tooLate(e) ? ` ${this.tooLate(e)}` : ""}`);
-    for (const e of has(/^sent an army of/)) lines.push(`${e.who} ${e.what}. ${this.trips.find(t => t.event === e.id).arrives - year} ${e.details.arms === "Steampunk" ? "years to fly" : "years to walk"}.`.replace(" 1 years", " A year"));
-    for (const e of has(/^(heard about the peace|never found the army|stopped waiting for|had no way to call its airship)/)) lines.push(`${cap(e.who)} ${e.what}.`);
+    for (const e of all) if (e.details.caught) lines.push(this.caughtLine(e));
+    for (const e of has(/^sent an army of/)) lines.push(`${e.who} ${e.what}. ${this.trips.find(t => t.event === e.id).arrives - year} ${e.details.arms === "Steampunk" ? "years to fly" : e.details.riders ? "years to ride" : "years to walk"}.`.replace(" 1 years", " A year"));
+    for (const e of has(/^(heard about the peace|never found the army|stopped waiting for|had no way to call its airship|had nobody who could catch|couldn't fly out)/)) lines.push(`${cap(e.who)} ${e.what}.`);
     for (const e of has(/^made peace with/)) if (e.details.no_foe) lines.push(`${e.who} ${e.what}.${all.some(x => x.details.called && x.place === e.place) ? ` They sent someone after their army, but it's ${year - this.trips.find(t => t.event === all.find(x => x.details.called && x.place === e.place).details.called).sent} years ahead.`.replace(" 1 years", " a year") : ""}`);
     for (const e of has(/ of its people leave for /)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^was founded by/)) lines.push(`People left ${e.what.replace(/^.* from /, "")} and started ${e.who}.`);
@@ -137,7 +143,9 @@ export class Atlas {
     for (const e of has(/^became a market town/)) lines.push(`${e.who} ${e.what}. Traders come there from all over.`);
     for (const e of has(/^built ships/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of all) if (e.details.road_mended) lines.push(`${e.who} ${e.what}.`);
-    for (const e of has(/^(began a road|opened an airship route|couldn't fly)/)) lines.push(`${e.who} ${e.what}.`);
+    for (const e of has(/^(began a road|opened an airship route|couldn't fly its)/)) lines.push(`${e.who} ${e.what}.`);
+    for (const e of has(/^had its fort knocked down by|^lost its fort/)) lines.push(`${e.who} ${toYou(e.what)}.`);
+    for (const e of has(/^(built a fort|learned to ride|ate its horses)/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^sent traders to/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^had traders come from/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^sent someone to see/)) lines.push(`Someone left ${e.who} to see what's past the hills.`);

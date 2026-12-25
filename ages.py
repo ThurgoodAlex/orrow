@@ -24,13 +24,15 @@ Steampunk     Once they've measured you right, they know where your heat is, and
          it, and so does a flood. If nothing does, the boilers burst. Shaking can break the engines too.
          A village that has studied you goes back to doing that, and drills again when the ground has cooled.
          People argue about whether to stop, and sometimes the ones who want to stop win (faith.py).
-         Their armies go by airship. Nobody on foot can ever catch up with one.
+         Their armies go by airship. Nobody can ever catch up with one.
 
 Iron, studying you and drilling for your heat all spread from place to place. People learn from a friend in the
 same valley, from traders, and from families who walk over the hills to live with them. A letter can say that
 somebody studies you or drills, but nobody learns to melt iron from a letter. So an idea gets to the nearest villages
 first, and it might never get to a village that nobody visits. If they don't try it in IDEA_LASTS years, they
 forget it. Working something out alone takes much longer.
+
+What each age does to war, besides better weapons and walls, is in arms.py: horses, forts and airships.
 
 Better tools bring better harvests. A village with no trees left loses its soil, and does worse than before.
 """
@@ -95,7 +97,7 @@ FLOOD_COOLS = 4
 COOL_EVERY = 5      # when nobody is drilling, the ground cools by 1 this often
 FEVER_DRY = 0.02    # for each step of heat in the valley, the chance that a good year turns dry
 ENGINES_BREAK = 2   # shaking breaks their engines one time in this many
-AIRSHIP_PACE = 1    # how many years an airship takes to cross one valley
+AIRSHIP_PACE = 1 / 2  # how many years an airship takes to cross one valley
 
 HARVEST = {STONE: 0, BRONZE: 1, IRON: 2, RENAISSANCE: 2, STEAMPUNK: 3}  # how much better a bad harvest can be
 BARE_HARVEST = -2
@@ -105,7 +107,7 @@ BREAKS_WALLS = (IRON, GUNPOWDER, STEAMPUNK)      # and who can get through them
 SIEGE_FOOD = 2      # how much food a siege takes from each person
 
 # how the log says that somebody fought, or stopped
-FIGHTS = ("raided ", "went to war", "took up arms", "fought ", "was attacked by", "sent an army", "laid down its weapons", "besieged ")
+FIGHTS = ("raided ", "went to war", "took up arms", "fought ", "was attacked by", "caught the army", "sent an army", "laid down its weapons", "besieged ")
 
 NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"]
 
@@ -310,11 +312,11 @@ def tap(village, villages, homes, caused_by, year, log, add, feel):
     frighten(village, villages, homes, f"was afraid of the engines in {village.name}", village.age_since, feel)
 
 
-def frighten(village, villages, homes, what, caused_by, feel):
+def frighten(village, villages, homes, what, caused_by, feel, fear=IRON_FEAR):
     """The neighbors see what they've made, and friends don't mind."""
     for other in villages:
         if village.name in other.feelings and homes[other.name] and other.feelings[village.name].trust < FRIENDS:
-            feel(other, village, what, caused_by, fear=IRON_FEAR)
+            feel(other, village, what, caused_by, fear=fear)
 
 
 def change_heat(village, by, what, caused_by, year, add, **details):

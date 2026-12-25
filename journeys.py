@@ -2,7 +2,7 @@
 
 They all travel with send() and deliver() from news.py, just like a letter does, but on world.road
 instead of in world.mail. A trader or a family goes as fast as a letter: one valley a year on foot, and faster
-once there are roads, ships or airships (roads.py). An army is slower (ARMY_PACE), because it carries
+once there are roads, ships or airships (roads.py). An army on foot is slower (ARMY_PACE), because it carries
 everything it eats. That difference is what makes a war between valleys go wrong: news can overtake
 an army, and the army can't know that.
 
@@ -101,7 +101,8 @@ def set_out(here, kind, event, to, pace=None, travelers=(), by=None):
     import news  # not at the top, because news.py needs villager.py to have finished loading
     import roads
     if pace is not None:
-        years = planet.distance(here.name, to) * pace
+        import marches
+        years = marches.years_on_the_way(here.name, to, pace)
     else:
         by = by or roads.fastest(here.world.ways, here.name, to, here.year)
         years = roads.years_by(by, here.name, to)
