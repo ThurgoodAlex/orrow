@@ -8,6 +8,7 @@ from dataclasses import asdict
 import faith
 import famine
 import journeys
+import letters
 import planet
 import powers
 import villager
@@ -95,8 +96,12 @@ def whole_planet():
                 or event.what.startswith(("went to war", "laid down its weapons", "was founded", "was settled again"))):
             news.append(vars(event))
     fill(log[-1].year + 1)
-    letters = [{"from": letter.event.place, "to": letter.to, "sent": letter.event.year, "arrives": letter.arrives} for letter in mail if letter.to in planet.VALLEY_OF]
-    return json.dumps({"alive": alive, "news": news, "letters": letters, "trips": on_the_way(),
+    sent = [{"from": letter.event.place, "to": letter.to, "sent": letter.event.year, "arrives": letter.arrives, "lost": None} for letter in mail if letter.to in planet.VALLEY_OF]
+    for letter in mail:
+        if letter.to.startswith(letters.LOST_ON_THE_WAY):  # "arrives" is when it would have got there, and "lost" is how far it got
+            to = letter.to.removeprefix(letters.LOST_ON_THE_WAY)
+            sent.append({"from": letter.event.place, "to": to, "sent": letter.event.year, "arrives": letter.event.year + planet.distance(letter.event.place, to), "lost": letter.arrives})
+    return json.dumps({"alive": alive, "news": news, "letters": sent, "trips": on_the_way(),
                        "deaths": [{"town": town, "year": year, "how": how, "count": count} for (town, year, how), count in deaths.items()]})
 
 def strength(year):
