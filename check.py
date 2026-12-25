@@ -11,6 +11,7 @@ from multiprocessing import Pool
 
 import ages
 import beliefs
+import digs
 import faith
 import famine
 import journeys
@@ -98,7 +99,8 @@ def check_acts(log, acts):
             step = event
             while step.caused_by is not None and step.who != "the planet":
                 step = log[step.caused_by]
-            if step.who != "the planet":
+            # when it was a neighbor who let them starve, you had nothing to do with it
+            if step.who != "the planet" and event.what != "found out that there had been food all along":
                 problems.append(f"Year {event.year}: {event.who} changed belief without an act")
         if event.caused_by is not None and log[event.caused_by].what == "sent rain" and event.who == "the weather" and event.what != "was good":
             problems.append(f"Year {event.year}: it rained but the harvest was bad")
@@ -448,7 +450,7 @@ def check_customs(log):
                 step = event
                 while step.id > details["began"] and step.caused_by is not None and ("teacher" in step.details or "carried_by" in step.details):
                     step = log[step.caused_by]
-                if step.id != details["began"] and step.caused_by != details["began"] and step.caused_by != log[details["began"]].caused_by:
+                if step.id != details["began"] and step.caused_by != details["began"] and step.caused_by != log[details["began"]].caused_by and "unearthed" not in log[step.caused_by].details:
                     wrong = "has a custom that can't be traced back to its start"
                 mine[details["topic"]] = event.id
         if wrong:
@@ -659,6 +661,44 @@ def check_faith(log):
             age[place] = details["age"]
         if wrong:
             problems.append(f"Year {event.year}: {place} {wrong}")
+    return problems
+
+
+def check_digs(log):
+    """Nothing gets dug up too soon, too deep, twice, or by people who don't know how, and only you put things on top of it."""
+    problems = []
+    age = {}
+    found = set()
+    under = {}
+    for event in log:
+        details = event.details
+        wrong = None
+        if "age" in details and event.who == event.place:
+            age[event.place] = details["age"]
+        if "covered" in details:
+            act = log[event.caused_by]
+            act = act if act.who == "the planet" else log[act.caused_by]
+            if act.year != event.year or act.what != {digs.MUD: "melted the river", digs.MOUNTAIN: "raised a mountain"}[details["under"]]:
+                wrong = "had its ruins covered by nothing"
+            under.update(dict.fromkeys(details["covered"], details["under"]))
+        if "unearthed" in details:
+            truth, opened = log[details["unearthed"]], log[details["opened_by"]]
+            if event.caused_by != truth.id:
+                wrong = "found something that didn't come from what really happened"
+            if event.year - truth.year < digs.OLD:
+                wrong = "dug up something that everyone still remembered"
+            if (event.place, truth.id) in found:
+                wrong = "found the same thing twice"
+            found.add((event.place, truth.id))
+            if details["how"] == "shake":
+                if opened.what != "shook the ground" or opened.year != event.year or truth.id in under:
+                    wrong = "had the ground split open for no reason, or too deep"
+            elif age.get(event.place) not in digs.DIG_CHANCE or truth.id in under and (under[truth.id], age[event.place]) != (digs.MUD, ages.STEAMPUNK):
+                wrong = "dug something up without the tools for it"
+        if "dropped" in details and "unearthed" not in log[event.caused_by].details:
+            wrong = "gave up a custom for no reason"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.place} {wrong}")
     return problems
 
 
@@ -890,7 +930,7 @@ def check_letters(log, mail, trips):
 def check_valley(log, people, name):
     """Everything that has to be true inside one valley."""
     people = [person for person in people if planet.VALLEY_OF[person.village].name == name]
-    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_faith, check_famine]
+    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_faith, check_digs, check_famine]
     return check_houses(log, people) + [problem for check in checks for problem in check(log)]
 
 

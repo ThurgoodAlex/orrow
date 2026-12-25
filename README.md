@@ -35,6 +35,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `travelers.js` paints everyone who's between valleys, for both `globe.js` and `paint.js`: armies, traders, families and boats.
 - `works.js` paints what the later ages build, for both `globe.js` and `paint.js`: observatories, sulfur pits, wells, engines and airships.
 - `temples.js` paints the shrines, statues and temples people build for you, and their ruins.
+- `ruins.js` paints the pits people dig, the cracks you open, and what's at the bottom.
 - `homes.js` paints the houses each age builds after the first huts.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
@@ -73,6 +74,12 @@ Every village starts in the Stone Age. The later ages are Bronze, Iron, the Rena
 Once most of a village agrees on what you are, it builds you somewhere to be talked to: a shrine in the Stone Age, a statue in Bronze, a temple from Iron on. Every ten years they ask you for something, and then they wait. `faith.py` decides what they make of your answer, or your silence, and when they stop believing. Renaissance scholars count how often asking worked, and Steampunk villages argue about your fever. Its top comment has the rules.
 
 ![People kneeling at two temples and a statue, in year 90 of a world where the planet kept sending rain](docs/faith.jpg)
+
+## Digging up the past
+
+People forget what happened, or tell it wrong, but the ground keeps it. From the Iron Age on, villages dig up fallen houses, burned stores, old battlefields and diaries, and find out what really happened. That can take the reason out of a custom, change what they think of you, and end a war or start one. A shake opens the ground early. Mud and mountains hide things, so whether they find out is partly up to you. "Trace it back" on a find leads to what really happened. `digs.py` decides what's buried, who finds it and what it does to them, and its top comment has the rules.
+
+![A village around a pit in year 41, looking at the ashes of a raid that their neighbors never told them about](docs/digs.jpg)
 
 ## Check that nothing broke
 

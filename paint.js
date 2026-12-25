@@ -5,6 +5,7 @@ import { onTheRoad } from "./travelers.js";
 import { airship, cannon, engine, musket, observatory, running, smoke, strider, sulfur, well } from "./works.js";
 import { home } from "./homes.js";
 import { bucket, holyPlace, torch } from "./temples.js";
+import { pit, shovel } from "./ruins.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, k) => a + (b - a) * k;
@@ -381,6 +382,7 @@ export class Painter {
       }]);
     }
     for (const mark of scene.marks) items.push([mark.y + 1, () => this.mark(g, mark)]);
+    for (const dig of scene.digs || []) items.push([dig.y - 8, () => pit(g, dig.x, this.ground(dig.x, dig.y), this.size(dig.y) * (this.wide ? 1 : .8), dig)]); // everyone stands in front of it
     items.sort((a, b) => a[0] - b[0]).forEach(k => k[1]());
   }
 
@@ -722,7 +724,7 @@ export class Painter {
     else if (spear) { dab(g, x - spear * 5 * k, z - 8 * k - bob, x + spear * 15 * k, z - 17 * k - bob, 1.5 * k, "#5A3A32"); dab(g, x + spear * 15 * k, z - 17 * k - bob, x + spear * 19 * k, z - 18.8 * k - bob, 2.4 * k, "#E4E8F2"); }
     if (spear && !guns && shield && shield !== "Stone") { const u = x + spear * 5 * k, v = z - 10.5 * k - bob; disc(g, u, v, 4.6 * k, shield !== "Bronze" ? "#566078" : "#9A5A2C"); disc(g, u - .6 * k, v - .6 * k, 3.4 * k, shield !== "Bronze" ? "#AEB6C8" : "#E0A04C"); disc(g, u, v, 1.2 * k, "#FFF0CC"); }
     if (kneel) dab(g, x + bend * .8, z - 12.4 * k - bob, x + bend + kneel * 5 * k, z - 13.6 * k - bob, 1.8 * k, "#E8B894"); // hands out
-    if (holds) ({ bucket, torch })[holds](g, x, z - 9 * k, k, look.way);
+    if (holds) ({ bucket, torch, shovel })[holds](g, x, z - 9 * k, k, look.way);
     if (age > 62 && !kneel) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
   }
 

@@ -79,7 +79,7 @@ function buildScene(at, extra = {}) {
   for (const p of hist.people.values()) if (p.died && p.died.year <= at) graves.push({ name: p.name, town: p.town, year: p.died.year, age: at - p.died.year, how: p.died.what });
   graves.sort((a, b) => a.year - b.year); // the yard holds 48, so the oldest stones wear away first
   const kept = TOWNS.flatMap((_, t) => graves.filter(g => g.town === t).slice(-48)).map(g => { const [x, y] = paint.gravePos(g.town, buried[g.town]++); return { ...g, x, y }; });
-  const stories = hist.storiesIn(at, state), spots = stories.map(story => { const [x, y] = place(story.at); return { id: story.id, story, x, y, r: story.at.house ? 34 : story.custom ? 32 : 19 }; });
+  const stories = hist.storiesIn(at, state), spots = stories.map(story => { const [x, y] = story.kind === "dig" ? digPos(story) : place(story.at); return { id: story.id, story, x, y, r: story.at.house || story.kind === "dig" ? 34 : story.custom ? 32 : 19 }; });
   const feels = (from, to) => state.villages.find(v => v.name === from)?.feelings[to] || { trust: 0, fear: 0, met: null };
   const low = feels(TOWNS[0], TOWNS[1]), cut = feels(TOWNS[1], TOWNS[0]), now = hist.scenesOf(at);
   [0, 1].forEach(t => { if (towns[t].shadow) dry[t] = Math.min(1, dry[t] + .35); }); // no rain gets past the mountain
@@ -102,7 +102,23 @@ function buildScene(at, extra = {}) {
   if (now.party) gather(made, now.party);
   for (const e of now.quarrels) quarrel(made, e);
   for (const e of now.rites) kneel(made, e);
+  made.digs = opening ? [] : hist.stories.filter(s => s.kind === "dig" && s.year <= at && at - s.year < 40).map(s => { const [x, y] = digPos(s); return { x, y, kind: s.site, split: s.how === "shake", age: at - s.year, seed: s.event.id % 97, town: s.town }; });
+  made.digs = made.digs.filter((d, i) => !made.digs.some((o, j) => j > i && Math.hypot(o.x - d.x, o.y - d.y) < 40)); // a new one goes over an old one
+  for (const dig of made.digs) if (!dig.age) lookInto(made, dig);
   return made;
+}
+
+// Where they dug. A shrine or a temple is still standing, so that one is in front of it.
+function digPos(story) { const [x, y] = place(story.at); return story.site === "holy" ? [x, y + 26] : [x, y]; }
+// Everyone comes to see what was down there.
+function lookInto(made, { x, y, town, split }) {
+  const bank = paint.river(y), wide = paint.wide ? 50 : 40;
+  made.people.filter(p => !p.at && p.house?.town === town && p.age >= 6 && !p.sick).slice(0, 9).forEach((p, i, all) => {
+    const a = .15 + i / Math.max(1, all.length - 1) * 2.85, px = x + Math.cos(a) * wide, py = y + 4 + Math.sin(a) * wide * .5;
+    if (Math.abs(px - bank) < 22 || px < 10 || px > paint.W - 10) return;
+    p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0 };
+    if (!split && p.age >= 16 && i % 3 === 0) { p.holds = "shovel"; p.way = Math.cos(a) > 0 ? -1 : 1; }
+  });
 }
 
 // Two lines of people, facing each other across the river or the plains.
@@ -255,7 +271,7 @@ function choose(index) {
   else if (!atlas.anyone(year)) return over();
   else if (isFar()) say(atlas.caption(year), `What do you do in ${valley().name}? Tap another valley to act there. ${how}`);
   else if (!atlas.aliveIn(here, year)) say(hist.caption(year), "There are still people in your other valleys. Pull out to see all of Orrow, or act here anyway.");
-  else say(hist.caption(year), taught || turn.length ? `What do you do? ${how}` : `What do you do? ${how} You can also swipe down for rain, or press and hold to shake.`);
+  else say(hist.caption(year), taught || turn.length ? `${stirs()}What do you do? ${how}` : `What do you do? ${how} You can also swipe down for rain, or press and hold to shake.`);
   $("play").textContent = "Play";
   const known = Object.keys(ACTS).filter(act => act !== "silence" && (act !== "lift" || here === 0)); // the stone is by Low Tansy
   meter(left(), sim.took(index * 10));
@@ -351,8 +367,8 @@ function moveCamera(to, ms = 900, done) {
 
 function lookBack(story, viewer = null) {
   stop(false); choosing = null; closeBook();
-  const spotNow = story.origin || story.at, [x, y] = place(spotNow), state = scene.state;
-  const seen = viewer ? hist.told(story, viewer, year, state) : { kind: story.kind, variant: story.variant || (story.alone ? "alone" : ""), text: hist.truthOf(story, year), holy: story.holy, faith: story.faith };
+  const [x, y] = place(story.origin || story.at), state = scene.state;
+  const seen = viewer ? hist.told(story, viewer, year, state) : { kind: story.kind, variant: story.variant || (story.alone ? "alone" : ""), text: hist.truthOf(story, year), holy: story.holy, faith: story.faith, ...story.paints };
   looking = { story, viewer, seen, x, y, rubs: [], near: 0, told: false, open: 0, want: 0, picture: null };
   warn();
   fx = { fade: 1, quiet: true };
@@ -364,9 +380,9 @@ function lookBack(story, viewer = null) {
   const z = paint.wide ? 2.1 : 1.7;
   moveCamera(paint.frame(x, paint.ground(x, y) + 34, z), 900, () => {
     if (!looking || looking.story !== story) return;
-    const then = buildScene(Math.max(0, story.year), { spots: [], marks: [] });
+    const shows = story.shows ?? story.year, then = buildScene(Math.max(0, shows), { spots: [], marks: [], digs: [] }); // a dig shows the year it was about
     if (story.kind === "fall") then.houses = then.houses.map(h => h.fell === story.event || (story.custom && h.fallen === 0) ? { ...h, fallen: h.n === hist.houses.get(story.origin?.house ?? story.house)?.n ? 0 : h.fallen } : h);
-    looking.picture = paint.oldPainting(then, { ...seen, x, y, cast: story.who.length + 3, storm: story.storm }, year - story.year);
+    looking.picture = paint.oldPainting(then, { ...seen, x, y, cast: story.who.length + 3, storm: story.storm, ...(viewer ? {} : story.paints) }, year - shows);
     looking.picture.work(calm ? 1e5 : 30);
   });
 }
@@ -381,8 +397,33 @@ function lookChoices() {
 }
 
 function reveal() {
-  if (!looking.told) { looking.told = true; const { viewer, seen } = looking; say(viewer ? `${short(viewer)}: “${seen.text}”` : seen.text, viewer ? (seen.kind === "none" ? "There's nothing here for them to find." : "This is only what they were told.") : "The present paints itself back when you stop."); }
+  if (!looking.told) { looking.told = true; const { viewer, seen } = looking; say(viewer ? `${short(viewer)}: “${seen.text}”` : seen.text, viewer ? (seen.kind === "none" ? "There's nothing here for them to find." : "This is only what they were told.") : inTheGround(looking.story) || "The present paints itself back when you stop."); }
   lookChoices();
+}
+
+// Can they still find this out for themselves? It's up to you.
+function inTheGround(story) {
+  const secret = hist.secretOf(story, scene.state);
+  if (!secret) return "";
+  const wrong = story.custom ? "They have it wrong" : "They don't know the whole story";
+  if (secret.under === "mountain") return `${wrong}, and it's under your mountain. Nobody will ever dig it up.`;
+  if (secret.under === "mud") return `${wrong}, and it's deep under the mud. Only drills can reach it.`;
+  return `${wrong}, and it's still in the ground. ${secret.next ? "If you shake here, they'll find it." : "One day they might dig it up."}${here || !["raid", "battle"].includes(secret.kind) ? " If you melt the river, the mud will hide it." : " A flood or a mountain could hide it."}`;
+}
+// Everything a village has wrong that the ground still remembers.
+function buriedLines(town) {
+  const found = scene.state.buried.filter(b => b.town === town);
+  if (!found.length) return [];
+  const list = el("ul", null, { className: "diary" });
+  for (const b of found.slice(-5).reverse()) { const li = el("li"); li.append(el("span", `Year ${b.year}`), el("p", `${b.name[0].toUpperCase()}${b.name.slice(1)}.${b.under === "mud" ? " It's deep under the mud." : b.under === "mountain" ? " It's under your mountain." : b.next ? " A shake would open this up." : ""}`)); list.append(li); }
+  return [el("p", `Still in the ground, where they've got it wrong${found.length > 5 ? ` (the newest 5 of ${found.length})` : ""}:`, { className: "soft" }), list];
+}
+// What the acts you've picked for this valley would do to what's buried here.
+function stirs() {
+  const mine = turn.filter(act => (targets(act).length ? targets(act).some(t => t === valley().name || valley().towns.includes(t)) : here === 0)).map(named), buried = scene.state?.buried ?? [], next = buried.filter(b => b.next);
+  if (mine.includes("shake") && next.length) return `The ground will open over ${AND.format(next.slice(0, 2).map(b => `${b.name} in ${b.town}`))}. `;
+  if (mine.includes("river") && buried.some(b => !b.under)) return "The mud will hide what's buried by the river. ";
+  return "";
 }
 
 function leaveLook() {
@@ -443,6 +484,7 @@ function chooseEyes(story) {
 function traceBack(story) {
   const steps = el("ol"), start = story.event, up = [start, ...hist.because(start)];
   for (const e of up) steps.append(el("li", `Year ${e.year}: ${hist.phrase(e)}${story.act && e === start ? `, the year ${hist.phrase(story.act)}` : ""}`));
+  if (story.opened) steps.firstChild.append(` (${story.how === "shake" ? "You opened the ground yourself" : hist.phrase(story.opened)}${story.opened.year === story.year ? "" : ` in year ${story.opened.year}`})`);
   openBook("Trace", el("h2", "Traced back"), el("p", "Each line happened because of the one below it.", { className: "soft" }), steps, closer());
 }
 
@@ -486,7 +528,7 @@ function openStories() {
   if (playing) stop();
   const names = town => scene.state.people.filter(p => p.status === "alive" && p.village === town).map(p => button(`${short(p.name)}, ${p.age}`, () => openDiary(p.name)));
   openBook("Stories", el("h2", "Stories"), el("p", scene.spots.length ? "What they talk about this year. Pick one to look underneath." : "Nothing has left a mark on them yet.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story)))),
-    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...faithLine(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
+    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...faithLine(town), ...buriedLines(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
 }
 
 function openMenu() {
