@@ -24,7 +24,7 @@ Steampunk     Once they've measured you right, they know where your heat is, and
          it, and so does a flood. If nothing does, the boilers burst. Shaking can break the engines too.
          A village that has studied you goes back to doing that, and drills again when the ground has cooled.
          People argue about whether to stop, and sometimes the ones who want to stop win (faith.py).
-         Their armies go by airship, as fast as a letter, so no message can ever catch up with one.
+         Their armies go by airship. Nobody on foot can ever catch up with one.
 
 Iron, studying you and drilling for your heat all spread from place to place. People learn from a friend in the
 same valley, from traders, and from families who walk over the hills to live with them. A letter can say that

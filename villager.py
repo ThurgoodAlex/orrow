@@ -13,6 +13,7 @@ import letters
 import marches
 import planet
 import powers
+import roads
 import settling
 import silver
 import surprises
@@ -128,6 +129,7 @@ class Village:
     missed: int = 0
     rules: list = field(default_factory=list)  # everything they do while they ask, because of the times it didn't work
     lapsed: int | None = None  # the event where their last faith ended
+    market: int | None = None  # the event where they became a market town, for as long as they are one
     nights: dict = field(default_factory=dict)  # each night they keep because of something shameful, and the last event that changed it
 
 @dataclass
@@ -254,6 +256,7 @@ def rebuild_villages(log, until=None):
             village.foes = {}
             village.supply = None
             village.ideas = {}
+            village.market = None
             faith.forget(village)
             nights.forget(village)
         if "foe" in event.details:
@@ -262,6 +265,8 @@ def rebuild_villages(log, until=None):
             del village.foes[event.details["no_foe"]]
         if "supply" in event.details:
             village.supply = event.id
+        if "market" in event.details:
+            village.market = event.id if event.details["market"] else None
         if "knows" in event.details:
             village.knows[event.details["knows"]] = event.id
         if "believes" in event.details and "sender" in event.details:
@@ -497,6 +502,8 @@ class World:
     travelers: dict = field(default_factory=dict)  # who is with each of them, by the event where they set out
     armies: list = field(default_factory=list)
     trips: list = field(default_factory=list)  # every journey, for a page that wants to draw them
+    ways: list = field(default_factory=list)  # every road, and everyone who has ships or airships
+    visits: dict = field(default_factory=dict)  # each time traders from another valley came to a village, or came home to it
     newest_house: int = 0
     last_act: Event | None = None  # wherever it happened
     turn: powers.Turn = field(default_factory=powers.Turn)  # what you're doing in these ten years
@@ -505,9 +512,9 @@ class World:
 # each of the acts is one turn of ten years, so the number of turns decides how long the run is
 # powers.py explains how to write a turn with several acts in it, and an act that needs a target
 # print_all also prints every villager every year and the whole log, which is slow in the browser
-# mail and trips are only for a page that wants to see what's on its way: hand it empty lists, and they get filled
-def run(seed, acts=("silence",) * 10, print_all=False, mail=None, trips=None):
-    world = World(mail=[] if mail is None else mail, trips=[] if trips is None else trips)
+# mail, trips and ways are only for a page that wants to see what's on its way: hand it empty lists, and they get filled
+def run(seed, acts=("silence",) * 10, print_all=False, mail=None, trips=None, ways=None):
+    world = World(mail=[] if mail is None else mail, trips=[] if trips is None else trips, ways=[] if ways is None else ways)
     log = world.log
 
     # Each valley lives by itself, and they take turns: every valley finishes a year before any starts the next.
@@ -591,6 +598,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     faith_rng = Random(seed + 5000000)
     digs_rng = Random(seed + 6000000)
     nights_rng = Random(seed + 7000000)
+    ways_rng = Random(seed + 8000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -674,6 +682,8 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         village.foes = {}
         village.supply = None
         village.ideas = {}
+        village.market = None
+        world.visits.pop(village.name, None)
         faith.forget(village)
         nights.forget(village)
         return record(log, year, village.name, village.name, f"was settled again by people from {origin}", caused_by)
@@ -1007,6 +1017,8 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
                     marches.army_comes(here, arrived)
                 elif "marched" in arrived.details:
                     marches.army_returns(here, arrived)
+                elif "road_to" in arrived.details:
+                    roads.road_comes(here, arrived)
                 else:
                     trade.arrive(here, arrived)
 
@@ -1123,10 +1135,16 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         for village in villages:
             digs.live_through(village, villages, homes, felt, year, digs_rng, log, add, change)
 
+        # the roads, ships and airships that take them to other valleys, and the market towns
+        if felt is not None and felt.what == "shook the ground":
+            roads.break_apart(valley, world.ways, homes, felt, year, add)
+        for village in villages:
+            roads.live_through(here_in(village, year), villages, ways_rng)
+
         # the letters that reached this valley, and the ones they write
         for village in villages:
             felt = act_event if acting and act != "nothing" else None
-            letters.live_through(village, living_in(village.name), felt, year, letter_rng, log, world.mail, add)
+            letters.live_through(village, living_in(village.name), felt, year, letter_rng, log, world, add)
 
         # what they do about it, and who sets out for another valley
         for village in villages:

@@ -48,6 +48,11 @@ export const KINDS = {
   turned: { is: e => /turned back$/.test(e.what), weight: 7, mood: "good", say: e => `The army from ${e.details.army_of} heard about the peace, and turned back.` },
   farPeace: { is: e => e.details.no_foe !== undefined, weight: 7, mood: "good", quiet: 20, with: e => e.what.slice(16), say: e => `${e.who} ${e.what}.` }, // the other side may hear years later
   traders: { is: e => e.details.goods !== undefined && /^sent traders to /.test(e.what), weight: 4, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
+  road: { is: e => e.details.road_from !== undefined && !e.details.unread, weight: 6, mood: "good", say: e => `There's a road from ${e.details.sender} to ${e.who} now. News will go twice as fast.` },
+  roadBroke: { is: e => e.details.road_broke !== undefined, weight: 6, mood: "bad", say: e => `The shaking broke the road from ${e.place} to ${e.details.road_broke}. News will be slow again.` },
+  market: { is: e => e.details.market === true, weight: 5, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
+  ships: { is: e => e.details.ships === true, weight: 6, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
+  route: { is: e => e.details.route !== undefined, weight: 6, mood: "good", once: true, say: e => `${e.who} ${e.what}.` },
   leaving: { is: e => e.details.leaving !== undefined, weight: 6, mood: "bad", far: true, quiet: 20, say: e => `People are leaving ${e.who} for ${e.what.replace(/^.* leave for /, "")}.` },
   arrived: { is: e => /^took in /.test(e.what), weight: 5, mood: "good", quiet: 20, say: e => `${e.who} ${e.what}.` },
 };

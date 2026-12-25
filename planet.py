@@ -8,7 +8,8 @@ valleys, distance() measures the shortest way over the ground and counts how man
 
 Every valley goes through its own year without looking at the others. The only things that pass
 between valleys are your acts, the letters in letters.py, and people: traders and families
-(trade.py) and armies (marches.py). They all take years to get there.
+(trade.py) and armies (marches.py). They all take years to get there, but later ages find
+faster ways to go (roads.py).
 """
 from dataclasses import dataclass
 from math import acos, cos, degrees, radians, sin
@@ -59,12 +60,24 @@ FAR_VILLAGES = {
 VALLEY_OF = {name: valley for valley in VALLEYS for name in (valley.west_bank, valley.east_bank, valley.plains) if name is not None}
 
 
+# the valleys with mostly sea between them, so ships can go from one to the other. It matches the sea in globe.js
+SEA = [{"Tansy Vale", "The Long Shallows"}, {"Tansy Vale", "Candle Pass"}, {"The Long Shallows", "Candle Pass"}, {"Candle Pass", "The Quiet Coast"}]
+
+
+def by_sea(one, other):
+    return {VALLEY_OF[one].name, VALLEY_OF[other].name} in SEA
+
+
+def has_sea(name):
+    return any(VALLEY_OF[name].name in pair for pair in SEA)
+
+
 def valley_named(name):
     return next(valley for valley in VALLEYS if valley.name == name)
 
 
 def distance(one, other):
-    """How many valleys lie between two villages. News crosses one of them each year."""
+    """How many valleys lie between two villages. On foot, news crosses one of them each year. roads.py has the faster ways."""
     here, there = VALLEY_OF[one], VALLEY_OF[other]
     if here is there:
         return 0

@@ -99,6 +99,7 @@ function buildScene(at, extra = {}) {
   made.visitors = opening ? [] : atlas.visitors(here, at).sort((a, b) => (b.kind === "army") - (a.kind === "army")).map(v => ({ ...v, slot: v.what === "coming" ? 0 : slots[v.town]++ })).filter(v => v.slot < 5);
   for (const v of made.visitors) if (v.fight) defend(made, v);
   towns.forEach((t, n) => { t.away = atlas?.trips.some(trip => trip.kind === "army" && trip.arms === "Steampunk" && (trip.home ? trip.to : trip.from) === TOWNS[n] && trip.sent <= at && (trip.until ?? trip.arrives) > at); }); // is its airship somewhere else?
+  if (!opening) towns.forEach((t, n) => { if (TOWNS[n]) Object.assign(t, atlas.waysOf(TOWNS[n], at), { market: atlas.latest(TOWNS[n], at, "market") ?? false }); });
   if (now.party) gather(made, now.party);
   for (const e of now.quarrels) quarrel(made, e);
   for (const e of now.rites) kneel(made, e);
@@ -529,6 +530,15 @@ function metalLine(town) { // which age they're in, and what they call the years
   return el("p", `${age} Age.${works}${before ? ` They call the years before it ${before}.` : ""}${woods < 10 ? ` ${woods === 0 ? "No trees are" : `About ${woods * 10}% of the trees are`} left.` : ""}`, { className: "soft" });
 }
 
+function waysLine(town) { // how they get to other valleys
+  const { market, roads = [], ships, routes = [] } = scene.towns[TOWNS.indexOf(town)], said = [];
+  if (market) said.push("It's a market town.");
+  for (const r of roads) said.push(r.open ? `There's a road to ${r.to}${r.broken ? ", but it broke when you shook" : ""}.` : `They're building a road to ${r.to}.`);
+  if (ships) said.push("They have ships that can cross the sea.");
+  if (routes.length) said.push(`Their airships fly to ${AND.format(routes)}.`);
+  return said.length ? [el("p", said.join(" "), { className: "soft" })] : [];
+}
+
 function faithLine(town) { // what they think you are, and how it's going
   const { holy, faith } = scene.towns[TOWNS.indexOf(town)], v = scene.state.villages.find(v => v.name === town);
   if (!holy) return [];
@@ -550,7 +560,7 @@ function openValleys() {
   if (playing) stop();
   const walking = el("ul", null, { className: "diary" }); // everyone who's between valleys this year
   for (const trip of atlas.scene(year).trips) walking.append(el("li", trip.says));
-  openBook("Valleys", el("h2", "Valleys"), el("p", "News crosses one valley each year. Small news doesn't go far, and some of it gets lost on the way.", { className: "soft" }), ...sim.map.valleys.flatMap((v, n) => {
+  openBook("Valleys", el("h2", "Valleys"), el("p", "On foot, news crosses one valley each year. By road it's two, by ship three, and by airship four. Small news doesn't go far, and some of it gets lost on the way.", { className: "soft" }), ...sim.map.valleys.flatMap((v, n) => {
     const away = atlas.distance(here, n), buttons = el("div", null, { className: "buttons" });
     buttons.append(button(n === here ? `Go down to ${v.name}` : `Turn to ${v.name}`, () => { closeBook(); if (n === here) goDown(); else select(n); }));
     return [el("h2", v.name), el("p", `${atlas.about(n, year)}${n === here ? "" : ` ${away} valleys from ${valley().name}.`}`), buttons];
@@ -562,7 +572,7 @@ function openStories() {
   if (playing) stop();
   const names = town => scene.state.people.filter(p => p.status === "alive" && p.village === town).map(p => button(`${short(p.name)}, ${p.age}`, () => openDiary(p.name)));
   openBook("Stories", el("h2", "Stories"), el("p", scene.spots.length ? "What they talk about this year. Pick one to look underneath." : "Nothing has left a mark on them yet.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story)))),
-    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...faithLine(town), ...buriedLines(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
+    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...waysLine(town), ...faithLine(town), ...buriedLines(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
 }
 
 function openMenu() {

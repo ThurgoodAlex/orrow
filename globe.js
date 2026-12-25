@@ -5,9 +5,10 @@
 // around one valley, and the valley itself, which paint.js made. As you pull out, each one shrinks into
 // its place on the next and melts away at the edges.
 import { LANDS, clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp } from "./paint.js";
-import { RED_SHIP, boat, flies, pack, party, traveler } from "./travelers.js";
+import { boat, flies, pack, party, shipOf, traveler } from "./travelers.js";
 import { airship, engine, observatory, running } from "./works.js";
 import { holyPlace } from "./temples.js";
+import { airRoute, cart, farMarket, farRoad, seaLane, ship } from "./ways.js";
 
 const RAD = Math.PI / 180;
 const REGION = 4.2; // how much closer the middle painting is than the whole planet
@@ -187,13 +188,17 @@ export class Globe {
   }
 
   // The lights, the letters, and what you're doing to them.
-  overlay(g, { towns, letters, trips, friends, acts, news = [] }, t, u, here, still) {
+  overlay(g, { towns, letters, trips, friends, acts, news = [], roads, lanes, routes }, t, u, here, still) {
     const fade = g.globalAlpha, R = this.R, S = clamp(R / 230, .8, 1.5), at = this.valleys.map(v => this.place(v.at));
     const home = name => this.valleys.findIndex(v => v.towns.includes(name));
     // A path over the ground, a little above it. w is how far along: 0 at one valley, 1 at the other.
     const path = (a, b, lift = .13) => { const p = this.valleys[a].at, q = this.valleys[b].at, angle = Math.acos(clamp(dot(p, q), -1, 1)); return w => { const s = Math.sin((1 - w) * angle) / Math.sin(angle), e = Math.sin(w * angle) / Math.sin(angle); return this.place(p.map((c, i) => c * s + q[i] * e), 1 + lift * angle * Math.sin(w * Math.PI)); }; };
     const line = (way, from, to, width, color) => { let last = null; for (let i = 0; i <= 30; i++) { const q = way(mix(from, to, i / 30)); if (last?.seen && q.seen) dab(g, last.x, last.y, q.x, q.y, width, color(i / 30)); last = q; } };
     for (const [a, b] of friends) line(path(a, b), 0, 1, 1.3 * S, () => "rgba(255,236,206,.2)"); // who knows who
+    const ground = (a, b, lift = 0) => { const way = path(a, b, lift), wet = this.wetBetween(a, b); return wet.map((w, i) => ({ ...way(mix(.035, .965, i / (wet.length - 1))), wet: w })); };
+    for (const lane of lanes) seaLane(g, ground(...lane), S, still ? 0 : t);
+    for (const road of roads) farRoad(g, ground(road.a, road.b), S, { ...road, done: road.done < 1 ? Math.max(0, road.done - (1 - u) / road.takes) : 1 });
+    for (const route of routes) airRoute(g, ground(...route, .2), S);
     this.valleys.forEach((v, n) => { // what the later ages do to you, under everything else
       const live = v.towns.filter(name => name && towns[name].alive), heat = live.concat(v.towns.filter(name => name && !towns[name].alive)).reduce((sum, name) => sum + towns[name].heat, 0), wrong = live.map(name => towns[name].wrong).filter(w => w !== null);
       if (wrong.length) this.survey(g, v, 1 - Math.min(...wrong) / 7, S);
@@ -210,6 +215,7 @@ export class Globe {
         const tx = x + ([-10, 11, -3][town.i] * (live.length > 1 ? 1 : 0)) * S * open, ty = y + ([2, 0, -12][town.i] * (live.length > 1 ? 1 : 0)) * S;
         if (town.alive) lamp(g, tx, ty, (1.7 + Math.sqrt(town.alive) * .42) * S * (still ? 1 : 1 + .06 * Math.sin(t * 2.4 + n * 2 + town.i)), 1);
         if (town.alive && town.faith) holyPlace(g, tx + (town.i === 1 ? 1 : -1) * (["Renaissance", "Steampunk"].includes(town.age) ? 40 : 21) * S * open, ty + 7 * S, { shrine: .62, statue: .5, temple: .38 }[town.holy] * S, { holy: town.holy, faith: town.faith }, n);
+        if (town.alive && town.market) farMarket(g, tx + (town.i === 1 ? 6 : -6) * S * open, ty + 15 * S, S);
         if (town.alive && town.age === "Renaissance") observatory(g, tx + (town.i === 1 ? 17 : -17) * S * open, ty + 7 * S, .42 * S, true);
         if (town.alive && town.age === "Steampunk") {
           const ex = tx + (town.i === 1 ? 21 : -21) * S * open, side = town.i === 1 ? 1 : -1, a = t * .16 + n;
@@ -241,9 +247,10 @@ export class Globe {
       const fly = flies(trip), color = { army: "240,120,120", messenger: "150,240,208" }[trip.kind];
       if (color) line(v => { const p = way(v); return { ...p, x: p.x - dy / d * side, y: p.y + dx / d * side }; }, trip.begins, w, (trip.kind === "army" ? 2.6 : 1.8) * S, i => `rgba(${color},${.55 * i})`); // the way they've come
       const facing = dx < 0 ? -1 : 1, now = still ? 0 : t;
-      if (fly) { oval(g, x, y + 4 * S, 15 * S, 3.4 * S, "rgba(24,14,40,.34)"); airship(g, x, y - 24 * S, .66 * S, facing, now, RED_SHIP); }
+      if (fly) { oval(g, x, y + 4 * S, 15 * S, 3.4 * S, "rgba(24,14,40,.34)"); airship(g, x, y - 24 * S, .66 * S, facing, now, shipOf(trip)); }
+      else if (wet && trip.by === "ship") ship(g, x, y, S * .72, facing, now + trip.event);
       else if (!wet) this.walker(g, trip, x, y, facing, S * 1.15, now);
-      else for (let i = trip.kind === "army" && trip.count > 3 ? 1 : 0; i >= 0; i--) boat(g, x - facing * i * 15 * S, y - i * 7 * S, S, facing, trip.kind, now + trip.event + i * 2); // a big army needs two
+      else for (let i = trip.kind === "army" && trip.count > 3 ? 1 : 0; i >= 0; i--) boat(g, x - facing * i * 15 * S, y - i * 7 * S, S, facing, trip.kind === "builders" ? "traders" : trip.kind, now + trip.event + i * 2); // a big army needs two
       this.walkers.push({ says: trip.says, x, y: y - (fly ? 20 : 6) * S, r: (fly ? 24 : 17) * S });
     });
     for (const letter of letters) {
@@ -254,6 +261,11 @@ export class Globe {
       if (!letter.lost && letter.gone === letter.takes && u > .8 && at[b].seen) { const v = (u - .8) * 5; g.strokeStyle = `rgba(150,240,208,${(1 - v) * fade})`; g.lineWidth = 2.4 * S; g.beginPath(); g.arc(at[b].x, at[b].y, (8 + 30 * v) * S, 0, 7); g.stroke(); }
     }
     for (const label of labels) label();
+  }
+  // Which parts of the way between two valleys are water. It never changes, so it's only worked out once.
+  wetBetween(a, b) {
+    const seas = this.seas ??= {}, p = this.valleys[a].at, q = this.valleys[b].at, angle = Math.acos(clamp(dot(p, q), -1, 1)), steps = Math.max(24, Math.round(angle * 60));
+    return seas[[a, b]] ??= Array.from({ length: steps + 1 }, (_, i) => { const w = mix(.035, .965, i / steps); return this.height(p.map((c, j) => (c * Math.sin((1 - w) * angle) + q[j] * Math.sin(w * angle)) / Math.sin(angle))) < 0; });
   }
   // Your fever: the ground around a tapped valley glows, in the same strokes as the rest of you.
   fever(g, v, hot, t, still) {
@@ -284,6 +296,7 @@ export class Globe {
   walker(g, trip, x, y, way, S, t) {
     const s = S * .8, people = party(trip).slice(0, 6), long = trip.kind === "traders" ? 24 : 0, mid = people.reduce((sum, p) => sum + p.along, 0) / people.length;
     if (trip.kind === "traders") pack(g, x - way * long * .8 * s, y + 1, s, way, t * 5);
+    if (trip.kind === "traders" && trip.by === "road") cart(g, x - way * (long * .8 + 16) * s, y + 1, s, way, t * 2 * way);
     people.map(who => ({ who, y: y + who.across * .7 * s })).sort((a, b) => a.y - b.y).forEach(({ who, y: py }) => traveler(this.p, g, who, { x: x + way * (who.along - mid + long * .5) * .85 * s, z: py, s, step: t * 5 + who.seed, gait: t ? 1 : 0 }, way, t));
   }
   deed(g, what, { x, y }, u, t, S, still) {

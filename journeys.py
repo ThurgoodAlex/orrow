@@ -1,9 +1,10 @@
 """Things that cross the hills, besides letters: traders, families, and armies.
 
 They all travel with send() and deliver() from news.py, just like a letter does, but on world.road
-instead of in world.mail. A trader or a family walks as fast as a letter, one valley a year. An army
-is slower (ARMY_PACE), because it carries everything it eats. That difference is what makes a war
-between valleys go wrong: news can overtake an army, and the army can't know that.
+instead of in world.mail. A trader or a family goes as fast as a letter: one valley a year on foot, and faster
+once there are roads, ships or airships (roads.py). An army is slower (ARMY_PACE), because it carries
+everything it eats. That difference is what makes a war between valleys go wrong: news can overtake
+an army, and the army can't know that.
 
 This file has what trade.py and marches.py both need. Nothing here looks into another valley. A
 village only knows what has arrived.
@@ -23,7 +24,7 @@ AWAY = "set out for "  # what the log says when a person leaves the valley. They
 @dataclass
 class Trip:
     """One journey, for the page that draws them. begins and ends are how far along the way it is, from 0 to 1."""
-    kind: str      # "traders", "family" or "army"
+    kind: str      # "traders", "family", "builders" or "army"
     event: int     # the event where they left
     origin: str
     to: str
@@ -48,7 +49,7 @@ class Here:
     year: int
     rng: Any
     log: Any
-    world: Any      # only for the road and the mail
+    world: Any      # only for the road, the mail and the ways to go
     add: Any
     feel: Any       # villager.feel, for this year
     settle: Any     # give someone new a house
@@ -84,18 +85,28 @@ def one_in(rng, n):
 def tell_everyone(here, event):
     """Write to the faraway villages they know about it. letters.py says how far it goes."""
     import letters
-    letters.tell_everyone(here.world.mail, event, here.year, here.village.knows, here.rng)
+    letters.tell_everyone(here.world, event, here.year, here.village.knows, here.rng)
 
 
 def tell(here, name, event):
     import letters
-    letters.post(here.world.mail, event, here.year, name)
+    letters.post(here.world, event, here.year, name)
 
 
-def set_out(here, kind, event, to, pace=1, travelers=()):
-    """Send someone over the hills. event is what they're doing, and it goes with them, like a letter."""
+def set_out(here, kind, event, to, pace=None, travelers=(), by=None):
+    """Send someone over the hills. event is what they're doing, and it goes with them, like a letter.
+
+    They take the fastest way there is, unless by says which one. Only an army has a pace, and it walks its own way.
+    """
     import news  # not at the top, because news.py needs villager.py to have finished loading
-    years = planet.distance(here.name, to) * pace
+    import roads
+    if pace is not None:
+        years = planet.distance(here.name, to) * pace
+    else:
+        by = by or roads.fastest(here.world.ways, here.name, to, here.year)
+        years = roads.years_by(by, here.name, to)
+        if by != roads.FOOT:
+            event.details["by"] = by
     news.send(here.world.road, event, here.year, to, years)
     here.world.trips.append(Trip(kind, event.id, here.name, to, here.year, here.year + years))
     for person in travelers:

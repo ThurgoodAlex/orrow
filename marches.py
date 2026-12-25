@@ -1,6 +1,7 @@
-"""Wars between valleys. A letter crosses a valley in one year, and an army takes two.
+"""Wars between valleys. On foot, a letter crosses a valley in one year, and an army takes two.
 
-A village with engines sends an airship instead. It's as fast as a letter, so nobody can ever call it back.
+A village with engines sends an airship instead. It's heavy, so it only crosses one valley a year, but that's as
+fast as anyone can walk, and nobody can ever call it back. Armies don't use roads or ships (roads.py) yet.
 
 Nobody can see over the hills, so each village has its own war. A village is at war with X from the
 year it says so until the year it says it isn't, and X only finds out from a letter. Both go by what

@@ -55,8 +55,8 @@ export function letterLine(e, log) {
   if (d.unread) return `${sent.details.to_village ? "A traveler" : "A letter"} from ${d.sender} reached ${e.who}, but nobody lives there now. ${d.sender} doesn't know.`;
   if (d.surprised !== undefined) return `The army from ${d.sender} reached ${e.who} after ${late} years, and attacked${d.surprised ? `. ${e.who} thought there was peace` : ""}. ${d.winner} won.`;
   if (!/^(got word|gave a bed)/.test(e.what)) return `${e.who} ${trim(e.what)}.`; // traders, a family, or an army that turned around
-  if (sent.details.to_village) return `Someone from ${d.sender} walked for ${late} years, and found ${e.who}.`;
-  if (sent.details.answers) return `Word came back to ${e.who}: there are people in ${d.sender}. It took ${late} years to get there.`;
+  if (sent.details.to_village) return `Someone from ${d.sender} ${{ ship: "sailed", airship: "flew" }[sent.details.by] ?? "walked"} for ${late === 1 ? "a year" : `${late} years`}, and found ${e.who}.`;
+  if (sent.details.answers) return `Word came back to ${e.who}: there are people in ${d.sender}. It took ${late === 1 ? "a year" : `${late} years`} to get there.`;
   return `A letter reached ${e.who}: ${retell(d.sender, d.words)}, ${yearsAgo(late)}.`;
 }
 
@@ -589,6 +589,11 @@ export class History {
       if (mine && e.what === "settled" && d.away) add(e, `We walked all the way from ${d.away}. They let us in.`, `This is home now. Nobody here has ever seen ${d.away}.`);
       if (near && !kid && d.surprised !== undefined) add(e, d.surprised ? `An army came from ${d.sender}. We thought there was peace.` : `The army from ${d.sender} came. We'd been watching for it.`);
       if (near && /^had traders come from /.test(e.what) && !d.unread) add(e, `There are traders here from ${d.sender}. They talk strangely, and I like it.`, `The traders let me hold some ${this.log[e.caused_by].details.goods || "of it"}. It came all the way from ${d.sender}.`);
+      if (near && d.road_from && !d.unread) add(e, `There's a road now. You can walk to ${d.sender} without getting your feet wet.`, `I stood on the new road today. The other end of it is in ${d.sender}.`);
+      if (near && d.market) add(e, "You can buy anything here now. I bought a button.", "It's so loud on market days. I love it.");
+      if (near && d.ships) add(e, "They put the ship in the water today. It didn't sink.");
+      if (near && d.route) add(e, `The airship left for ${d.route}. It was gone before I'd finished waving.`);
+      if (near && !kid && d.road_broke) add(e, "The road's in pieces. We're back to walking around the hills.");
       if (near && d.leaving) add(e, "Some of the neighbors left today. They're going to walk until there's food.");
       if (near && /^took in \d+ people/.test(e.what)) add(e, `People came from ${d.sender}. They were so thin.`);
       if (near && !kid && /^sent an army of/.test(e.what)) add(e, `They've gone to ${d.marching_to}. It'll be years before we know.`);
@@ -976,12 +981,28 @@ export class History {
     const dead = has(/^died of the sickness$/), sick = has(/^became sick$/);
     if (dead.length) return `The sickness took ${some(dead.map(e => e.who))}.`;
     if (sick.length && !this.inYear(year - 1).some(e => e.what === "became sick" && e.place === sick[0].place)) return `${short(sick[0].who)} is sick in ${sick[0].place}. It could spread.`;
+    const way = this.wayCaption(year); if (way) return way;
     // the first night of it. After that, everydayThings mentions it now and then
     const lit = this.watchFires(year).find(f => !this.watchFires(year - 1).some(before => before.town === f.town && before.war === f.war));
     if (lit) return `They lit watch fires in ${lit.town}, because of the war in ${lit.war}.`;
     const letter = all.find(e => e.details.sender && /^(got|gave a bed|had|took in|welcomed)/.test(e.what) && !/traders/.test(e.what) && !(/^welcomed/.test(e.what) && has(/^took it as an insult/).length)); if (letter) return letterLine(letter, this.log);
     const left = has(/^sent someone to see what's past the hills/)[0]; if (left) return `Someone left ${left.who} to see what's past the hills.`;
     return "";
+  }
+
+  // Roads, ships, airships and market towns, when they're new or gone.
+  wayCaption(year) {
+    const all = this.inYear(year).filter(e => TOWNS.includes(e.place)), of = key => all.filter(e => e.details[key]), broke = of("road_broke"), came = of("road_from").find(e => !e.details.unread), begun = of("road_to")[0], mended = of("road_mended")[0];
+    const market = of("market")[0], closed = all.find(e => e.details.market === false), ships = of("ships")[0], route = of("route")[0], grounded = of("grounded")[0];
+    if (broke.length) return `The road${broke.length > 1 ? "s" : ""} to ${list.format(broke.map(e => e.details.road_broke))} broke, so news will be slow again.`;
+    if (came) return `A road came over the hills to ${came.who}, all the way from ${came.details.sender}. News goes twice as fast on it.`;
+    if (market) return `So many traders come to ${market.who} that it's a market town now.`;
+    if (ships) return `${ships.who} ${ships.what}.`;
+    if (route && !this.here.some(e => e.id < route.id && e.details.route && e.place === route.place)) return `${route.who} ${route.what}. You can feel its shadow go over you.`;
+    if (begun) return `${begun.who} ${begun.what}. It'll take them years to get there.`;
+    if (mended) return `${mended.who} ${mended.what}.`;
+    if (grounded) return `${grounded.who} ${grounded.what}.`;
+    return closed ? `The market in ${closed.who} is gone. ${/because/.test(closed.what) ? "The traders stopped coming" : "There's nobody left to keep it"}.` : "";
   }
 
   // What one village has heard about each faraway village it knows, with the newest news first.
@@ -1023,6 +1044,9 @@ export class History {
     if (came) add("traders", came, `${came.who} ${came.what}.`);
     if (home) add("traders", home, `${home.who} ${home.what}.`);
     if (sent) add("traders", sent, `${sent.who} ${sent.what}.`);
+    const sold = all.find(e => e.details.market_food), flight = all.find(e => e.details.route);
+    if (sold) add("market", sold, `Hungry people came to the market in ${sold.who}, and went home with something.`, `The market in ${sold.who} had food when the fields didn't.`);
+    if (flight) add("route", flight, `${flight.who} ${flight.what}.`);
     if (left) add("leaving", left, `${left.who} ${left.what}. They'd rather walk than wait for food.`);
     if (suitor) add("suitor", suitor, `${suitor.who} ${trim(suitor.what)}.`);
     const heard = has(/^heard from/)[0], learned = has(/^was taught to/)[0], moved = has(/^liked how/)[0], offended = has(/^was offended by how/)[0];
