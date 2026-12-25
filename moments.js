@@ -35,6 +35,7 @@ export const KINDS = {
   gaveUp: { is: e => e.details.lasted >= 40 && /^(gave up on|decided there was no)/.test(e.what), weight: 8, mood: "bad", say: e => `After ${e.details.lasted} years, ${e.who} ${e.what}.` },
   bricks: { is: e => /^pulled down its/.test(e.what), weight: 6, mood: "bad", say: e => `${e.who} ${e.what}.` },
   dig: { is: e => e.details.unearthed !== undefined, weight: 5, mood: "odd", quiet: 25, say: e => `${e.who} ${e.what}.` },
+  night: { is: e => e.details.telling === "hushed", weight: 5, mood: "odd", quiet: 40, say: e => `${e.who} ${e.what}, and nobody there will say why.` },
   founded: { is: e => /^was founded by /.test(e.what), weight: 6, mood: "good", say: e => `People left ${e.what.replace(/^.* from /, "")} and started a village. They call it ${e.who}.` },
   lamps: { is: e => /^was settled again by /.test(e.what), weight: 6, mood: "good", say: e => `There are lamps in ${e.who} again.` },
   met: { is: e => e.details.knows !== undefined && !e.details.took_in && !e.details.winner && !/traders/.test(e.what), weight: 5, mood: "good", once: true, say: e => `${e.who} found out there are people in ${e.details.knows}. They thought they were alone.` },

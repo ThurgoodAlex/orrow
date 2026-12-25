@@ -17,6 +17,7 @@ import famine
 import journeys
 import letters
 import news
+import nights
 import planet
 import powers
 import settling
@@ -702,6 +703,36 @@ def check_digs(log):
     return problems
 
 
+def check_nights(log):
+    """Every night hides something that really happened there, nobody forgets it while someone who was there is alive,
+    and it only comes out if they dig it up."""
+    problems = []
+    now = {}  # what each village says about each of its nights
+    for event in log:
+        details = event.details
+        wrong = None
+        if event.what.startswith("was settled again by"):
+            now = {key: telling for key, telling in now.items() if key[0] != event.place}
+        if "night" in details:
+            key = (event.place, details["night"])
+            before, telling, shame = now.get(key), details["telling"], log[details["shame"]]
+            if telling == nights.HUSHED:
+                source = log[event.caused_by]
+                if before is not None or source.year != event.year - 1 or source.place != event.place and source.place != details["wronged"] or shame.id != source.id:
+                    wrong = "started a night over nothing"
+            elif telling == nights.HALF:
+                if before != nights.HUSHED:
+                    wrong = "forgot what a night was for twice"
+            elif before != nights.HALF or "unearthed" not in log[event.caused_by].details:
+                wrong = "found out what a night was for without digging it up"
+            now[key] = telling
+        if "keeps" in details and now.get((event.place, details["keeps"])) is None:
+            wrong = "kept a night it doesn't have"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.place} {wrong}")
+    return problems
+
+
 def check_famine(log):
     """A village begs when half of it could starve in a bad year and no friend can feed it, and stops only when
     most have enough again or a friend can."""
@@ -930,7 +961,7 @@ def check_letters(log, mail, trips):
 def check_valley(log, people, name):
     """Everything that has to be true inside one valley."""
     people = [person for person in people if planet.VALLEY_OF[person.village].name == name]
-    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_faith, check_digs, check_famine]
+    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_faith, check_digs, check_nights, check_famine]
     return check_houses(log, people) + [problem for check in checks for problem in check(log)]
 
 

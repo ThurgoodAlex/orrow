@@ -5,7 +5,7 @@ import { onTheRoad } from "./travelers.js";
 import { airship, cannon, engine, musket, observatory, running, smoke, strider, sulfur, well } from "./works.js";
 import { home } from "./homes.js";
 import { bucket, holyPlace, torch } from "./temples.js";
-import { pit, shovel } from "./ruins.js";
+import { bread, openDoor, pit, sack, shovel } from "./ruins.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, k) => a + (b - a) * k;
@@ -382,6 +382,8 @@ export class Painter {
       }]);
     }
     for (const mark of scene.marks) items.push([mark.y + 1, () => this.mark(g, mark)]);
+    for (const h of scene.houses) if (h.fallen === null && h.people && scene.nights?.some(n => n.night === "Open Door Night" && n.town === h.town)) items.push([h.y + .5, () => openDoor(g, h.x, this.ground(h.x, h.y), this.size(h.y))]);
+    for (const n of scene.nights || []) if (n.night !== "Open Door Night") items.push([n.y - 4, () => bread(g, n.x, this.ground(n.x, n.y), this.size(n.y) * 1.1)]);
     for (const dig of scene.digs || []) items.push([dig.y - 8, () => pit(g, dig.x, this.ground(dig.x, dig.y), this.size(dig.y) * (this.wide ? 1 : .8), dig)]); // everyone stands in front of it
     items.sort((a, b) => a[0] - b[0]).forEach(k => k[1]());
   }
@@ -724,7 +726,7 @@ export class Painter {
     else if (spear) { dab(g, x - spear * 5 * k, z - 8 * k - bob, x + spear * 15 * k, z - 17 * k - bob, 1.5 * k, "#5A3A32"); dab(g, x + spear * 15 * k, z - 17 * k - bob, x + spear * 19 * k, z - 18.8 * k - bob, 2.4 * k, "#E4E8F2"); }
     if (spear && !guns && shield && shield !== "Stone") { const u = x + spear * 5 * k, v = z - 10.5 * k - bob; disc(g, u, v, 4.6 * k, shield !== "Bronze" ? "#566078" : "#9A5A2C"); disc(g, u - .6 * k, v - .6 * k, 3.4 * k, shield !== "Bronze" ? "#AEB6C8" : "#E0A04C"); disc(g, u, v, 1.2 * k, "#FFF0CC"); }
     if (kneel) dab(g, x + bend * .8, z - 12.4 * k - bob, x + bend + kneel * 5 * k, z - 13.6 * k - bob, 1.8 * k, "#E8B894"); // hands out
-    if (holds) ({ bucket, torch, shovel })[holds](g, x, z - 9 * k, k, look.way);
+    if (holds) ({ bucket, torch, shovel, sack })[holds](g, x, z - 9 * k, k, look.way);
     if (age > 62 && !kneel) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
   }
 
@@ -895,7 +897,7 @@ export class Painter {
 
   past(g, { kind, x, y, cast = 6, variant = "", storm = false, holy, faith }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
-    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: ["#0E0A18", "#C8502E", "255,150,70"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"], rite: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : { "the Giver": ["#12283A", "#5AA898", "180,244,214"], "the Angry One": ["#1E0E18", "#B8402E", "255,140,70"], "the Sleeper": ["#121636", "#5A64A8", "200,206,255"] }[faith], fever: ["#1E121C", "#C85A34", "255,150,80"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
+    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: variant === "left" ? ["#15101E", "#8A5A5C", "255,206,140"] : ["#0E0A18", "#C8502E", "255,150,70"], carry: ["#101A2C", "#6A5A7C", "255,214,150"], doors: ["#101A2C", "#8A6A5C", "255,210,130"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"], rite: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : { "the Giver": ["#12283A", "#5AA898", "180,244,214"], "the Angry One": ["#1E0E18", "#B8402E", "255,140,70"], "the Sleeper": ["#121636", "#5A64A8", "200,206,255"] }[faith], fever: ["#1E121C", "#C85A34", "255,150,80"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
     g.setTransform(q, 0, 0, q, 0, 0);
     g.globalCompositeOperation = "multiply"; g.fillStyle = kind === "raid" || kind === "quiet" || kind === "door" ? "#8A7C9C" : "#DDB294"; g.fillRect(0, 0, W, H);
@@ -1017,7 +1019,20 @@ export class Painter {
       for (const d of [-1, 1]) for (let i = 0; i < 8; i++) fig(x + d * (24 + (i % 4) * 15 + (i > 3 ? 8 : 0)), y + 2 + (i % 4) * 7 + (i > 3 ? 14 : 0), d > 0 ? 1 : 0, "spear", -d);
       for (const d of [-1, 1]) { const px = x + d * 66, pz = this.ground(px, y); dab(g, px, pz + 8, px, pz - 66, 3, "#2A1818"); poly(g, [[px, pz - 66], [px + 28, pz - 60], [px + 17, pz - 52], [px + 29, pz - 43], [px, pz - 40]], d > 0 ? "#2E4F8C" : "#B8322E"); }
     }
-    if (kind === "raid") {
+    if (kind === "carry") { // the way they tell it: the food was theirs, and they were saving it
+      for (let i = 0; i < 46; i++) disc(g, x + (hash(i, 1) - .5) * 460, z - 70 - hash(i, 2) * 150, .8 + hash(i, 3), "rgba(240,238,255,.8)");
+      for (let i = 0; i < Math.max(9, cast); i++) fig(x + 74 - i * 17, y + 14 + (i * 11 % 24), i, i % 4 === 0 ? "torch" : "sack", 1);
+    }
+    if (kind === "doors") { // every door open, and people on their way in
+      for (const [a, b] of [[-62, -4], [0, -16], [62, -4]]) { const px = x + a, pz = this.ground(px, y + b); poly(g, [[px - 24, pz], [px - 24, pz - 24], [px, pz - 44], [px + 24, pz - 24], [px + 24, pz]], "#6E4632"); poly(g, [[px - 30, pz - 22], [px, pz - 50], [px + 30, pz - 22]], "#A84438"); openDoor(g, px, pz, 1.4); }
+      around(Math.max(6, cast), 74, 22, i => i % 3 ? "" : "out");
+    }
+    if (kind === "raid" && variant === "left") { // what it was really like: one fire, and hungry people waiting at home for the sacks
+      for (let i = 0; i < Math.max(7, cast); i++) fig(x - 26 + i * 16, y + 10 + (i * 11 % 24), i, i % 4 === 1 ? "torch" : "sack", -1);
+      for (let i = 0; i < 6; i++) fig(x - 58 - (i % 3) * 17, y + 6 + i * 6, i + 2, i % 3 === 1 ? "" : "kneel", 1, i % 3 === 1 ? .8 : s);
+      lamp(g, x - 50, z - 6, 4);
+    }
+    if (kind === "raid" && variant !== "left") {
       for (let k = 0; k < 3; k++) for (let i = 0; i < 6; i++) { const px = x - 14 + i * 6, h = 34 * (1 - Math.abs(i - 2.5) / 3.4) * (1 - k * .28); poly(g, [[px - 5, z - 24], [px + 2, z - 24 - h], [px + 5, z - 24]], ["#BE371C", "#F58A2C", "#FFE08A"][k]); }
       for (let i = 0; i < Math.max(9, cast); i++) fig(x - 74 + i * 17, y + 14 + (i * 11 % 24), i, i % 3 === 0 ? "torch" : "sack", variant === "left" ? -1 : 1);
     }

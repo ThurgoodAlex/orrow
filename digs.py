@@ -9,6 +9,8 @@ theft    A store that a neighbor broke into, after they'd been turned away.
 battle   The place where two villages fought. It's under both of them.
 hunger   The graves of people who starved, often because somebody had food and wouldn't share it.
 diary    Someone who began a custom wrote down why. This is for everything else that customs come from, like rain.
+sacks    What a village carried home from a raid, if it still keeps Carrying Night (see nights.py). It's under the
+         ones who did it.
 holy     Whatever people left for you at a shrine, statue or temple, back when they believed something else.
 
 People dig it up from the Iron Age on. In Iron it's by accident, when they dig out the bottom of a wall.
@@ -22,7 +24,8 @@ Raise a mountain  It lands on top of every raid and battle between its two villa
 
 What they find is always true, and it works against whatever they think now. If they've been enemies for as long
 as anyone knows, they find out who really started it, or who lies next to whom, and the feud gets smaller.
-If they've been friends, they find out about the raid that nobody mentions. Half the people who keep a custom
+If they've been friends, they find out about the raid that nobody mentions. If they keep a night because of it, half of
+them stop, and the others know what it's for now, and try to put it right. Half the people who keep a custom
 without knowing why stop when they see where it came from. And people who were sure about you find out what you did.
 
 Anyone old enough to remember it already knew, so it doesn't change their mind. If nobody in the village has it
@@ -33,6 +36,7 @@ from dataclasses import dataclass, field
 import ages
 import customs
 import faith
+import nights
 import planet
 import war
 
@@ -42,9 +46,9 @@ DIGGERS = 6       # and it needs this many grown-ups
 
 MUD, MOUNTAIN = "mud", "mountain"  # what can be on top of it
 
-HOUSE, RAID, THEFT, BATTLE, HUNGER, DIARY, HOLY = "house", "raid", "theft", "battle", "hunger", "diary", "holy"
+HOUSE, RAID, THEFT, BATTLE, HUNGER, DIARY, HOLY, SACKS = "house", "raid", "theft", "battle", "hunger", "diary", "holy", "sacks"
 FEUDS = (RAID, THEFT, BATTLE)
-FEUDS_FIRST = 3   # they're this many times as likely to come across one of these, because two villages were there to leave things behind
+FEUDS_FIRST = 3   # they're this many times as likely to come across one of these, or whatever a night is hiding, because so many people had a part in it
 
 SHOCK = 2         # one in this many people who were sure about you changes their mind
 FRIGHT = 4        # one in this many who weren't sure decides you're cruel
@@ -57,6 +61,7 @@ ONE_GRAVE = 8     # or that both sides are buried together
 BETRAYED = 22     # and how much less, after finding out about a friend's raid
 ROBBED = 6        # or about something a friend stole
 FURIOUS = 2       # one in this many of those turns into a war, if there's no trust left
+KEEP_IT = 2       # one in this many villages keeps its night after finding out what it hides
 LAY_DOWN = 2      # one in this many wars ends when they dig up what it was about
 
 
@@ -118,6 +123,8 @@ def everything_in_the_ground(log):
             bury(event.id, DIARY, event, (event.place,)).causes.add(event.caused_by)
         elif what.startswith("died") and event.caused_by in where:
             where[event.caused_by].causes.add(event.id)
+        if details.get("night") == nights.CARRYING and details["telling"] == nights.HUSHED:
+            bury(event.id, SACKS, event, (event.place,))
         if "faith" in details:
             if event.place in using:
                 using.pop(event.place).ended = True
@@ -143,6 +150,15 @@ def forgotten(site, person, log):
     return kept
 
 
+def hidden_night(site, village, log):
+    """The night this village keeps because of what's in the ground, if nobody there knows that anymore."""
+    for night, event_id in village.nights.items():
+        now = log[event_id].details
+        if now["telling"] == nights.HALF and (site.event.details.get("shame") == now["shame"] if site.kind == SACKS else night != nights.CARRYING and now["shame"] in site.causes):
+            return night
+    return None
+
+
 def too_young(people, then, year):
     """Everyone who can't remember that year."""
     return [person for person in people if person.age - (year - then) < 8]
@@ -157,12 +173,14 @@ def is_a_secret(site, village, villages, homes, year, log):
     people = [person for person in homes[village.name] if person.status == "alive"]
     if any(forgotten(site, person, log) for person in people):
         return True
+    if hidden_night(site, village, log):
+        return True
     if site.kind in FEUDS:
-        other = neighbor(village, villages, homes, other_side(site, village.name))
+        other = nights.neighbor(village, villages, homes, other_side(site, village.name))
         if other is None:
             return False
         return site.kind != BATTLE or other.name in village.wars or village.feelings[other.name].trust < war.ALLY_TRUST
-    if site.kind == DIARY:
+    if site.kind in (DIARY, SACKS):
         return False
     beliefs = {person.belief for person in too_young(people, site.last, year)}
     if site.kind == HOUSE:
@@ -203,20 +221,14 @@ def call(site, village):
         return "the graves of a hungry year"
     if site.kind == DIARY:
         return f"the diary of {site.event.who}"
+    if site.kind == SACKS:
+        return "a pile of old sacks from another village"
     return f"old offerings to {site.faith}"
 
 
 def other_side(site, village):
     """The other village in a raid, a theft or a battle."""
     return {RAID: site.event.who, THEFT: site.event.place}.get(site.kind) or next(name for name in site.places if name != village)
-
-
-def neighbor(village, villages, homes, name):
-    """The other village, if it's still there and they know each other. Nobody can be angry with an empty one."""
-    other = next((other for other in villages if other.name == name), None)
-    if other is None or not ages.grown(homes[name]) or name not in village.feelings or village.name not in other.feelings:
-        return None
-    return other
 
 
 def buried(log, people, villages, year):
@@ -267,7 +279,8 @@ def find(here, site, how, opened_by):
     what = f"found {name} where the ground split open" if how == "shake" else f"dug up {name}"
     truth = here.add(here.year, here.village.name, here.village.name, what, site.event.id, {"unearthed": site.event.id, "site": site.kind, "how": how, "opened_by": opened_by})
     learn_why(here, site, truth)
-    if site.kind != DIARY:
+    come_out(here, site, truth)
+    if site.kind not in (DIARY, SACKS):
         {HOUSE: find_house, RAID: find_raid, THEFT: find_theft, BATTLE: find_battle, HUNGER: find_hunger, HOLY: find_holy}[site.kind](here, site, truth)
 
 
@@ -280,6 +293,25 @@ def learn_why(here, site, truth):
             else:
                 details = {key: value for key, value in start.details.items() if key != "occasion_id"}
                 customs.take(person, here.add(here.year, person.village, person.name, f"learned the real reason they {custom['custom']}", truth.id, details))
+
+
+def come_out(here, site, truth):
+    """A night that was hiding this. They stop, or they keep it and mean it this time."""
+    village = here.village
+    night = hidden_night(site, village, here.log)
+    if night is None:
+        return
+    shame, name = (here.log[village.nights[night]].details[key] for key in ("shame", "wronged"))
+    if not one_in(here.rng, KEEP_IT):
+        nights.tell(village, night, f"stopped keeping {night}", None, shame, name, truth.id, here.year, here.add)
+        return
+    known = nights.tell(village, night, f"found out what {night} was for, and kept it", nights.KNOWN, shame, name, truth.id, here.year, here.add)
+    other = nights.neighbor(village, here.villages, here.homes, name) if name else None
+    if other is not None and night == nights.CARRYING:
+        here.feel(other, village, f"was told what {village.name} had done, and got its bread back", known.id, trust=ASHAMED)
+        make_up(here, other, f"carried the bread back to {other.name}", ASHAMED, known)
+    elif other is not None:
+        here.feel(other, village, f"heard {village.name} admit that it had lost", known.id, trust=ONE_GRAVE)
 
 
 def find_house(here, site, truth):
@@ -349,7 +381,7 @@ def make_up(here, other, what, trust, truth):
 
 def find_raid(here, site, truth):
     village = here.village
-    other = neighbor(village, here.villages, here.homes, site.event.who)
+    other = nights.neighbor(village, here.villages, here.homes, site.event.who)
     if other is None:
         return
     first = first_raid(here, other)
@@ -368,7 +400,7 @@ def find_raid(here, site, truth):
 def find_theft(here, site, truth):
     """They were turned away first. That part got left out."""
     village = here.village
-    other = neighbor(village, here.villages, here.homes, site.event.place)
+    other = nights.neighbor(village, here.villages, here.homes, site.event.place)
     if other is None:
         return
     if other.name in village.wars or village.feelings[other.name].trust < war.ALLY_TRUST:
@@ -380,7 +412,7 @@ def find_theft(here, site, truth):
 def find_battle(here, site, truth):
     """The dead of both sides are in one grave, and nobody can tell which are whose."""
     village = here.village
-    other = neighbor(village, here.villages, here.homes, other_side(site, village.name))
+    other = nights.neighbor(village, here.villages, here.homes, other_side(site, village.name))
     if other is not None and (other.name in village.wars or village.feelings[other.name].trust < war.ALLY_TRUST):
         make_up(here, other, f"found its dead in one grave with the dead of {other.name}", ONE_GRAVE, truth)
 
@@ -422,5 +454,5 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
     drills = village.age == ages.STEAMPUNK
     sites = [site for site in under_village(village, villages, homes, year, log) if site.under is None or drills and site.under == MUD]
     if sites:
-        likely = [site for site in sites for i in range(FEUDS_FIRST if site.kind in FEUDS else 1)]
+        likely = [site for site in sites for i in range(FEUDS_FIRST if site.kind in FEUDS or hidden_night(site, village, log) else 1)]
         find(here, rng.choice(likely), "dug", village.last_drill if drills and village.last_drill is not None and village.last_drill > village.age_since else village.age_since)
