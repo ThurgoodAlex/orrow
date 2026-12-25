@@ -102,10 +102,26 @@ function buildScene(at, extra = {}) {
   if (now.party) gather(made, now.party);
   for (const e of now.quarrels) quarrel(made, e);
   for (const e of now.rites) kneel(made, e);
+  made.nights = opening ? [] : now.nights.map(e => { const town = TOWNS.indexOf(e.place), [x, y] = place(e.details.keeps === "Winners' Supper" ? { green: town, n: 0 } : { edge: town, n: 0 }); return { night: e.details.keeps, town, x, y }; });
+  for (const night of made.nights) keepNight(made, night);
   made.digs = opening ? [] : hist.stories.filter(s => s.kind === "dig" && s.year <= at && at - s.year < 40).map(s => { const [x, y] = digPos(s); return { x, y, kind: s.site, split: s.how === "shake", age: at - s.year, seed: s.event.id % 97, town: s.town }; });
   made.digs = made.digs.filter((d, i) => !made.digs.some((o, j) => j > i && Math.hypot(o.x - d.x, o.y - d.y) < 40)); // a new one goes over an old one
   for (const dig of made.digs) if (!dig.age) lookInto(made, dig);
   return made;
+}
+
+// Once a year, the whole village does the thing that nobody will explain.
+function keepNight(made, { night, town, x, y }) {
+  const [cx, cy] = paint.towns[town], side = Math.sign(x - cx) || 1, here = made.people.filter(p => !p.at && p.house?.town === town && p.age >= 6 && !p.sick).slice(0, 12), bank = paint.river(y);
+  if (night === "Winners' Supper" && !made.party) made.party = { x, y, wedding: false };
+  here.forEach((p, i) => {
+    let px, py;
+    if (night === "Carrying Night") { const u = i / Math.max(1, here.length - 1); px = x - side * (18 + u * (paint.wide ? 150 : 84)); py = y + 9 + Math.sin(u * 5) * 9; p.holds = i % 4 === 0 ? "torch" : "sack"; p.way = side; }
+    else if (night === "Open Door Night") { if (p.spot > 1) return; px = p.house.x + (p.spot ? 15 : -15); py = p.house.y + 7; }
+    else { const a = i / here.length * 6.283; px = x + Math.cos(a) * 42; py = y + 6 + Math.sin(a) * 19; }
+    if (Math.abs(px - paint.river(py)) < 22 || (px > bank) !== (x > bank) || px < 8 || px > paint.W - 8) { p.holds = undefined; return; }
+    p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0 };
+  });
 }
 
 // Where they dug. A shrine or a temple is still standing, so that one is in front of it.
@@ -369,27 +385,44 @@ function lookBack(story, viewer = null) {
   stop(false); choosing = null; closeBook();
   const [x, y] = place(story.origin || story.at), state = scene.state;
   const seen = viewer ? hist.told(story, viewer, year, state) : { kind: story.kind, variant: story.variant || (story.alone ? "alone" : ""), text: hist.truthOf(story, year), holy: story.holy, faith: story.faith, ...story.paints };
-  looking = { story, viewer, seen, x, y, rubs: [], near: 0, told: false, open: 0, want: 0, picture: null };
+  looking = { story, viewer, seen, x, y, rubs: [], near: 0, told: false, open: 0, want: 0, picture: null, level: 0, rest: 0, holes: [] };
+  looking.stack = [...(viewer ? [] : hist.layers(story, year, state)), seen]; // what's under the paint, from the top down
   warn();
   fx = { fade: 1, quiet: true };
   $("line").classList.remove("truth");
   const they = viewer ? `You're looking as ${short(viewer)} now.` : `${story.custom ? `${story.title}. ` : ""}They say: “${hist.sayings(story, year, state)}”`;
   notice();
-  say(they, "Rub the painting where the circle is.");
+  say(they, looking.stack.length > 1 ? `Rub the painting where the circle is. There ${looking.stack.length > 2 ? "are two stories" : "is another story"} on top of the truth.` : "Rub the painting where the circle is.");
   lookChoices();
   const z = paint.wide ? 2.1 : 1.7;
   moveCamera(paint.frame(x, paint.ground(x, y) + 34, z), 900, () => {
     if (!looking || looking.story !== story) return;
     const shows = story.shows ?? story.year, then = buildScene(Math.max(0, shows), { spots: [], marks: [], digs: [] }); // a dig shows the year it was about
     if (story.kind === "fall") then.houses = then.houses.map(h => h.fell === story.event || (story.custom && h.fallen === 0) ? { ...h, fallen: h.n === hist.houses.get(story.origin?.house ?? story.house)?.n ? 0 : h.fallen } : h);
-    looking.picture = paint.oldPainting(then, { ...seen, x, y, cast: story.who.length + 3, storm: story.storm, ...(viewer ? {} : story.paints) }, year - shows);
+    for (const layer of looking.stack) layer.paint = () => { layer.picture = paint.oldPainting(then, { ...layer, x, y, cast: story.who.length + 3, storm: story.storm }, year - shows); };
+    nextLayer();
     looking.picture.work(calm ? 1e5 : 30);
   });
 }
 
+// The painting you're rubbing toward now.
+function nextLayer() { const layer = looking.stack[looking.level]; if (!layer.picture) layer.paint(); looking.picture = layer.picture; }
+// How much rubbing it takes to get through what's on top. Bigger lies are painted on thicker.
+const thickness = () => looking.level ? looking.stack[looking.level - 1].thick * 2.5 : 11;
+// You're through one of the lies, and there's something else under it.
+function peel() {
+  const { stack, level } = looking, { who, text, thick } = stack[level];
+  looking.holes.push({ picture: stack[level].picture, r: 40, to: Math.min(230, paint.W * .44) * (level ? .72 : 1) });
+  looking.level++; looking.near = 0; looking.rubs = []; looking.rest = clock + 1.2; // time to read it
+  nextLayer();
+  say(`${who}: “${text}”`, thick > 20 ? "This lie is painted on thick. Keep rubbing, because there's more under it." : "There's more under it. Keep rubbing.");
+  lookChoices();
+}
+
 function lookChoices() {
-  const { story, viewer, want } = looking;
+  const { story, viewer, want } = looking, more = looking.level < looking.stack.length - 1;
   choices(
+    more ? button("Uncover the next layer", () => { if (looking.picture) peel(); }) :
     button(want ? "Cover it up" : "Uncover it all", () => { looking.want = want ? 0 : 1; if (!want) reveal(); else lookChoices(); }),
     looking.told && !viewer && story.event && button("Trace it back", () => traceBack(story)),
     viewer ? button("See what really happened", () => lookBack(story)) : button("See it as someone else", () => chooseEyes(story)),
@@ -397,7 +430,7 @@ function lookChoices() {
 }
 
 function reveal() {
-  if (!looking.told) { looking.told = true; const { viewer, seen } = looking; say(viewer ? `${short(viewer)}: “${seen.text}”` : seen.text, viewer ? (seen.kind === "none" ? "There's nothing here for them to find." : "This is only what they were told.") : inTheGround(looking.story) || "The present paints itself back when you stop."); }
+  if (!looking.told) { looking.told = true; if (looking.level) looking.holes.push({ picture: looking.picture, r: 40, to: looking.holes.at(-1).to * .74 }); const { viewer, seen } = looking; say(viewer ? `${short(viewer)}: “${seen.text}”` : seen.text, viewer ? (seen.kind === "none" ? "There's nothing here for them to find." : "This is only what they were told.") : inTheGround(looking.story) || "The present paints itself back when you stop."); }
   lookChoices();
 }
 
@@ -405,7 +438,7 @@ function reveal() {
 function inTheGround(story) {
   const secret = hist.secretOf(story, scene.state);
   if (!secret) return "";
-  const wrong = story.custom ? "They have it wrong" : "They don't know the whole story";
+  const wrong = story.custom || story.night ? "They have it wrong" : "They don't know the whole story";
   if (secret.under === "mountain") return `${wrong}, and it's under your mountain. Nobody will ever dig it up.`;
   if (secret.under === "mud") return `${wrong}, and it's deep under the mud. Only drills can reach it.`;
   return `${wrong}, and it's still in the ground. ${secret.next ? "If you shake here, they'll find it." : "One day they might dig it up."}${here || !["raid", "battle"].includes(secret.kind) ? " If you melt the river, the mud will hide it." : " A flood or a mountain could hide it."}`;
@@ -436,8 +469,9 @@ function leaveLook() {
 function rub(x, y, n) {
   for (let i = 0; i < n; i++) looking.rubs.push({ x: x + (Math.random() - .5) * 26, y: y + (Math.random() - .5) * 22, r: 27 + Math.random() * 17, a: Math.random() * 3, t: clock + Math.random() * 1.4 });
   if (looking.rubs.length > 800) looking.rubs.splice(0, looking.rubs.length - 800);
+  if (clock < looking.rest) return;
   const [fx0, fy0] = paint.screen(looking.x, paint.ground(looking.x, looking.y));
-  if (Math.hypot(x - fx0, (y - fy0) * 1.2) < 130 && ++looking.near > 11 && !looking.told) reveal();
+  if (Math.hypot(x - fx0, (y - fy0) * 1.2) < 130 && ++looking.near > thickness() && !looking.told) { if (looking.level < looking.stack.length - 1) peel(); else reveal(); }
 }
 
 // --- the book: diaries, stories, the trace and the menu ---
@@ -847,10 +881,11 @@ function tick(dt) {
   paint.live(scene, calm ? 1 : clock, fx);
   if (looking?.picture) {
     const l = looking, [sx, sy] = paint.screen(l.x, paint.ground(l.x, l.y));
-    l.picture.work();
+    if (l.picture.work()) { const next = l.stack[l.level + 1]; if (next && !next.picture) next.paint(); else next?.picture.work(); } // get the next one ready
     l.open += (l.want - l.open) * Math.min(1, dt * 1.7 + (calm ? 1 : 0)); if (!l.want && l.open < .01) l.open = 0;
     l.rubs = l.rubs.filter(r => clock - r.t < RUB_LIFE);
     if (!l.told) { const g = paint.g; g.setTransform(paint.Q, 0, 0, paint.Q, 0, 0); g.strokeStyle = `rgba(255,210,122,${.65 + .3 * Math.sin(clock * 4)})`; g.lineWidth = 3; g.setLineDash([9, 9]); g.beginPath(); g.ellipse(sx, sy, 104, 66, 0, 0, 7); g.stroke(); g.setLineDash([]); }
+    for (const hole of l.holes) { hole.r += (hole.to - hole.r) * Math.min(1, dt * 3 + (calm ? 1 : 0)); paint.uncover(hole.picture.image, [], clock, { x: sx, y: sy, r: hole.r }, RUB_LIFE); }
     if (l.rubs.length || l.open) paint.uncover(l.picture.image, l.rubs, clock, l.open ? { x: sx, y: sy, r: l.open * paint.W * 1.15 } : null, RUB_LIFE);
   }
   canvas.classList.toggle("rubbing", !!looking);

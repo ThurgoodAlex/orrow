@@ -530,7 +530,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py", "ages.py", "faith.py", "digs.py", "famine.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "war.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);

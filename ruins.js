@@ -1,6 +1,6 @@
 // What comes out of the ground: the pits people dig, and the cracks you open, with whatever was down there.
 // digs.py decides who finds what. It's all made of the same short strokes as the rest of the world.
-import { hash, dab, disc, oval, lamp } from "./paint.js";
+import { hash, dab, disc, oval, poly, lamp } from "./paint.js";
 import { weeds } from "./works.js";
 
 const EARTH = ["#6A4A3E", "#83604A", "#56392F", "#9A7654"], BONE = ["#EDE2CC", "#D6C6AA", "#FFF7E4"];
@@ -38,8 +38,23 @@ const FOUND = {
   battle(g, x, z, s, line, seed) { for (let i = 0; i < 9; i++) bone(line, (hash(i, seed + 7) - .5) * 27, (hash(i, seed + 8) - .6) * 8, hash(i, seed + 9) * 3.1, i); skull(g, x, z, s, -8, 1); skull(g, x, z, s, 7, -1); line(-3, -5, 14, 4, 1.5, "#5A3A32"); line(14, 4, 17, 5.6, 2.6, "#B9C0D0"); line(-16, -1, -9, -4, 2, "#C46A4A"); line(1, 3, 7, 2, 2, "#4A6A9A"); },
   hunger(g, x, z, s, line, seed) { for (let i = 0; i < 6; i++) bone(line, -9 + (hash(i, seed + 7) - .5) * 18, (hash(i, seed + 8) - .6) * 7, hash(i, seed + 9) * 3.1, i); skull(g, x, z, s, -9, 1); oval(g, x + 9 * s, z + 1 * s, 5.4 * s, 3.4 * s, "#8A5A44"); oval(g, x + 9 * s, z - .2 * s, 4.6 * s, 1.7 * s, "#2A1820"); },
   diary(g, x, z, s, line) { oval(g, x, z, 12 * s, 5 * s, "rgba(255,226,150,.25)"); line(-7, -2, -1, 0, 6, "#7E3548"); line(1, 0, 7, -2, 6, "#7E3548"); line(-6, -1, -1.4, .8, 4.4, "#F6E8C8"); line(1.4, .8, 6, -1, 4.4, "#FFF6E0"); for (const i of [0, 1]) { line(-5, -1.4 + i * 1.8, -2, -.2 + i * 1.8, .6, "#6A4A5A"); line(2.4, -.2 + i * 1.8, 5.4, -1.4 + i * 1.8, .6, "#6A4A5A"); } },
+  sacks(g, x, z, s, line) { for (const [a, b] of [[-11, 0], [-3, -2], [6, 0], [13, -2], [-6, 4], [3, 4]]) { oval(g, x + a * s, z - b * s, 5.4 * s, 3.4 * s, "#A88452"); line(a - 3, b + 1.4, a + 2, b + 1.6, 1.3, "#E0C088"); line(a - 1.4, b - .8, a + 1.4, b - .8, 1.8, "#B4485A"); } },
   holy(g, x, z, s, line) { oval(g, x, z, 14 * s, 6 * s, "rgba(150,240,208,.22)"); for (const [a, b] of [[-11, 0], [-4, -3], [4, 1], [11, -2]]) { line(a - 2.6, b, a + 2.6, b, 3.4, "#9A5A3C"); line(a - 2, b + 1.2, a + 1.6, b + 1.2, 1, "#E8B480"); } line(-7, 3.4, -5, 3.4, 1.6, "#F0C468"); line(7, 3.4, 9, 3.2, 1.6, "#F0C468"); },
 };
+
+export function sack(g, x, y, k, way) {
+  oval(g, x - way * 4.6 * k, y - 2 * k, 4.4 * k, 5 * k, "#9A7448"); oval(g, x - way * 5.4 * k, y - 3.6 * k, 2 * k, 2 * k, "#E0B478"); dab(g, x - way * 3.4 * k, y - 7 * k, x + way * 2.4 * k, y - 2 * k, 1.3 * k, "#6E4632");
+}
+// Every door in the village, wide open, with the light coming out.
+export function openDoor(g, x, z, s) {
+  poly(g, [[x - 4 * s, z - 4 * s], [x + 4 * s, z - 4 * s], [x + 15 * s, z + 13 * s], [x - 15 * s, z + 13 * s]], "rgba(255,214,130,.4)");
+  dab(g, x, z - 5 * s, x, z - 13 * s, 7 * s, "#FFE6A0"); dab(g, x + 6 * s, z - 3 * s, x + 6 * s, z - 14 * s, 3 * s, "#5A3428"); lamp(g, x - 7 * s, z - 12 * s, 2.4 * s, .9);
+}
+// Bread, left where the neighbors will find it.
+export function bread(g, x, z, s) {
+  for (let i = 0; i < 5; i++) { const a = x + (i % 3 - 1) * 9 * s + (i > 2 ? 4 : 0) * s, b = z - Math.floor(i / 3) * 5 * s; oval(g, a, b, 5.4 * s, 3.4 * s, "#C8843E"); dab(g, a - 2.6 * s, b - 1.4 * s, a + 2.2 * s, b - 1.6 * s, 1.6 * s, "#F6D08A"); }
+  lamp(g, x - 17 * s, z - 6 * s, 2 * s, .9);
+}
 
 export function shovel(g, x, y, k, way) {
   dab(g, x + way * 3 * k, y - 5 * k, x + way * 7 * k, y + 7 * k, 1.5 * k, "#8A5A3C"); dab(g, x + way * 7 * k, y + 6 * k, x + way * 7.8 * k, y + 9 * k, 3.6 * k, "#AEB6C8");

@@ -81,6 +81,14 @@ People forget what happened, or tell it wrong, but the ground keeps it. From the
 
 ![A village around a pit in year 41, looking at the ashes of a raid that their neighbors never told them about](docs/digs.jpg)
 
+## Nights that hide something
+
+Some things are too shameful to talk about. After a raid, a village may start to carry bread to its edge once a year and leave it there. After somebody starves outside a shut door, every door stays open for a night. After a lost battle, they may celebrate as if they'd won. The children only get told half of it, and once everyone who was there is gone, nobody knows the real reason. If they ever dig it up, some villages stop, and others keep the night and try to put things right. `nights.py` has the rules.
+
+When you rub the painting to look back, there can be more than one story under it: first one side's version, then the other's, and then what really happened. The bigger the lie, the longer you have to rub.
+
+![Three layers of old paint: what the raiders say, what their neighbors say, and what really happened](docs/layers.jpg)
+
 ## Check that nothing broke
 
 `python check.py` plays 1,000 worlds with different acts, which takes a few minutes. `python check.py 50` is quicker. It reports any that breaks a rule, can't be rebuilt from its log, or changes when it's run again.

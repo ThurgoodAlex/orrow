@@ -5,6 +5,7 @@ import ages
 import beliefs
 import customs
 import digs
+import nights
 import faith
 import famine
 import journeys
@@ -127,6 +128,7 @@ class Village:
     missed: int = 0
     rules: list = field(default_factory=list)  # everything they do while they ask, because of the times it didn't work
     lapsed: int | None = None  # the event where their last faith ended
+    nights: dict = field(default_factory=dict)  # each night they keep because of something shameful, and the last event that changed it
 
 @dataclass
 class Event:
@@ -253,6 +255,7 @@ def rebuild_villages(log, until=None):
             village.supply = None
             village.ideas = {}
             faith.forget(village)
+            nights.forget(village)
         if "foe" in event.details:
             village.foes[event.details["foe"]] = event.id
         if "no_foe" in event.details:
@@ -302,6 +305,7 @@ def rebuild_villages(log, until=None):
             if "takes" in event.details:
                 village.last_drill = event.id
         faith.remember(village, event)
+        nights.remember(village, event)
         village.woods = event.details.get("woods", village.woods)
         village.need += event.details.get("need", 0)
         if "begging" in event.details:
@@ -586,6 +590,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     road_rng = Random(seed + 4000000)
     faith_rng = Random(seed + 5000000)
     digs_rng = Random(seed + 6000000)
+    nights_rng = Random(seed + 7000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -670,6 +675,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         village.supply = None
         village.ideas = {}
         faith.forget(village)
+        nights.forget(village)
         return record(log, year, village.name, village.name, f"was settled again by people from {origin}", caused_by)
 
     # everything that trade.py and marches.py need to know about one village this year
@@ -1105,6 +1111,10 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         # what they've built for you, what they ask you for, and whether they think you answered
         for village in villages:
             faith.live_through(village, villages, homes, act_event if acting and act != "nothing" else None, year, faith_rng, log, add, change)
+
+        # the nights they keep because of something they won't talk about
+        for village in villages:
+            nights.live_through(village, villages, homes, year, nights_rng, log, add, change)
 
         # what's buried under them, who finds it, and what the truth does to them
         felt = act_event if acting and act != "nothing" else None
