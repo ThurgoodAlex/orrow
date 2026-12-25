@@ -7,6 +7,7 @@
 import { LANDS, clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp } from "./paint.js";
 import { RED_SHIP, boat, flies, pack, party, traveler } from "./travelers.js";
 import { airship, engine, observatory, running } from "./works.js";
+import { holyPlace } from "./temples.js";
 
 const RAD = Math.PI / 180;
 const REGION = 4.2; // how much closer the middle painting is than the whole planet
@@ -208,6 +209,7 @@ export class Globe {
       for (const town of live) {
         const tx = x + ([-10, 11, -3][town.i] * (live.length > 1 ? 1 : 0)) * S * open, ty = y + ([2, 0, -12][town.i] * (live.length > 1 ? 1 : 0)) * S;
         if (town.alive) lamp(g, tx, ty, (1.7 + Math.sqrt(town.alive) * .42) * S * (still ? 1 : 1 + .06 * Math.sin(t * 2.4 + n * 2 + town.i)), 1);
+        if (town.alive && town.faith) holyPlace(g, tx + (town.i === 1 ? 1 : -1) * (["Renaissance", "Steampunk"].includes(town.age) ? 40 : 21) * S * open, ty + 7 * S, { shrine: .62, statue: .5, temple: .38 }[town.holy] * S, { holy: town.holy, faith: town.faith }, n);
         if (town.alive && town.age === "Renaissance") observatory(g, tx + (town.i === 1 ? 17 : -17) * S * open, ty + 7 * S, .42 * S, true);
         if (town.alive && town.age === "Steampunk") {
           const ex = tx + (town.i === 1 ? 21 : -21) * S * open, side = town.i === 1 ? 1 : -1, a = t * .16 + n;
@@ -220,7 +222,7 @@ export class Globe {
         const nx = x + 14 * S * open, ny = y - 20 * S, beat = still ? .5 : .5 + .5 * Math.sin(t * 3.2);
         disc(g, nx, ny, (8 + 4 * beat) * S, "rgba(255,210,122,.3)"); disc(g, nx, ny, 4.6 * S, "#FFD27A"); disc(g, nx - S, ny - S, 1.6 * S, "#FFF6DC");
       }
-      const people = live.reduce((sum, town) => sum + town.alive, 0), name = v.name, note = people ? `${people} people${live.some(town => town.begging) ? ", hungry" : ""}` : "empty";
+      const people = live.reduce((sum, town) => sum + town.alive, 0), name = v.name, wants = live.find(town => town.alive && town.asks)?.faith, note = people ? `${people} people${live.some(town => town.begging) ? ", hungry" : ""}${wants ? `, ${{ "the Giver": "asking for rain", "the Angry One": "leaving you bread", "the Sleeper": "ringing for you" }[wants]}` : ""}` : "empty";
       labels.push(() => {
         g.textAlign = "center"; g.lineJoin = "round"; g.strokeStyle = "rgba(24,14,40,.82)"; g.fillStyle = "#FBF0DD";
         g.font = `700 ${17 * S}px Alegreya, Georgia, serif`; g.lineWidth = 4 * S; g.strokeText(name, x, y + 43 * S); g.fillText(name, x, y + 43 * S);

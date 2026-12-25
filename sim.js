@@ -1,10 +1,11 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log, one valley
 // at a time, and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "famine.py", "powers.py", "war.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "famine.py", "powers.py", "war.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
 const GLUE = `
 import json
 from dataclasses import asdict
+import faith
 import famine
 import journeys
 import letters
@@ -58,7 +59,7 @@ def on_the_way():
             found.append({"kind": "messenger", "event": event.id, "from": army.origin, "to": army.to, "sent": event.year, "arrives": event.year + runs, "begins": 0, "ends": runs / valleys, "until": None, "count": 1, "goods": None, "suitor": None, "home": False})
     return found
 
-NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat")
+NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted")
 
 def whole_planet():
     """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""
@@ -134,6 +135,7 @@ export async function loadSim() {
   return {
     costs: constant("powers.COST"), // what each act takes out of you
     extra: constant("powers.EXTRA"), // and how much more for each act before it in the same turn
+    patience: constant("faith.PATIENCE"), // how many times in a row they'll ask without an answer
     DEATHS: constant("villager.DEATHS"),
     ACTS: constant("villager.ACTS"),
     map: JSON.parse(python.runPython("the_map()")),

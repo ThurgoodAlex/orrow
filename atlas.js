@@ -6,7 +6,7 @@ import { flies, visitors } from "./travelers.js";
 const NAMES = new Intl.ListFormat("en");
 const DID = { "shook the ground": v => `You shook ${v}.`, "sent rain": v => `You sent rain to ${v}.`, "lifted the stone": () => "You lifted the stone by Low Tansy.", "sent a storm": (v, on) => `You sent a storm to ${on[0]}.`, "melted the river": v => `You melted the river in ${v}.`, "raised a mountain": (v, on) => `You raised a mountain between ${on[0]} and ${on[1]}.`, "stayed silent": () => "You said nothing, and it was quiet everywhere." };
 
-const toYou = text => text.replace("study the planet", "study you").replace("the planet's heat", "your heat").replace("when the ground shook", "when you shook");
+const toYou = text => text.replace("study the planet", "study you").replace("the planet's heat", "your heat").replace("cool the planet", "cool you").replace("when the ground shook", "when you shook");
 const cap = text => text[0].toUpperCase() + text.slice(1);
 
 export class Atlas {
@@ -27,7 +27,8 @@ export class Atlas {
   // What age a village is in, and what you can see of that from far away.
   built(town, year) {
     const last = this.news.findLast(e => e.place === town && e.year <= year && e.details.before), measured = this.news.findLast(e => e.place === town && e.year <= year && e.details.wrong !== undefined);
-    return { age: last?.details.age ?? "Stone", heat: this.latest(town, year, "heat") ?? 0, wrong: last && measured && measured.id > last.id ? measured.details.wrong : null };
+    return { age: last?.details.age ?? "Stone", heat: this.latest(town, year, "heat") ?? 0, wrong: last && measured && measured.id > last.id ? measured.details.wrong : null,
+      holy: this.latest(town, year, "holy") ?? null, faith: this.latest(town, year, "faith") ?? null, asks: (this.years.get(year) || []).some(e => e.place === town && e.details.asks) };
   }
 
   // Everything globe.js needs to draw one year.
@@ -105,8 +106,11 @@ export class Atlas {
     const over = has(/^laid down its weapons/)[0]; if (over) lines.push(`${over.who} ${over.what}.`);
     const lost = this.letters.find(l => l.lost === year); if (lost) lines.push(`A letter from ${lost.from} to ${lost.to} got lost in the hills. Neither of them will ever know.`);
     for (const e of has(/^measured the planet, and got it right/)) lines.push(`${e.who} measured how far around you are, and got it right.`);
-    for (const e of has(/^(learned to make|began to study|drilled into|burst its boilers|lost its engines|lost its sulfur)/)) lines.push(`${e.who} ${toYou(e.what)}.`);
+    for (const e of all) if (e.details.lasted >= 40 && /^gave up on/.test(e.what)) lines.push(`After ${e.details.lasted} years, ${e.who} ${e.what}.`);
+    for (const e of all) if (e.details.faith) lines.push(`${e.who} ${e.what}. ${e.details.was ? "It's still you" : "They mean you"}.`);
+    for (const e of has(/^(learned to make|began to study|drilled into|burst its boilers|lost its engines|shut down its engines|lost its sulfur)/)) lines.push(`${e.who} ${toYou(e.what)}.`);
     for (const e of has(/^measured the planet, and was/)) lines.push(`${e.who} tried to measure how far around you are. They were off by ${e.details.wrong} valley${e.details.wrong > 1 ? "s" : ""}.`);
+    for (const e of has(/^argued about whether/)) lines.push(`They're arguing about your fever in ${e.who}.`);
     for (const e of has(/^sent traders to/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^had traders come from/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^sent someone to see/)) lines.push(`Someone left ${e.who} to see what's past the hills.`);

@@ -46,7 +46,7 @@ export function retell(sender, words) {
   return toYou(words.replace(/^it /, `${sender} `).replace("begged the planet", "begged you"));
 }
 // What they learn about the planet, they learn about you.
-const toYou = text => text.replace("study the planet", "study you").replace("about the planet", "about you").replace("measured the planet", "measured you").replace("the planet's heat", "your heat").replace("what the planet is", "what you are");
+const toYou = text => text.replace("study the planet", "study you").replace("about the planet", "about you").replace("measured the planet", "measured you").replace("the planet's heat", "your heat").replace("what the planet is", "what you are").replace("the planet is only a rock", "you're only a rock").replace("cool the planet", "cool you").replace("believed it, because asking had worked", "believed it when asking worked").replace("the planet is ", "you're ").replace("the planet was ", "you were ").replace("the planet had ", "you had ").replace("the planet wants ", "you want ").replace("the planet", "you");
 const yearsAgo = n => n === 1 ? "a year ago" : `${n} years ago`;
 // A letter or a traveler getting there, in one line. e is the event in the village that got it.
 export function letterLine(e, log) {
@@ -201,17 +201,42 @@ export class History {
     // the first time each village studied you or drilled for your heat, and how it ended
     for (const e of log) {
       const town = TOWNS.indexOf(e.place), chain = this.because(e), why = chain[0] && !/^(burst|lost its)/.test(e.what) ? `, because ${this.phrase(chain[0])}` : "";
-      const add = (kind, k, weight, title, more = "", rest = {}) => found.push({ id: `works${e.id}`, kind, event: e, year: e.year, town, at: { works: [town, k] }, who: [], weight, mark: null, title, truth: `Year ${e.year}. ${cap(this.phrase(e))}${why}.${more}`, ...rest });
+      const add = (kind, k, weight, title, more = "", rest = {}) => found.push({ id: `works${e.id}`, kind, event: e, year: e.year, town, at: { works: [town, k] }, who: [], weight, mark: null, title, truth: `Year ${e.year}. ${cap(this.phrase(e))}${why.replace(`because ${e.place} `, "because it ")}.${more}`, ...rest });
       if (e.what === "began to study the planet") add("study", 0, 12, `Where ${e.place} began to study you`);
       if (/^stopped asking what the planet is/.test(e.what)) add("study", 0, 9, "Where they stopped asking", " They thought they already knew.", { variant: "cold" });
       if (e.what === "drilled into the planet's heat") add("engine", 1, 13, `The first engine in ${e.place}`, " You could feel it all the way down.");
       if (/^burst its boilers/.test(e.what)) add("engine", 1, 14, "Where the boilers burst", " They'd drilled until the ground was too hot to hold.", { variant: "cold" });
       if (/^lost its engines/.test(e.what)) add("engine", 1, 13, "Where the engines broke", " You were the one shaking.", { variant: "cold" });
+      if (/^shut down its engines/.test(e.what)) add("fever", 1, 13, `Where ${e.place} shut down its engines`, " It was for you.", { variant: "cold" });
       if (e.details.shut) add("mine", 2, 11, "Where the sulfur mine fell in", " They couldn't make gunpowder without it.", { sulfur: true });
+    }
+    // where they come to talk to you, and what it's like there after they stop
+    for (const e of log) if (e.details.faith !== undefined) {
+      const town = TOWNS.indexOf(e.place), d = e.details, chain = this.because(e), why = chain[0] ? `, because ${this.phrase(chain[0])}` : "", began = d.faith ? e : this.faithBefore(e);
+      if (!began) continue;
+      found.push({ id: `faith${e.id}`, kind: "rite", event: e, began, year: e.year, town, at: { works: [town, 6] }, who: [], faith: d.faith || d.was, holy: this.holyAt(e.place, e.id), variant: d.faith ? "" : "cold", weight: d.faith ? 14 : 12, mark: null,
+        title: d.faith ? `Where ${e.place} talks to ${d.faith}` : `Where ${e.place} used to talk to ${d.was}`, truth: `Year ${e.year}. ${cap(this.phrase(e))}${why.replace(`because ${e.place} `, "because it ")}.${d.faith ? " They meant you." : ""}` });
     }
     this.findCustoms(found);
     return found.sort((a, b) => a.year - b.year);
   }
+
+  // The event that began the faith this one ended, and what had been built for it by then.
+  faithBefore(e) { return this.here.findLast(x => x.id < e.id && x.place === e.place && x.details.faith !== undefined); }
+  holyAt(place, id) { return this.here.findLast(x => x.id <= id && x.place === place && x.details.holy)?.details.holy; }
+  // How it went, as far as anyone could know by this year: what they think worked, and what you really did.
+  tally({ began, town }, year) {
+    const over = this.here.find(x => x.id > began.id && x.place === TOWNS[town] && x.details.faith !== undefined)?.id ?? Infinity, all = this.here.filter(x => x.id > began.id && x.id < over && x.place === TOWNS[town] && x.year <= year);
+    const asked = all.filter(x => x.details.asks).length, worked = all.filter(x => x.details.answered), n = worked.length, faith = began.details.faith;
+    const yours = worked.filter(x => { const act = this.log[x.caused_by]; return act?.who === "the planet" && act.what !== "stayed silent" && !x.details.luck; }).length, times = k => ["never", "once", "twice"][k] ?? `${count(k).toLowerCase()} times`;
+    if (!asked) return "";
+    const they = over <= (this.inYear(year).at(-1)?.id ?? 0) ? ["They", "thought"] : ["They've", "think"], went = (did, never) => `, and they ${they[1]} it ${n ? `${did} ${times(n)}` : never}.`; // once it's over, it's in the past
+    if (faith === "the Angry One") return ` ${they[0]} left out bread ${times(asked)}${went("worked", "never worked")} You didn't know the bread was there.`;
+    if (faith === "the Sleeper") return ` ${they[0]} ${they[0] === "They" ? "rang" : "rung"} the bell ${times(asked)}${went("woke you", "never woke you")} You were never asleep.`;
+    return ` ${they[0]} asked ${times(asked)}${went("worked", "never worked")}${!n || yours === n ? "" : yours ? ` You only did that ${times(yours)}. The rest was weather.` : " It was only ever weather."}`;
+  }
+  // What really happened, without giving away anything after this year.
+  truthOf(story, year) { return story.kind === "rite" ? story.truth + this.tally(story, year) : story.truth; }
 
   // Every war, from the year it was declared to the year the weapons went down.
   findWars() {
@@ -285,8 +310,8 @@ export class History {
   // The stories you can find in the world this year: the biggest ones, one to a place.
   storiesIn(year, state, most = 9) {
     const seen = new Set(), chosen = [];
-    const live = this.stories.filter(s => (s.since ?? s.year) <= year && (!s.custom || this.versions(s, state).length));
-    const worth = s => s.weight - (year - s.year) / 25 + (s.custom ? 0 : 5 * Math.max(0, 1 - (year - s.year) / 15)); // what just happened is worth a look
+    const live = this.stories.filter(s => (s.since ?? s.year) <= year && (!s.custom || this.versions(s, state).length) && !(s.kind === "rite" && this.stories.some(o => o.kind === "rite" && o.town === s.town && o.event.id > s.event.id && o.year <= year)));
+    const worth = s => s.weight - (s.kind === "rite" && s.variant === "" ? 0 : (year - s.year) / 25) + (s.custom ? 0 : 5 * Math.max(0, 1 - (year - s.year) / 15)); // what just happened is worth a look
     for (const s of live.sort((a, b) => worth(b) - worth(a))) {
       const place = JSON.stringify(s.at.house || s.at.door || s.at.edge !== undefined ? { ...s.at, n: 0 } : s.at) + (s.custom ? s.topic : "");
       if (seen.has(place) || chosen.length >= most || (s.kind === "raid" && chosen.filter(c => c.kind === "raid").length > 1)) continue; // a long feud shouldn't crowd out the rest
@@ -319,6 +344,14 @@ export class History {
     if (story.kind === "study") return story.variant ? "We don't need to look. We know it loves us." : { cruel: "You should know what's trying to kill you.", kind: "We wanted to know who to thank.", "a rock": "It's a rock, and a rock can be measured." }[mood] || "We've looked and looked, and we still don't know what it is.";
     if (story.kind === "engine") return story.variant ? { cruel: "The planet did that. It wanted its heat back.", kind: "We took too much. It must have hurt." }[mood] || "Somebody left a valve shut." : { cruel: "It's hurt us enough. Now it can work for us.", kind: "The planet likes to keep us warm.", "a rock": "It's only heat. Nobody was using it." }[mood] || "Nobody asks where the heat comes from.";
     if (story.sulfur) return { cruel: "It doesn't want us to have guns.", kind: "It's looking after us. Nobody needs guns." }[mood] || "The props were old.";
+    if (story.kind === "rite") {
+      const rules = state.villages.find(v => v.name === TOWNS[story.town])?.rules || [];
+      if (story.variant) return { "a rock": "It's a pile of stones. Nobody was ever listening.", cruel: "We left it bread, and it hurt us anyway.", kind: "We don't need to ask. It knows." }[mood] || "Our grandparents used to come here. It didn't do them any good.";
+      if (story.faith === "the Angry One") return rules.length ? `You leave the bread ${rules[0]}, or it doesn't count.` : "Leave it some bread, and don't look it in the eye.";
+      if (story.faith === "the Sleeper") return rules.length ? `It didn't wake up because we didn't do it ${rules.at(-1)}.` : "It isn't gone. It's asleep, and somebody has to ring the bell.";
+      return rules.length ? `You have to ask ${rules[0]}. It's always been like that.` : "You ask nicely, and it rains.";
+    }
+    if (story.kind === "fever") return { cruel: "Now it'll come for us, and we've got nothing to fight it with.", kind: "It was burning up. We had to stop.", "a rock": "We sit in the dark because some people think a rock can feel." }[mood] || "It's quiet now. Half of us are still angry about it.";
     if (story.kind === "rain") return mood === "cruel" ? "Even that rain was a trick." : "It rained because it loves us.";
     return "Nobody talks about it.";
   }
@@ -345,6 +378,14 @@ export class History {
       if (story.variant) return { text: `${start} ${belief === "cruel" ? "It waited until we needed them, and then it broke them." : belief === "kind" ? "I think we hurt it." : "There was a noise, and then it was quiet for the first time in years."}`, kind: "engine", variant: "cold" };
       return { text: `${start} ${belief === "cruel" ? "It screamed when they reached the heat. They kept going." : belief === "kind" ? "The planet let us have some of its warmth." : "They drilled down until it was hot, and then the wheels turned by themselves."}`, kind: "engine" };
     }
+    if (story.kind === "rite") {
+      const { faith, holy, variant } = story, look = { faith, holy, variant };
+      if (!here) return { text: `They've got ${holy === "statue" ? "a statue" : `a ${holy}`} over there. ${variant ? "Nobody goes to it anymore." : "They stand around it and talk to nobody."}`, kind: "none" };
+      if (variant) return { text: `${start} ${belief === "a rock" ? "We stopped, and nothing happened. That's how I knew." : belief === "kind" ? "They stopped asking. I still go there sometimes, at night." : belief === "cruel" ? "It never wanted bread. It wanted us." : "People just stopped going."}`, kind: "rite", ...look };
+      if (belief === "a rock") return { text: `${saw ? start : "It's older than I am."} They were talking to a pile of stones. I held my mother's coat until it was over.`, kind: "rite", ...look, variant: "cold" };
+      return { text: `${saw ? start : "It's older than I am."} ${{ "the Giver": belief === "kind" ? "Everyone asked together, and you could feel it listening." : "Everyone asked together. I just moved my mouth.", "the Angry One": belief === "cruel" ? "We left the bread, and it watched us walk away." : "We left the bread. I think the birds ate it.", "the Sleeper": belief === "forgetful" ? "We rang the bell until our arms hurt. It has to wake up one day." : "They rang that bell all night. I didn't get any sleep either." }[faith]}`, kind: "rite", ...look };
+    }
+    if (story.kind === "fever") return here ? { text: `${start} ${belief === "kind" ? "The ground was burning, and we carried water to it." : belief === "cruel" ? "They let it win." : belief === "a rock" ? "They put the lights out for a rock." : "Everyone was shouting, and then the wheels stopped."}`, kind: "fever", variant: "cold" } : { text: "They used to have machines over there. They turned them off themselves.", kind: "none" };
     if (story.sulfur) return here ? { text: `${start} ${belief === "cruel" ? "It knew what we were digging for." : belief === "kind" ? "It didn't want us to have guns. Maybe it was right." : "The pit shut like a mouth. It still smells of eggs."}`, kind: "mine" } : { text: "Something over there used to smell terrible.", kind: "none" };
     if (story.kind === "mine") return here ? { text: `${start} ${belief === "cruel" ? "It closed its hand on them." : belief === "kind" ? "The props were old. It tried to warn us." : "The roof came in. They still hadn't had lunch."}`, kind: "mine" } : { text: "They dig over there. I heard it went wrong once.", kind: "none" };
     if (story.kind === "battle") {
@@ -460,6 +501,7 @@ export class History {
         else if (/^drilled into/.test(e.what)) add(e, kid ? "The wheels turn all by themselves!" : "They hit the heat today. The ground roared, and everyone cheered.", "The lamps don't need oil anymore. I can't sleep for the noise.");
         else if (/^burst its boilers/.test(e.what)) add(e, "The boilers went. There was so much steam that I couldn't see my own hands.");
         else if (/^lost its engines/.test(e.what)) add(e, "The ground shook, and every wheel stopped. I'd forgotten what quiet was like.");
+        else if (/^shut down its engines/.test(e.what)) add(e, kid ? "The wheels stopped. We did it for the ground, because it was hot." : "We shut the engines down ourselves. I cried, and I'd voted for it.", "No engines tonight. I found the old lamp, and it still works.");
         else if (/^stopped asking/.test(e.what)) add(e, "Nobody goes up the tower now. They say we know enough.");
         else if (/^ran out of/.test(e.what)) add(e, "There's no more bronze coming. I'm being careful with my knife.");
       }
@@ -468,6 +510,13 @@ export class History {
       if (near && !kid && d.shut) add(e, "The sulfur pit fell in when the ground shook. The guns are only sticks now.");
       if (near && !kid && d.heat >= 8 && d.takes) add(e, "The ground's too hot for bare feet. They're still drilling.");
       if (near && !kid && /^felt the (ground cool in the rain|river cool)/.test(e.what)) add(e, "The ground hissed when the water came down. It's cooler now.");
+      if (near && !(away)) this.faithDiary(e, d, kid, add);
+      if (mine && /^believed it, because/.test(e.what)) add(e, "It worked. I didn't think it would.");
+      if (mine && /^wasn't so sure anymore/.test(e.what)) add(e, "We asked, and nothing came. I didn't say anything at supper.");
+      if (mine && /^decided that nobody had ever/.test(e.what)) add(e, "I don't think anyone was ever listening. It's only ground.");
+      if (mine && /^heard a scholar say/.test(e.what)) add(e, "The scholar showed me the numbers. It's a rock. I felt sick all day.");
+      if (mine && /^couldn't explain what/.test(e.what)) add(e, "I checked the scholar's numbers twice. It shouldn't work that often.");
+      if (mine && /^believed what the priests/.test(e.what)) add(e, "I went to laugh at the priests. I stayed until dark.");
       if (mine && e.what === "lost food in the siege") add(e, "They're camped all around us. We're counting beans.", "Nobody can get to the fields. I can see their fires.");
       if (/^was turned back at the walls/.test(e.what) && ours_(e, then) && age >= 16) add(e, "We went over there, and they shut the gates on us. We walked home.");
       const foe = foeIn(e), ours = e.who === TOWNS[then.town], sides = foe && /^fought /.test(e.what) ? this.sidesOf(e) : [[e.who], [foe]], stood = sides.findIndex(s => s.includes(TOWNS[then.town]));
@@ -509,12 +558,62 @@ export class History {
     return { name: short(name), where: `${TOWNS[place.town]}, house ${place.house}`, age: now.age, alive, end, came: me.settled ? me.from > 0 ? `Came from ${me.away || "somewhere else"} in year ${me.from}` : "One of the first" : `Born in year ${me.born}`, loves, fears, thinks, entries: kept.length ? kept : [{ year, text: year - me.born < 5 ? "(Too young to write. There's a drawing of a duck.)" : quiet }] };
   }
 
+  // What someone writes about their village's shrine or temple, and everything that goes on there.
+  faithDiary(e, d, kid, add) {
+    if (d.asks) {
+      const rule = e.what.match(/(?:rain|still|Sleeper) (.+)$/)?.[1].replace(/^(.*) (with wet hair|in silence|before dawn|holding hands|walking backward|barefoot)$/, "$1, $2");
+      if (/^asked/.test(e.what)) add(e, ...(rule ? [`We asked for rain today, ${rule}. I felt silly, and then I didn't.`, `We all went to ask for rain, ${rule}. I don't know who decided that part.`] : [kid ? "We all asked for rain. I asked for a dog too." : "We all went and asked for rain. It felt nice, all of us saying the same thing.", "Asked for rain with everybody. Then we looked up for a while."]));
+      if (/^left out/.test(e.what)) add(e, kid ? "We left bread for the Angry One. I had to go first." : "We left out bread again. It was a whole loaf, and we could have eaten it.", "Put the bread down and walked away. You're not supposed to look back, and I did.");
+      if (/^rang/.test(e.what)) add(e, kid ? "I got to pull the bell! Nothing woke up." : "We rang the bell all day. My ears are still going.");
+    }
+    if (d.answered === true && !kid) add(e, /^got what/.test(e.what) ? "It came, just like we asked!" : d.luck ? "The barns are full. Everyone went to say thank you." : /Angry/.test(e.what) ? "Ten years, and nothing's fallen down. It must be the bread." : "The bell worked. Something's awake down there.");
+    if (d.answered === false && !kid) add(e, /^was hurt/.test(e.what) ? "We gave it everything we had, and it hurt us anyway." : /^rang/.test(e.what) ? "Ten years of that bell. Nothing." : "Ten years, and no rain. Somebody said we'd asked wrong.");
+    if (d.rule && !kid) add(e, `They say it only works if you do it ${d.rule}. So now we do it ${d.rule}.`);
+    if (d.faith === null && !kid) {
+      if (/^gave up/.test(e.what)) add(e, "Nobody's going there anymore. I went once to see. There was grass in the bowl.");
+      if (/^pulled down/.test(e.what)) add(e, "They pulled it down for the bricks. My grandmother carried some of those stones.");
+      if (/^(decided there|forgot to)/.test(e.what)) add(e, "I walked past the old place today. Nobody had swept it.");
+    }
+    if (d.holy && d.faith !== null) add(e, d.holy === "temple" ? "The temple's finished. You can see the roof from the river." : d.holy === "statue" ? kid ? "They made a big metal person. I don't like its face." : "They put the statue up today. Everyone says it looks just like it. How would they know?" : "We piled up some stones and put a bowl on top. It's a start.");
+    if (d.priests && !kid) add(e, `Priests came over from ${d.priests}. They talked, and we fed them.`);
+    if (d.counted !== undefined && !kid) add(e, `Someone counted every time we ever asked. It's worked ${d.counted} out of ${d.out_of}. Now nobody's talking to each other.`);
+    if (d.quenchers !== undefined && !kid) add(e, "Half the village had buckets, and the other half had torches. I went home.", "My brother says keep drilling. We're not speaking.");
+    if (/^had a well filled in/.test(e.what) && !kid) add(e, "Somebody filled in a well last night. I know who. I'm not telling.");
+  }
+
   // --- one line for the year, in the planet's voice ---
   caption(year) {
+    const line = this.withAges(year), faith = this.empties.some(s => s.year === year) ? null : this.faithCaption(year);
+    if (!faith) return line;
+    if (line === this.everyday(year).text) return faith.text;
+    return faith.big || line.length + faith.text.length < 230 ? `${line} ${faith.text}` : line;
+  }
+  withAges(year) {
     const line = this.captionWithout(year), change = this.ageCaption(year), all = this.inYear(year);
     if (!change || this.empties.some(s => s.year === year)) return line;
     // on an ordinary year it's the news. Next to one of your acts or a war, it comes after
     return all.some(e => e.who === "the planet") || this.warCaption(year) ? `${line} ${change}` : change;
+  }
+  // The biggest thing that happened this year between a village and whatever it thinks you are. Null if nothing did.
+  faithCaption(year) {
+    const all = this.inYear(year).filter(e => TOWNS.includes(e.place)), lines = [];
+    const say = (weight, text) => lines.push({ weight, text, big: weight >= 7 });
+    for (const e of all) {
+      const d = e.details, town = e.place, rule = all.find(x => x.place === town && x.details.rule)?.details.rule, next = rule ? ` Next time they'll ${/^waited/.test(e.what) ? "ask" : /^was hurt/.test(e.what) ? "leave it" : "ring it"} ${rule}.` : "";
+      if (d.faith && d.was) say(7, `They've changed their minds about you in ${town}. ${cap(d.was)} was ${d.faith} all along.`);
+      else if (d.faith) say(8, `${town} ${e.what}. ${{ "the Giver": "They think you're kind", "the Angry One": "They think you're cruel", "the Sleeper": "They think you've gone to sleep" }[d.faith]}.${this.here.some(x => x.id < e.id && x.details.faith === d.faith) ? "" : " They mean you."}`);
+      else if (d.holy) say(5, `${town} ${e.what}.${d.holy === "temple" ? " It's the biggest thing they've ever made." : " You don't think it looks like you."}`);
+      if (/^gave up on/.test(e.what)) say(9, `${d.lasted < 2 ? "" : `After ${d.lasted} years, `}${town} gave up on ${d.was}. ${d.was === "the Angry One" ? all.some(x => x.caused_by === e.id && /^opened a silver/.test(x.what)) ? "The bread didn't help, so they're digging for your heart." : "The bread didn't help." : d.was === "the Sleeper" ? "They don't think you'll ever wake up." : d.worked_times ? "You'd stopped answering." : "You never answered."}`);
+      if (/^decided there was no/.test(e.what)) say(8, `Hardly anyone in ${town} thinks you can hear them now. That's the end of ${d.was}.`);
+      if (/^forgot to ask/.test(e.what)) say(7, `Nobody in ${town} remembered to ${{ "the Giver": "ask the Giver for rain", "the Angry One": "leave out the bread", "the Sleeper": "ring the bell" }[d.was]} this year. That was the end of it.`);
+      if (/^pulled down/.test(e.what)) say(9, `${town} pulled down its ${this.holyAt(town, e.id - 1)} for the bricks. They want the drilling to go on.`);
+      if (/^had a well filled in/.test(e.what)) say(8, `They argued about your fever in ${town}, and at night somebody filled in a well. It's a little cooler.`);
+      else if (d.quenchers !== undefined && !all.some(x => x.caused_by === e.id)) say(6, `They're arguing about your fever in ${town}. ${count(d.quenchers)} of them want${d.quenchers === 1 ? "s" : ""} to stop drilling, and ${count(d.stokers).toLowerCase()} ${d.stokers === 1 ? "doesn't" : "don't"}.`);
+      if (d.counted !== undefined) say(6, `A scholar in ${town} counted how often asking you had worked. It was ${d.counted} time${d.counted === 1 ? "" : "s"} out of ${d.out_of}.`);
+      if (d.answered === true) say(3, /^got what/.test(e.what) ? this.log[e.caused_by].what === "sent rain" ? pick([`${town} had asked you for that, and they noticed.`, `${town} had been asking you for rain. They think you heard.`], e.id) : `${town} had asked for rain. They got a floating stone, and they're happy with it.` : d.luck ? pick([`${town} had good harvests, and thanked you for them. That was only the weather.`, `${town} left you flowers for the good harvests. You hadn't done anything.`], e.id) : /Angry/.test(e.what) ? pick([`Nothing bad has happened to ${town} in a while. They think it was the bread.`, `You left ${town} alone for ten years. They thanked the bread.`, `${town} had ten quiet years. The bread must be working, they say.`], e.id) : pick([`${town} thinks its bell woke you.`, `In ${town}, they heard you, and they stopped ringing the bell.`], e.id));
+      if (d.answered === false && !all.some(x => x.place === town && x.details.faith === null)) say(4, /^waited/.test(e.what) ? `${town} waited ten years for you to send rain.${next || " It never came."}` : /^was hurt/.test(e.what) ? `${town} had left out bread so that you'd stay still.${next}` : `${town} rang its bell for ten years, and you didn't say anything.${next}`);
+    }
+    return lines.sort((a, b) => b.weight - a.weight)[0] ?? null;
   }
   // A village starts working metal, or can't anymore.
   ageCaption(year) {
@@ -553,6 +652,7 @@ export class History {
     if (/^learned to make iron/.test(e.what) && shown) return `${town} is making iron${again}. ${shown} They burn your trees to melt it.${past}`;
     if (/^learned to make iron/.test(e.what)) { const foe = why.details.foe || why.details.war ? (why.details.war === town ? why.who : why.details.war) : why.details.about; return `${town} is making iron${again}${foe ? `, because of ${foe}` : ""}. They burn your trees to melt it.${past}`; }
     const now = d.age === "Renaissance" ? " They've gone back to studying you." : d.age === "Bronze" ? " They still have bronze." : " They're back to stone.";
+    if (/^shut down/.test(e.what)) return `The ones who want you to cool down won the argument in ${town}, and they shut down their own engines.${now}`;
     if (/^burst/.test(e.what)) return `The ground got too hot, and the boilers in ${town} burst.${now}`;
     if (/^lost its engines/.test(e.what)) return `The shaking broke every engine in ${town}.${now}`;
     if (/^stopped asking/.test(e.what)) return `They trust you in ${town}, so they've stopped asking what you are.${now}`;
@@ -767,6 +867,7 @@ export class History {
     if (left) add("leaving", left, `${left.who} ${left.what}. They'd rather walk than wait for food.`);
     if (suitor) add("suitor", suitor, `${suitor.who} ${trim(suitor.what)}.`);
     const heard = has(/^heard from/)[0], learned = has(/^was taught to/)[0], moved = has(/^liked how/)[0], offended = has(/^was offended by how/)[0];
+    const visit = all.find(e => e.details.priests); if (visit) add("priests", visit, `${visit.who} ${visit.what}.`);
     add("trade", trade, `${trade?.place} sent sacks of food to ${trade?.what.slice(12)}.`);
     if (offended) add("manners", offended, `${offended.who} ${offended.what}. They'd never do it that way.`);
     else add("manners", moved, `${moved?.who} ${moved?.what}. They do it the same way.`);
@@ -817,7 +918,7 @@ export class History {
 
   scenesOf(year) { // what to animate as this year goes by
     const all = this.inYear(year), houses = test => all.filter(test).map(e => this.people.get(e.who)?.house).filter(Boolean);
-    return { act: all.find(e => e.who === "the planet")?.what, fell: all.filter(e => e.what === "fell").map(e => Number(e.who.slice(6))), died: houses(e => this.DEATHS.includes(e.what) && e.what !== "died in battle"), born: houses(e => e.what === "was born"), party: all.find(e => e.details.occasion === "marry" && e.details.hosts) || all.find(e => e.details.occasion === "sing to the stone" && e.details.hosts) || all.find(e => e.details.occasion === "feast" && e.details.hosts), raid: all.find(e => /^raided/.test(e.what)),
+    return { act: all.find(e => e.who === "the planet")?.what, fell: all.filter(e => e.what === "fell").map(e => Number(e.who.slice(6))), died: houses(e => this.DEATHS.includes(e.what) && e.what !== "died in battle"), born: houses(e => e.what === "was born"), party: all.find(e => e.details.occasion === "marry" && e.details.hosts) || all.find(e => e.details.occasion === "sing to the stone" && e.details.hosts) || all.find(e => e.details.occasion === "feast" && e.details.hosts), raid: all.find(e => /^raided/.test(e.what)), rites: all.filter(e => e.details.asks), quarrels: all.filter(e => e.details.quenchers !== undefined),
       battles: all.filter(e => /^fought /.test(e.what) && foeIn(e)).map(e => ({ sides: this.sidesOf(e).map(s => s.map(name => TOWNS.indexOf(name))), pair: theirs(e.who, foeIn(e)), fighters: e.details.fighters, dead: this.effects(e.id).filter(x => x.what === "died in battle").length })) };
   }
 }

@@ -4,6 +4,7 @@
 import { onTheRoad } from "./travelers.js";
 import { airship, cannon, engine, musket, observatory, running, smoke, strider, sulfur, well } from "./works.js";
 import { home } from "./homes.js";
+import { bucket, holyPlace, torch } from "./temples.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, k) => a + (b - a) * k;
@@ -153,7 +154,7 @@ export class Painter {
     return this.forges[town] = [cx + (east(town) ? 60 : -60), cy + 60];
   }
   // Where the later ages build, at the edge of each village like the forge: 0 is the observatory, as far back
-  // as it can stand, 1 is the engine house, 2 is the sulfur pit, and the rest are wells.
+  // as it can stand, 1 is the engine house, 2 is the sulfur pit, 3 to 5 are wells, and 6 is for a shrine, statue or temple.
   worksPos(town, k) {
     this.works ??= [];
     if (!this.works[town]) {
@@ -167,23 +168,27 @@ export class Painter {
         if (Math.hypot(x - road.to[0], (y - road.to[1]) * 1.4) < 54 * small + r * .5) return false; // strangers come in here
         return !found.some(([a, b]) => Math.hypot(a - x, (b - y) * 1.3) < 34 + r);
       };
-      const wants = [[26, y => y * .8], [40, y => Math.abs(y - cy) * .3], [26, () => 0], [18, () => 0], [18, () => 0], [18, () => 0]];
-      for (const [r, cost] of wants) {
+      // Ninefold is so close to Low Tansy that they could mix up whose temple is whose
+      const mixedUp = (x, y) => town === 2 ? Math.max(0, 230 * small - Math.hypot(x - this.towns[0][0], y - this.towns[0][1])) * 2 : town === 0 ? Math.max(0, 170 * small - Math.hypot(x - this.worksPos(2, 6)[0], y - this.worksPos(2, 6)[1])) * 6 : 0;
+      const wants = [[26, y => y * .8], [40, y => Math.abs(y - cy) * .3], [26, () => 0], [18, () => 0], [18, () => 0], [18, () => 0], [38, (y, x) => Math.max(0, y - D * (town === 2 ? .5 : .4)) * 6 + Math.max(0, 118 * small - Math.abs(x - this.river(y))) * 4 + mixedUp(x, y)]]; // clear of the crossing, the words at the bottom and the other villages
+      const placed = [], order = town === 2 ? [6, 0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]; // there's so little room in Ninefold that the biggest goes first
+      for (const k of order) {
+        const [r, cost] = wants[k];
         let best = null, least = Infinity;
         for (const tight of [1, .7, .45]) { // if there's no room, stand closer
-          for (let i = 40; i < 1300; i++) { const a = i * 2.39996, d = 7 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.35, y = cy + Math.sin(a) * d * .85, c = d + cost(y); if (c < least && room(x, y, r * small * tight)) { least = c; best = [x, y]; } }
-          if (best) break;
+          for (let i = 40; i < 1300; i++) { const a = i * 2.39996, d = 7 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.35, y = cy + Math.sin(a) * d * .85, c = d + cost(y, x) + (1 - tight) * 120; if (c < least && room(x, y, r * small * tight)) { least = c; best = [x, y]; } }
+          if (best && k < 6 && town !== 2) break; // but it's worth it for a better place to build a temple
         }
-        found.push(best ?? [clamp(cx + (east(town) ? 1 : -1) * (60 + found.length * 14), 40, W - 40), cy + 56 + found.length * 8]);
+        found.push(placed[k] = best ?? [clamp(cx + (east(town) ? 1 : -1) * (60 + found.length * 14), 40, W - 40), cy + 56 + found.length * 8]);
       }
-      this.works[town] = found;
+      this.works[town] = placed;
     }
     return this.works[town][k];
   }
   // Everything of that kind that's standing in a scene: [x, y, size, which one].
-  worksIn({ dome, engine: engines, powder, shut, wells = 0 }, n) {
+  worksIn({ dome, engine: engines, powder, shut, wells = 0, holy }, n) {
     const small = this.wide ? 1 : .86, at = (k, big) => { const [x, y] = this.worksPos(n, k); return [x, y, this.size(y) * big * small, k]; };
-    return [...(dome ? [at(0, 1.2)] : []), ...(engines ? [at(1, 1.15)] : []), ...(powder || shut ? [at(2, 1)] : []), ...[3, 4, 5].slice(0, wells).map(k => at(k, 1))];
+    return [...(dome ? [at(0, 1.2)] : []), ...(engines ? [at(1, 1.15)] : []), ...(powder || shut ? [at(2, 1)] : []), ...[3, 4, 5].slice(0, wells).map(k => at(k, 1)), ...(holy ? [at(6, { shrine: 1.3, statue: 1.1, temple: n === 2 ? .8 : 1 }[holy])] : [])]; // Ninefold's is smaller, like its tents
   }
   // How strangers come into each village: over the hills, by the clearest way there is, to open ground at its edge.
   road(town) {
@@ -279,7 +284,7 @@ export class Painter {
     const camp = scene.towns[2]?.settled ? 1 - wild[2] : 0; // ground worn bare by Ninefold's tents
 
     const haze = Math.min(1, scene.towns.reduce((sum, t) => sum + t.heat, 0) / 10); // a fever colors the sky
-    const built = scene.towns.flatMap((t, n) => this.worksIn(t, n)), clear = (x, y) => !built.some(([a, b, s, k]) => Math.abs(x - a) < (k === 1 ? 52 : 30) && y > b - 14 && y - b < 40);
+    const built = scene.towns.flatMap((t, n) => this.worksIn(t, n)), clear = (x, y) => !built.some(([a, b, s, k]) => Math.abs(x - a) < (k === 1 || k === 6 ? 52 : 30) && y > b - 14 && y - b < 40);
 
     for (let j = 0; j < TOP / 11 + 5; j++) for (let i = -1; i < W / 20 + 1; i++) {
       const x = i * 20 + hash(i, j) * 17, y = j * 11 + hash(i, j + 30) * 8;
@@ -360,6 +365,7 @@ export class Painter {
         if (k === 0) observatory(g, x, z, s, town.dome === "lit" && town.alive > 0);
         else if (k === 1) engine(g, x, z, s, town.engine === "lit" && town.alive > 0);
         else if (k === 2) sulfur(g, x, z, s, town.powder);
+        else if (k === 6) holyPlace(g, x, z, s, { holy: town.holy, faith: town.alive ? town.faith : null }, n);
         else well(g, x, z, s, town.engine === "lit" && town.alive > 0, town.heat / 10, k * 7 + n);
       }]);
       if (town.digs && n < 2) this.pits(items, g, n, town.digs);
@@ -472,7 +478,7 @@ export class Painter {
       const a = i / 110 * 6.283, x = cx + Math.cos(a) * rx, y = cy + 6 + Math.sin(a) * ry;
       if (i % 28 < 4 || x < 8 || x > this.W - 8 || y < 10 || Math.abs(x - this.river(y)) < 24 || (x > this.river(y)) !== east(town) || this.nearGraves(x, y, 0)) continue;
       if (homes.some(h => Math.abs(h.x - x) < 30 && y - h.y > -46 && y - h.y < 22)) continue; // the wall runs up to a house and goes on behind it
-      if (built.some(([a, b]) => Math.abs(a - x) < 34 && y - b > -30 && y - b < 26)) continue;
+      if (built.some(([a, b, , k]) => Math.abs(a - x) < (k === 6 ? 50 : 34) && y - b > -30 && y - b < 26)) continue;
       if (stone) {
         items.push([y, () => {
           const z = this.ground(x, y), s = this.size(y);
@@ -655,9 +661,9 @@ export class Painter {
   // The engines running, the wells steaming, and the airship tied up over the roofs.
   machines(g, scene, t, still) {
     scene.towns.forEach((town, n) => {
-      if (town.engine !== "lit" || !town.alive) { if (town.heat) for (const [x, y, s, k] of this.worksIn(town, n)) if (k > 2) smoke(g, x, this.ground(x, y) - 2 * s, s * .8, t, k, 4, "246,232,226", town.heat / 10); return; }
+      if (town.engine !== "lit" || !town.alive) { if (town.heat) for (const [x, y, s, k] of this.worksIn(town, n)) if (k > 2 && k < 6) smoke(g, x, this.ground(x, y) - 2 * s, s * .8, t, k, 4, "246,232,226", town.heat / 10); return; }
       const all = this.worksIn(town, n);
-      for (const [x, y, s, k] of all) { const z = this.ground(x, y); if (k === 1) running(g, x, z, s, t, n); else if (k > 2) smoke(g, x, z - 2 * s, s, t * 1.2, k, 6, "250,238,232", .5 + town.heat / 20); }
+      for (const [x, y, s, k] of all) { const z = this.ground(x, y); if (k === 1) running(g, x, z, s, t, n); else if (k > 2 && k < 6) smoke(g, x, z - 2 * s, s, t * 1.2, k, 6, "250,238,232", .5 + town.heat / 20); }
       if (town.away) return; // it's gone to war
       const [cx, cy] = this.towns[n], s = this.wide ? 1.45 : 1.1, a = t * .07 + n * 2, way = still || Math.cos(a) > 0 ? 1 : -1, x = clamp(cx + (still ? 0 : Math.sin(a) * 70), 60 * s, this.W - 60 * s); // slowly there and back, over the roofs
       oval(g, x, this.ground(x, cy - 18), 34 * s, 7 * s, "rgba(40,24,50,.16)");
@@ -700,10 +706,11 @@ export class Painter {
   // --- people ---
   // step is how far through a stride they are, gait is 0 standing still to 1 walking, hop is for dancing.
   person(g, x, z, s, look, { step = 0, gait = 0, hop = 0, shot = 0 } = {}) {
-    const { cloth, age = 30, hungry, kind, sick, hears, spear, shield } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = hungry || sick || age > 62 ? 2.6 * k : .4 * k;
+    const { cloth, age = 30, hungry, kind, sick, hears, spear, shield, kneel, holds } = look, k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (kneel ? -4.6 : swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = kneel ? kneel * 3 * k : hungry || sick || age > 62 ? 2.6 * k : .4 * k;
     if (hears) for (const u of [1, 1.7]) { g.strokeStyle = `rgba(150,240,208,${.85 / u})`; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x, z + 1, 8 * u * k, 3 * u * k, 0, 0, 7); g.stroke(); } // you answer them
     oval(g, x, z + 1, 6 * k, 2 * k, "rgba(30,16,40,.35)");
-    dab(g, x, z - 7 * k - bob, x - leg, z - (Math.max(0, -swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E"); dab(g, x, z - 7 * k - bob, x + leg, z - (Math.max(0, swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E");
+    if (kneel) dab(g, x + kneel * 2 * k, z - 1.4 * k, x - kneel * 4.6 * k, z - .8 * k, 3 * k, "#33283E");
+    else { dab(g, x, z - 7 * k - bob, x - leg, z - (Math.max(0, -swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E"); dab(g, x, z - 7 * k - bob, x + leg, z - (Math.max(0, swing) * 1.3 + hop * .6) * k, 2.5 * k, "#33283E"); }
     dab(g, x, z - 7 * k - bob, x + bend, z - 14.5 * k - bob, 5.6 * k, cloth);
     dab(g, x - 1.7 * k, z - 7 * k - bob, x - 1.7 * k + bend, z - 14 * k - bob, 1.4 * k, "rgba(255,236,206,.45)");
     disc(g, x + bend * 1.3, z - 19 * k - bob, 3.1 * k, sick ? "#C3D0A0" : "#E8B894");
@@ -714,7 +721,9 @@ export class Painter {
     if (spear && guns) musket(g, x + spear * 3 * k, z - 12 * k - bob, k, spear, shot);
     else if (spear) { dab(g, x - spear * 5 * k, z - 8 * k - bob, x + spear * 15 * k, z - 17 * k - bob, 1.5 * k, "#5A3A32"); dab(g, x + spear * 15 * k, z - 17 * k - bob, x + spear * 19 * k, z - 18.8 * k - bob, 2.4 * k, "#E4E8F2"); }
     if (spear && !guns && shield && shield !== "Stone") { const u = x + spear * 5 * k, v = z - 10.5 * k - bob; disc(g, u, v, 4.6 * k, shield !== "Bronze" ? "#566078" : "#9A5A2C"); disc(g, u - .6 * k, v - .6 * k, 3.4 * k, shield !== "Bronze" ? "#AEB6C8" : "#E0A04C"); disc(g, u, v, 1.2 * k, "#FFF0CC"); }
-    if (age > 62) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
+    if (kneel) dab(g, x + bend * .8, z - 12.4 * k - bob, x + bend + kneel * 5 * k, z - 13.6 * k - bob, 1.8 * k, "#E8B894"); // hands out
+    if (holds) ({ bucket, torch })[holds](g, x, z - 9 * k, k, look.way);
+    if (age > 62 && !kneel) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
   }
 
   // Where a villager is standing at this moment. Only for show: the log doesn't record footsteps.
@@ -882,9 +891,9 @@ export class Painter {
     return { image, work, get ready() { return l > 1; } };
   }
 
-  past(g, { kind, x, y, cast = 6, variant = "", storm = false }) {
+  past(g, { kind, x, y, cast = 6, variant = "", storm = false, holy, faith }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
-    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: ["#0E0A18", "#C8502E", "255,150,70"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
+    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: ["#0E0A18", "#C8502E", "255,150,70"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"], rite: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : { "the Giver": ["#12283A", "#5AA898", "180,244,214"], "the Angry One": ["#1E0E18", "#B8402E", "255,140,70"], "the Sleeper": ["#121636", "#5A64A8", "200,206,255"] }[faith], fever: ["#1E121C", "#C85A34", "255,150,80"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
     g.setTransform(q, 0, 0, q, 0, 0);
     g.globalCompositeOperation = "multiply"; g.fillStyle = kind === "raid" || kind === "quiet" || kind === "door" ? "#8A7C9C" : "#DDB294"; g.fillRect(0, 0, W, H);
@@ -910,6 +919,7 @@ export class Painter {
       if (pose === "bread") { dab(g, px + d * 3 * k, pz - 15 * k, px + d * 8 * k, pz - 14 * k, 2.1 * k, "#D8966A"); oval(g, px + d * 11 * k, pz - 15 * k, 4.4 * k, 2.8 * k, "#E0A858"); }
       if (pose === "sack") { oval(g, px - d * 5 * k, pz - 16 * k, 5.4 * k, 6 * k, "#9A7448"); oval(g, px - d * 6 * k, pz - 18 * k, 2.6 * k, 2.4 * k, "#E0B478"); }
       if (pose === "spear") { dab(g, px + d * 3 * k, pz - 15 * k, px + d * 8 * k, pz - 13 * k, 2.1 * k, "#D8966A"); dab(g, px - d * 6 * k, pz - 9 * k, px + d * 20 * k, pz - 19 * k, 1.7 * k, "#5A3420"); dab(g, px + d * 20 * k, pz - 19 * k, px + d * 25 * k, pz - 21 * k, 2.8 * k, "#F0E6D0"); }
+      if (pose === "bucket") { dab(g, px + d * 3 * k, pz - 15 * k, px + d * 8 * k, pz - 12 * k, 2.1 * k, "#D8966A"); poly(g, [[px + d * 5 * k, pz - 11 * k], [px + d * 12 * k, pz - 11 * k], [px + d * 11 * k, pz - 3 * k], [px + d * 6 * k, pz - 3 * k]], "#3D6480"); oval(g, px + d * 8.5 * k, pz - 11 * k, 3.6 * k, 1.3 * k, "#A9E0EC"); }
       if (pose === "torch") { dab(g, px + d * 3 * k, pz - 14 * k, px + d * 7 * k, pz - 26 * k, 1.8 * k, "#5A3420"); oval(g, px + d * 7.6 * k, pz - 30 * k, 3.6 * k, 5.6 * k, "#F58A2C"); oval(g, px + d * 7.6 * k, pz - 29 * k, 1.9 * k, 3.2 * k, "#FFF0B0"); }
     };
     const around = (n, rx, ry, pose) => { for (let i = 0; i < n; i++) { const a = i / n * 6.283 + .4; fig(x + Math.cos(a) * rx, y + 14 + Math.sin(a) * ry, i, typeof pose === "function" ? pose(i) : pose, Math.cos(a) > 0 ? -1 : 1); } };
@@ -988,6 +998,17 @@ export class Painter {
       for (let i = 0; i < 26; i++) { const u = i / 26; oval(g, x + (cold ? 0 : -58) + (hash(i, 5) - .5) * (20 + u * 90), z - 12 - u * 130, 12 + u * 24, 8 + u * 15, white); }
       if (!cold) { oval(g, x - 58, z + 8, 13, 5, "#FFF0B0"); for (let i = 0; i < 30; i++) disc(g, x - 58 + (hash(i, 5) - .5) * 90, z - hash(i, 6) * 96, 1.6, "#FFD27A"); }
       around(cold ? 5 : 9, 88, 28, i => cold ? i % 2 ? "kneel" : "out" : i % 3 ? "up" : "");
+    }
+    if (kind === "rite") {
+      const cold = variant === "cold", big = { shrine: 2.4, statue: 1.8, temple: 1.35 }[holy];
+      holyPlace(g, x, z, this.size(y) * big, { holy, faith });
+      if (faith === "the Angry One" && !cold) for (const e of [-1, 1]) { oval(g, x + e * 30, z - 160, 17, 6, "#E8503A"); oval(g, x + e * 30, z - 160, 5, 5, "#FFE6A6"); } // it's watching
+      if (cold) for (let i = 0; i < 4; i++) { const e = i % 2 ? 1 : -1; fig(x + e * (74 + i * 16), y + 18 + i * 4, i, "", e); } // walking away from it
+      else for (let i = 0; i < Math.max(8, cast); i++) { const a = i / Math.max(7, cast - 1) * 3.14, e = Math.cos(a) > 0 ? -1 : 1; fig(x + Math.cos(a) * (holy === "temple" ? 92 : 74), y + 12 + Math.sin(a) * 28, i, faith === "the Angry One" && i % 3 === 1 ? "bread" : i % 3 ? "kneel" : "up", e); }
+    }
+    if (kind === "fever") { // the ones with water on one side, and the ones with fire on the other
+      engine(g, x, z, this.size(y) * 1.4, variant !== "cold");
+      for (const d of [-1, 1]) for (let i = 0; i < 8; i++) fig(x + d * (34 + (i % 4) * 16 + (i > 3 ? 8 : 0)), y + 16 + (i % 4) * 6 + (i > 3 ? 13 : 0), d > 0 ? [0, 2][i % 2] : [1, 4][i % 2], d > 0 ? "torch" : i % 3 === 2 ? "up" : "bucket", -d);
     }
     if (kind === "battle") {
       for (let i = 0; i < 10; i++) oval(g, x - 70 + i * 16, z + 10 - hash(i, 5) * 16, 22, 9, "rgba(214,176,140,.22)"); // dust

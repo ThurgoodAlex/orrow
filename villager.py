@@ -4,6 +4,7 @@ from itertools import combinations, permutations
 import ages
 import beliefs
 import customs
+import faith
 import famine
 import journeys
 import letters
@@ -116,6 +117,15 @@ class Village:
     shut: int | None = None  # the shake that closed their sulfur mine
     heat: int = 0  # how hot the ground is from their wells
     last_drill: int | None = None
+    holy: str | None = None  # the best thing they ever built for you: a shrine, a statue or a temple
+    faith: str | None = None  # who they think you are: faith.GIVER, ANGRY or SLEEPER
+    faith_since: int | None = None
+    asked: int | None = None  # the last time they asked you for something, until they think it's been answered
+    rites: int = 0  # how many times they've asked, how often it worked, and how many times in a row it hasn't
+    worked: int = 0
+    missed: int = 0
+    rules: list = field(default_factory=list)  # everything they do while they ask, because of the times it didn't work
+    lapsed: int | None = None  # the event where their last faith ended
 
 @dataclass
 class Event:
@@ -241,6 +251,7 @@ def rebuild_villages(log, until=None):
             village.foes = {}
             village.supply = None
             village.ideas = {}
+            faith.forget(village)
         if "foe" in event.details:
             village.foes[event.details["foe"]] = event.id
         if "no_foe" in event.details:
@@ -289,6 +300,7 @@ def rebuild_villages(log, until=None):
             village.heat = event.details["heat"]
             if "takes" in event.details:
                 village.last_drill = event.id
+        faith.remember(village, event)
         village.woods = event.details.get("woods", village.woods)
         village.need += event.details.get("need", 0)
         if "begging" in event.details:
@@ -571,6 +583,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     age_rng = Random(seed + 2000000)
     letter_rng = Random(seed + 3000000)
     road_rng = Random(seed + 4000000)
+    faith_rng = Random(seed + 5000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -654,6 +667,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         village.foes = {}
         village.supply = None
         village.ideas = {}
+        faith.forget(village)
         return record(log, year, village.name, village.name, f"was settled again by people from {origin}", caused_by)
 
     # everything that trade.py and marches.py need to know about one village this year
@@ -1085,6 +1099,10 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         homes = {village.name: living_in(village.name) for village in villages}
         for village in villages:
             ages.live_through(village, villages, homes, act_event if acting else None, year, age_rng, log, add, change)
+
+        # what they've built for you, what they ask you for, and whether they think you answered
+        for village in villages:
+            faith.live_through(village, villages, homes, act_event if acting and act != "nothing" else None, year, faith_rng, log, add, change)
 
         # the letters that reached this valley, and the ones they write
         for village in villages:
