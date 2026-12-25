@@ -1,10 +1,11 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log, one valley
 // at a time, and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "famine.py", "powers.py", "war.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "digs.py", "famine.py", "powers.py", "war.py", "planet.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
 const GLUE = `
 import json
 from dataclasses import asdict
+import digs
 import faith
 import famine
 import journeys
@@ -28,8 +29,8 @@ def valley_log(name):
     """One valley's events, and any event somewhere else that one of them can be traced back to."""
     found = {event.id: event for event in logs[name]}
     for event in logs[name]:
-        # a custom from another valley also needs the event where it began
-        for step in [event.caused_by, event.details.get("began")]:
+        # a custom from another valley also needs the event where it began, and a dig needs whatever opened the ground
+        for step in [event.caused_by, event.details.get("began"), event.details.get("opened_by")]:
             while step is not None and step not in found:
                 found[step] = log[step]
                 step = log[step].caused_by
@@ -59,7 +60,7 @@ def on_the_way():
             found.append({"kind": "messenger", "event": event.id, "from": army.origin, "to": army.to, "sent": event.year, "arrives": event.year + runs, "begins": 0, "ends": runs / valleys, "until": None, "count": 1, "goods": None, "suitor": None, "home": False})
     return found
 
-NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted")
+NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted", "unearthed")
 
 def whole_planet():
     """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""
@@ -115,7 +116,9 @@ def world_in(year, name):
     here = [town for town in planet.VALLEY_OF if planet.VALLEY_OF[town].name == name]
     people = villager.rebuild(logs[name], year)
     villages = [village for village in villager.rebuild_villages(logs[name], year) if village.name in here]
-    return json.dumps({"people": [asdict(p) for p in people], "villages": [asdict(v) for v in villages], "warnings": famine.warnings(people, villages)})
+    so_far = planet.ValleyLog(log)
+    so_far.here = [event for event in logs[name] if event.year <= year]
+    return json.dumps({"people": [asdict(p) for p in people], "villages": [asdict(v) for v in villages], "warnings": famine.warnings(people, villages), "buried": digs.buried(so_far, people, villages, year)})
 `;
 
 export async function loadSim() {

@@ -4,6 +4,7 @@ from itertools import combinations, permutations
 import ages
 import beliefs
 import customs
+import digs
 import faith
 import famine
 import journeys
@@ -584,6 +585,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     letter_rng = Random(seed + 3000000)
     road_rng = Random(seed + 4000000)
     faith_rng = Random(seed + 5000000)
+    digs_rng = Random(seed + 6000000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -1103,6 +1105,13 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         # what they've built for you, what they ask you for, and whether they think you answered
         for village in villages:
             faith.live_through(village, villages, homes, act_event if acting and act != "nothing" else None, year, faith_rng, log, add, change)
+
+        # what's buried under them, who finds it, and what the truth does to them
+        felt = act_event if acting and act != "nothing" else None
+        if felt is not None:
+            digs.cover(villages, felt, year, log, add)
+        for village in villages:
+            digs.live_through(village, villages, homes, felt, year, digs_rng, log, add, change)
 
         # the letters that reached this valley, and the ones they write
         for village in villages:
