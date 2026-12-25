@@ -442,7 +442,7 @@ function openValleys() {
   if (playing) stop();
   const walking = el("ul", null, { className: "diary" }); // everyone who's between valleys this year
   for (const trip of atlas.scene(year).trips) walking.append(el("li", trip.says));
-  openBook("Valleys", el("h2", "Valleys"), el("p", "News crosses one valley each year.", { className: "soft" }), ...sim.map.valleys.flatMap((v, n) => {
+  openBook("Valleys", el("h2", "Valleys"), el("p", "News crosses one valley each year. Small news doesn't go far, and some of it gets lost on the way.", { className: "soft" }), ...sim.map.valleys.flatMap((v, n) => {
     const away = atlas.distance(here, n), buttons = el("div", null, { className: "buttons" });
     buttons.append(button(n === here ? `Go down to ${v.name}` : `Turn to ${v.name}`, () => { closeBook(); if (n === here) goDown(); else select(n); }));
     return [el("h2", v.name), el("p", `${atlas.about(n, year)}${n === here ? "" : ` ${away} valleys from ${valley().name}.`}`), buttons];

@@ -82,10 +82,9 @@ def one_in(rng, n):
 
 
 def tell_everyone(here, event):
-    """Write to every faraway village they know about it."""
+    """Write to the faraway villages they know about it. letters.py says how far it goes."""
     import letters
-    for name in here.village.knows:
-        letters.post(here.world.mail, event, here.year, name)
+    letters.tell_everyone(here.world.mail, event, here.year, here.village.knows, here.rng)
 
 
 def tell(here, name, event):

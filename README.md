@@ -51,9 +51,9 @@ Both pages run the simulation (`villager.py` and the files it imports) in the br
 
 ## The planet and its news
 
-`planet.py` is the map: the valleys, who lives in them, and how far apart they are. Each valley lives through every year by itself, and nobody in it can see the others. They only find out what happened somewhere else when a letter gets there, one valley per year.
+`planet.py` is the map: the valleys, who lives in them, and how far apart they are. Each valley lives through every year by itself, and nobody in it can see the others. They only find out what happened somewhere else when a letter gets there, one valley per year. News fades with distance: an earthquake, a new mountain or a war is heard about everywhere, but a little rain only reaches the nearest valleys, and some letters get lost on the way.
 
-`news.py` sends and delivers the letters. `letters.py` decides who writes, what they write about, and what people make of it. What a village does because of old news goes in `act_on_old_news()`: while it believes a faraway village is at war, it lights watch fires, even if the war is long over.
+`news.py` sends and delivers the letters. `letters.py` decides who writes, how far each kind of news goes (`REACH`), what they write about, and what people make of it. What a village does because of old news goes in `act_on_old_news()`: while it believes a faraway village is at war, it lights watch fires, even if the war is long over.
 
 People cross between valleys too, and the planet shows each of them where they really are that year. `journeys.py` keeps track of who is on the way. `trade.py` has the traders, the customs and metal they carry, the families who leave a famine, and the weddings between valleys. `marches.py` has the wars. An army takes two years per valley, so peace can be made while it's still walking, and the messenger sent after it doesn't always find it.
 
