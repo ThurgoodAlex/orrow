@@ -71,7 +71,7 @@ function buildScene(at, extra = {}) {
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
   const village = town => { // the habit, and the mine if they have one
     const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && !s.sulfur && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
-    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), holy: v?.holy ?? null, faith: v?.faith ?? null, rules: v?.rules ?? [], powder: v?.powder != null, shut: v?.shut != null, heat: v?.heat || 0, wrong: v?.wrong ?? null, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
+    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), holy: v?.holy ?? null, faith: v?.faith ?? null, rules: v?.rules ?? [], powder: v?.powder != null, shut: v?.shut != null, heat: v?.heat || 0, wrong: v?.wrong ?? null, horses: v?.horses != null, fort: v?.fort != null, ruin: v?.fort == null && v?.fort_lost != null ? hist.fortFell(v.fort_lost, at) : null, scar: v?.scar || 0, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine };
   };
   const towns = TOWNS.map(town => ({ settled: state.people.some(p => p.village === town) || hist.emptied(TOWNS.indexOf(town), at) !== null, ...village(town), left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
   const washedOut = v => { const id = v?.cut_off?.[TOWNS[1]]; return id !== undefined && hist.log[id]?.what !== "raised a mountain"; }; // a flood took the crossing
@@ -93,12 +93,16 @@ function buildScene(at, extra = {}) {
     met: low.met !== null, trust: Math.min(low.trust, cut.trust), fear: [low.fear, cut.fear], ...extra };
   made.watch = [...new Set(hist.watchFires(at).map(f => TOWNS.indexOf(f.town)))];
   made.wars = hist.wars.filter(w => w.start.year <= at && (w.end === null || w.end > at)).map(w => w.pair);
+  made.torn = opening ? [] : hist.battlefields(at, state).map(({ town, pair, ...field }) => { const [x, y] = pair ? paint.battlefield(pair) : paint.road(town).to; return { ...field, x, y }; });
   for (const t of towns) t.arms = t.powder ? "Gunpowder" : t.age;
   for (const battle of now.battles) lineUp(made, battle);
   const slots = [0, 0, 0]; // so that they don't all stand in the same place
   made.visitors = opening ? [] : atlas.visitors(here, at).sort((a, b) => (b.kind === "army") - (a.kind === "army")).map(v => ({ ...v, slot: v.what === "coming" ? 0 : slots[v.town]++ })).filter(v => v.slot < 5);
   for (const v of made.visitors) if (v.fight) defend(made, v);
   towns.forEach((t, n) => { t.away = atlas?.trips.some(trip => trip.kind === "army" && trip.arms === "Steampunk" && (trip.home ? trip.to : trip.from) === TOWNS[n] && trip.sent <= at && (trip.until ?? trip.arrives) > at); }); // is its airship somewhere else?
+  towns.forEach((t, n) => { t.ridden = atlas?.trips.some(trip => trip.kind === "army" && trip.riders && (trip.home && trip.ends ? trip.to : trip.from) === TOWNS[n] && trip.sent <= at && (trip.until ?? trip.arrives) > at); }); // and have its riders gone?
+  made.clash = opening ? null : hist.inYear(at).filter(e => e.details.caught && TOWNS.includes(e.place)).map(e => ({ town: TOWNS.indexOf(e.place), won: e.details.winner === e.place }))[0] ?? null;
+  if (made.clash) towns[made.clash.town].away = true; // its airship is out there
   if (!opening) towns.forEach((t, n) => { if (TOWNS[n]) Object.assign(t, atlas.waysOf(TOWNS[n], at), { market: atlas.latest(TOWNS[n], at, "market") ?? false }); });
   if (now.party) gather(made, now.party);
   for (const e of now.quarrels) quarrel(made, e);
@@ -139,13 +143,14 @@ function lookInto(made, { x, y, town, split }) {
 }
 
 // Two lines of people, facing each other across the river or the plains.
-function lineUp(made, { pair, sides, fighters }) {
+function lineUp(made, { pair, sides, fighters, riders = [] }) {
   const [x, y] = paint.battlefield(pair), river = pair.includes(1), village = name => TOWNS.indexOf(made.state.people.find(q => q.name === name).village);
   for (const army of sides) {
     const town = army[0], side = (town === 1 || (!river && town === 0)) ? 1 : -1, lines = army.map(t => made.people.filter(p => !p.at && village(p.name) === t && (Array.isArray(fighters) ? fighters.includes(p.name) : p.age >= 16 && p.age <= 60 && !p.sick)).slice(0, Math.ceil(10 / army.length)));
+    const [rows, high, deep] = army.some(t => riders.includes(TOWNS[t])) ? [4, 18, 30] : [5, 13, 17]; // horses need more room
     lines.flat().forEach((p, i) => {
-      const py = y - 26 + (i % 5) * 13, px = (river ? paint.river(py) : x) + side * ((river ? 30 : 17) + Math.floor(i / 5) * 17 + (i % 2) * 5);
-      p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side; p.shield = made.towns[village(p.name)].arms;
+      const py = y - 26 + (i % rows) * high, px = (river ? paint.river(py) : x) + side * ((river ? 30 : 17) + Math.floor(i / rows) * deep + (i % 2) * deep * .3);
+      p.at = { x: px, y: py, z: paint.ground(px, py), s: paint.size(py) * 1.08, step: 0, charge: -side }; p.spear = -side; p.shield = made.towns[village(p.name)].arms; p.rides = riders.includes(TOWNS[village(p.name)]);
     });
     if (made.towns[town].arms === "Steampunk") { const [px, py] = [(river ? paint.river(y) : x) + side * (river ? 92 : 80), y - 6]; (made.striders ??= []).push({ x: px, y: py, way: -side }); }
   }
@@ -524,10 +529,10 @@ function traceBack(story) {
 }
 
 function metalLine(town) { // which age they're in, and what they call the years before it
-  const { age, before, woods, powder, shut, heat, wrong } = scene.towns[TOWNS.indexOf(town)];
+  const { age, before, woods, powder, shut, heat, wrong, horses, fort, scar } = scene.towns[TOWNS.indexOf(town)];
   const know = wrong === null ? "" : wrong ? ` The last time they measured you, they were ${wrong} valley${wrong > 1 ? "s" : ""} off.` : " They know exactly how big you are.";
   const works = `${know}${powder ? " They have gunpowder." : shut && age === "Renaissance" ? " Their sulfur mine fell in, so they have no gunpowder." : ""}${heat ? ` Their wells have heated the ground to ${heat} out of 10.${age === "Steampunk" ? " At 10, the boilers burst." : ""}` : ""}`;
-  return el("p", `${age} Age.${works}${before ? ` They call the years before it ${before}.` : ""}${woods < 10 ? ` ${woods === 0 ? "No trees are" : `About ${woods * 10}% of the trees are`} left.` : ""}`, { className: "soft" });
+  return el("p", `${age} Age.${works}${before ? ` They call the years before it ${before}.` : ""}${horses ? " They ride horses." : ""}${fort ? " They have a fort." : ""}${scar >= 3 ? " Nothing much grows where they fought." : ""}${woods < 10 ? ` ${woods === 0 ? "No trees are" : `About ${woods * 10}% of the trees are`} left.` : ""}`, { className: "soft" });
 }
 
 function waysLine(town) { // how they get to other valleys

@@ -1,9 +1,10 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log, one valley
 // at a time, and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "powers.py", "war.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "powers.py", "arms.py", "war.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
 const GLUE = `
 import json
+import math
 from dataclasses import asdict
 import digs
 import faith
@@ -52,15 +53,17 @@ def on_the_way():
     for trip in trips:
         details = log[trip.event].details
         found.append({"kind": trip.kind, "event": trip.event, "from": trip.origin, "to": trip.to, "sent": trip.sent, "arrives": trip.arrives, "begins": trip.begins, "ends": trip.ends,
-                      "until": trip.until, "count": details.get("army") or details.get("leaving") or details.get("soldiers") or 1, "goods": details.get("goods"), "suitor": details.get("suitor"), "arms": details.get("arms"), "by": details.get("by"), "home": "home_from" in details or "marched" in details})
+                      "until": trip.until, "count": details.get("army") or details.get("leaving") or details.get("soldiers") or 1, "goods": details.get("goods"), "suitor": details.get("suitor"), "arms": details.get("arms"), "by": details.get("by"), "riders": details.get("riders", False), "home": "home_from" in details or "marched" in details})
     armies = {trip.event: trip for trip in trips}
     for event in log:
         if "called" in event.details:
-            # someone running after an army, twice as fast. They stop where they'd meet, or at the end of the road
+            # someone running after an army, twice as fast as it is. They stop where they'd meet, or at the end of the road
             army = armies[event.details["called"]]
             valleys = planet.distance(army.origin, army.to)
-            runs = min(event.year - army.sent, valleys)
-            found.append({"kind": "messenger", "event": event.id, "from": army.origin, "to": army.to, "sent": event.year, "arrives": event.year + runs, "begins": 0, "ends": runs / valleys, "until": None, "count": 1, "goods": None, "suitor": None, "home": False})
+            speed = 2 * valleys / (army.arrives - army.sent)
+            ends = min(1, (event.year - army.sent) * speed / valleys)
+            runs = math.ceil(ends * valleys / speed)
+            found.append({"kind": "messenger", "event": event.id, "from": army.origin, "to": army.to, "sent": event.year, "arrives": event.year + runs, "begins": 0, "ends": ends, "until": None, "count": 1, "goods": None, "suitor": None, "arms": None, "by": None, "riders": speed > 1, "home": False})
     return found
 
 def the_ways():
@@ -68,7 +71,7 @@ def the_ways():
     return [{"kind": way.kind, "from": way.origin, "to": way.to, "began": way.began, "opened": way.opened, "closed": way.closed,
              "takes": planet.distance(way.origin, way.to) if way.to else None, "breaks": [[valley.name, *years] for valley, *years in way.breaks]} for way in ways]
 
-NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted", "unearthed", "night", "road_to", "road_from", "road_broke", "road_mended", "ships", "route", "grounded", "market")
+NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted", "unearthed", "night", "road_to", "road_from", "road_broke", "road_mended", "ships", "route", "grounded", "market", "horses", "fort", "scar", "caught", "too_wet")
 
 def whole_planet():
     """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""

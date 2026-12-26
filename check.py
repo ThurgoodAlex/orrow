@@ -10,12 +10,14 @@ import sys
 from multiprocessing import Pool
 
 import ages
+import arms
 import beliefs
 import digs
 import faith
 import famine
 import journeys
 import letters
+import marches
 import news
 import nights
 import planet
@@ -131,8 +133,11 @@ def check_habits(log):
     soil = {}  # the last flood in each village
     age = {}
     woods = {}
+    scar = {}
     for event in log:
         details = event.details
+        if "scar" in details:
+            scar[event.place] = details["scar"]
         if "soil" in details:
             soil[event.place] = details["soil"]
         if event.who == "the weather" or event.what == "sent rain":
@@ -163,7 +168,10 @@ def check_habits(log):
                 best = 6 - (mouths > settling.CROWDED) + (event.place in mines) + ages.HARVEST[age.get(event.place, ages.STONE)]
                 if woods.get(event.place, ages.MOST_WOODS) <= ages.BARE:
                     best += ages.BARE_HARVEST
+                if scar.get(event.place, 0) >= arms.DEEP:
+                    best += arms.SCAR_HARVEST
                 worst = beliefs.WORST_HARVEST.get(habit, 2)
+                best = max(best, worst)
                 if soil.get(event.place) is not None:
                     since = event.year - log[soil[event.place]].year
                     best, worst = (best + powers.RICH_SOIL, worst + powers.RICH_SOIL) if since else (powers.FLOOD_HARVEST, 0)
@@ -402,7 +410,7 @@ def check_wars(log):
             dead_in[event.id] = []
             lost[event.id] = {}
         elif event.what == "died in battle":
-            if "surprised" not in log[event.caused_by].details:  # check_roads counts the ones against another valley
+            if not {"surprised", "caught"} & set(log[event.caused_by].details):  # check_roads counts the ones against another valley
                 dead_in[event.caused_by].append(place)
         elif "fallen" in details:
             lost[event.caused_by][place] = details["fallen"]
@@ -666,6 +674,57 @@ def check_faith(log):
     return problems
 
 
+def check_arms(log):
+    """Horses and forts belong to people who could have them, forts stop whoever they should, and scars only come from battles and heal slowly."""
+    problems = []
+    age, powder, horses, forts, lost, scar = {}, set(), set(), set(), {}, {}
+    def fights_with(place):
+        return ages.GUNPOWDER if place in powder else age.get(place, ages.STONE)
+    for event in log:
+        details, place = event.details, event.place
+        wrong = None
+        now = age.get(place, ages.STONE)
+        cause = log[event.caused_by] if event.caused_by is not None else None
+        if "age" in details and event.who == place:
+            age[place] = details["age"]
+            powder.discard(place)
+        if "powder" in details:
+            (powder.add if details["powder"] else powder.discard)(place)
+        if "horses" in details:
+            if details["horses"] == (place in horses) or details["horses"] and now in (ages.STONE, ages.STEAMPUNK):
+                wrong = "learned to ride when it couldn't, or lost horses it didn't have"
+            (horses.add if details["horses"] else horses.discard)(place)
+        if "fort" in details:
+            if details["fort"] == (place in forts) or details["fort"] and (now not in ages.WALLED or event.year - lost.get(place, -99) < arms.REBUILD):
+                wrong = "built a fort when it couldn't, or lost one it didn't have"
+            if not details["fort"]:
+                lost[place] = event.year
+                if cause.what != "shook the ground" and not set(cause.details["arms"].values() if "surprised" not in cause.details else [log[cause.caused_by].details["arms"]]) & set(arms.BREAKS_FORTS):
+                    wrong = "lost its fort to people without guns"
+            (forts.add if details["fort"] else forts.discard)(place)
+        if event.what.startswith("was turned back at the fort") and (details["about"] not in forts or fights_with(place) in arms.BREAKS_FORTS):
+            wrong = "was turned back by a fort that couldn't stop it"
+        if event.what.startswith("raided ") and event.what[7:] in forts and fights_with(place) not in arms.BREAKS_FORTS:
+            wrong = "raided a village through its fort"
+        if event.what.startswith("besieged ") and event.what[9:] in forts:
+            wrong = "besieged a village that still had its fort"
+        if "riders" in details and event.what.startswith("fought "):
+            if details["riders"] and (details["field"] != "on the plains" or not set(details["riders"]) <= horses):
+                wrong = "charged across a river, or without any horses"
+        if "scar" in details:
+            before = scar.get(place, 0)
+            if details["scar"] > before:
+                right = "winner" in cause.details and cause.year == event.year
+            else:
+                right = details["scar"] >= arms.OLD_SCAR and (before - details["scar"] == 1 or before == arms.DEEPEST == details["scar"] or cause.what == "melted the river")
+            if not right:
+                wrong = "had a scar that got deeper or healed for no reason"
+            scar[place] = details["scar"]
+        if wrong:
+            problems.append(f"Year {event.year}: {place} {wrong}")
+    return problems
+
+
 def check_digs(log):
     """Nothing gets dug up too soon, too deep, twice, or by people who don't know how, and only you put things on top of it."""
     problems = []
@@ -820,6 +879,7 @@ def came_over_the_hills(event, log):
 def check_roads(log, trips, ways):
     """Everyone who sets out gets somewhere, on time, and nobody is in two places. Armies are slower than letters, and only turn back for a reason."""
     problems = []
+    age = {}
     away = {}  # everyone who's on the road, and the journey they're on
     food = {}
     at_war = {}  # (village, a faraway village): the event where it went to war
@@ -831,7 +891,7 @@ def check_roads(log, trips, ways):
         left = log[trip.event]
         army = log[left.details["marched"]] if "marched" in left.details else left  # an army goes home the way it came
         by = left.details.get("by", roads.FOOT)
-        years = planet.distance(trip.origin, trip.to) * army.details["pace"] if trip.kind == "army" else roads.years_by(by, trip.origin, trip.to)
+        years = marches.years_on_the_way(trip.origin, trip.to, army.details["pace"]) if trip.kind == "army" else roads.years_by(by, trip.origin, trip.to)
         wrong = None
         if "home_from" in left.details:
             if by != log[log[left.caused_by].caused_by].details.get("by", roads.FOOT) and "robbed" not in left.details:
@@ -842,7 +902,7 @@ def check_roads(log, trips, ways):
             if trip.kind != "army" or trip.event in got_there or not trip.sent < trip.until < trip.arrives:
                 wrong = "turned back at the wrong time"
         elif "army_of" in left.details and trip.ends == 0:
-            if trip.arrives - trip.sent != trip.begins * years:
+            if trip.arrives - trip.sent != round(trip.begins * years, 6):
                 wrong = "didn't take as long to walk back as it took to get there"
         elif trip.arrives - trip.sent != years:
             wrong = "walked at the wrong speed"
@@ -857,6 +917,8 @@ def check_roads(log, trips, ways):
         if event.what.startswith("was settled again by"):
             at_war = {key: start for key, start in at_war.items() if key[0] != event.place}
             heard = {key: news for key, news in heard.items() if key[0] != event.place}
+        if "age" in details and event.who == event.place:
+            age[event.place] = details["age"]
         if "believes" in details:
             heard[pair] = details["believes"]
         if event.what.startswith(journeys.AWAY):
@@ -890,6 +952,15 @@ def check_roads(log, trips, ways):
                 wrong = "was surprised by something it had heard about, or the other way around"
             if details["winner"] not in pair:
                 wrong = "had a battle won by somebody who wasn't there"
+        if "caught" in details:
+            army = log[event.caused_by]
+            arrives = army.year + marches.years_on_the_way(army.place, event.place, army.details["pace"])
+            if age.get(event.place) != ages.STEAMPUNK or army.details["pace"] == ages.AIRSHIP_PACE or not army.year < event.year < arrives or heard.get((event.place, army.place)) != "war" and (event.place, army.place) not in at_war:
+                wrong = "caught an army without an airship, at the wrong time, or without knowing about the war"
+            if details["winner"] == army.place and army.details["arms"] not in arms.GUNS:
+                wrong = "had its airship shot down by people without guns"
+            if (by_event[army.id].until is None) != (details["winner"] == army.place):
+                wrong = "caught an army, and it went on as if nothing had happened"
         if "marched" in details and event.place == details["army_of"]:
             recall = log[event.caused_by]
             if recall.details.get("called") != details["marched"] or event.year != 2 * recall.year - log[details["marched"]].year:
@@ -998,7 +1069,7 @@ def check_letters(log, mail, trips, ways):
         if "sender" in details:
             sent = log[event.caused_by]
             if "pace" in sent.details:
-                years = planet.distance(sent.place, event.place) * sent.details["pace"]
+                years = marches.years_on_the_way(sent.place, event.place, sent.details["pace"])
             elif sent.id in walks or "answers" in sent.details:
                 years = roads.years_by(sent.details.get("by", roads.FOOT), sent.place, event.place)
             else:
@@ -1018,7 +1089,7 @@ def check_letters(log, mail, trips, ways):
         elif "words" in details and not any(place == event.place for place, other in knows):
             wrong = "wrote a letter without knowing anybody"
         # nothing else may reach across the hills
-        elif event.caused_by is not None and event.place in planet.VALLEY_OF and not came_over_the_hills(event, log):
+        elif event.caused_by is not None and event.place in planet.VALLEY_OF and "caught" not in details and not came_over_the_hills(event, log):  # check_roads looks at armies in the hills
             cause = log[event.caused_by]
             there = planet.VALLEY_OF[cause.place].name if cause.place in planet.VALLEY_OF else cause.details.get("valley")
             # a child can hear you from anywhere, and then you can tell them where a custom really came from
@@ -1046,7 +1117,7 @@ def check_letters(log, mail, trips, ways):
 def check_valley(log, people, name):
     """Everything that has to be true inside one valley."""
     people = [person for person in people if planet.VALLEY_OF[person.village].name == name]
-    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_faith, check_digs, check_nights, check_famine]
+    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_arms, check_faith, check_digs, check_nights, check_famine]
     return check_houses(log, people) + [problem for check in checks for problem in check(log)]
 
 

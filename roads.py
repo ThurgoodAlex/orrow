@@ -2,7 +2,7 @@
 
 A path over the hills takes a year for each valley. Each age finds a faster way to go, and everything uses it:
 letters, traders, families and people who look for other villages. SPEED says how many valleys each of them
-crosses in a year. Only armies don't use them yet (marches.py).
+crosses in a year. Only armies don't use them (marches.py).
 
 Road      From the Bronze Age on. When traders from a valley have come by a few times, a village builds a road
           there. That takes as long as walking there. A road belongs to both ends, so everyone in

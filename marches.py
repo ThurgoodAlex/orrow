@@ -1,7 +1,12 @@
 """Wars between valleys. On foot, a letter crosses a valley in one year, and an army takes two.
 
-A village with engines sends an airship instead. It's heavy, so it only crosses one valley a year, but that's as
-fast as anyone can walk, and nobody can ever call it back. Armies don't use roads or ships (roads.py) yet.
+A village with horses sends riders, who take one (arms.py). So a messenger on foot can't catch up with them, and only
+finds them if there's a road or something faster (roads.py). A village with engines sends an airship. It crosses
+two valleys in a year, so it often gets there before the letter that says it's coming, and nobody can ever call it back.
+Armies don't use roads or ships themselves.
+
+A village with an airship can also use it at home. If it knows that there's a war, it watches the hills, and an army
+that comes on foot or on horses can be caught before it gets there.
 
 Nobody can see over the hills, so each village has its own war. A village is at war with X from the
 year it says so until the year it says it isn't, and X only finds out from a letter. Both go by what
@@ -14,14 +19,17 @@ time (MISSED) they walk right past each other. Then the army attacks a village t
 it's forgiven. Both sides remember being wronged, and both are right.
 
 You can't command an army, but you can stop one. If you shake, flood, storm or raise a mountain where it's
-going while it's on its way, most armies turn around when they see it. Shaking the ground at home can
+going while it's on its way, most armies turn around when they see it. Rain or a storm keeps their airship on the ground. Shaking the ground at home can
 frighten the ones who sent it into peace.
 """
 from dataclasses import dataclass, field
+from math import ceil
 
 import ages
+import arms
 import journeys
 import planet
+import roads
 import war
 from journeys import one_in
 
@@ -40,6 +48,10 @@ STILL_ANGRY = 15   # one in this many years, a village that's still at war sends
 WAITING = 12       # one in this many years, a village thinks better of a war
 TIRED = 4          # and it's one in this many once its army is home, or lost
 
+FINDS = 1 / 2      # how often an airship finds the army that it's looking for, each year
+CREW = 4           # how many people fly it
+SHOT_DOWN = 4      # one in this many armies with guns shoots it down
+
 VIOLENT = ["shook the ground", "sent a storm", "melted the river", "raised a mountain"]
 
 
@@ -50,15 +62,24 @@ class Army:
     home: str
     to: str
     left: int
-    pace: int        # how many years it takes to cross one valley
+    pace: float      # how many years it takes to cross one valley
     people: list = field(default_factory=list)
     state: str = "marching"  # then "going home", then "home" or "lost"
     noticed: bool = False    # does its village know how it ended?
 
     @property
+    def arrives(self):
+        return self.left + years_on_the_way(self.home, self.to, self.pace)
+
+    @property
     def address(self):
         """Where to send a letter so it finds the army and not a village."""
         return f"the army that left {self.home} in year {self.left}, number {self.event}"
+
+
+def years_on_the_way(one, other, pace):
+    """How long an army takes to get from one village to another. Even an airship needs a year."""
+    return ceil(planet.distance(one, other) * pace)
 
 
 def fighters(here):
@@ -91,8 +112,9 @@ def march(here, to, caused_by):
     going = []
     for i in range(min(MOST, max(FEWEST, len(able) // 3))):
         going.append(here.rng.choice([person for person in able if person not in going]))
-    pace = ages.AIRSHIP_PACE if here.village.age == ages.STEAMPUNK else journeys.ARMY_PACE
-    event = here.note(f"sent an army of {len(going)} to {to}", caused_by, army=len(going), marching_to=to, arms=ages.arms_of(here.village), pace=pace)
+    riders = here.village.horses is not None and here.village.age != ages.STEAMPUNK
+    pace = ages.AIRSHIP_PACE if here.village.age == ages.STEAMPUNK else arms.RIDER_PACE if riders else journeys.ARMY_PACE
+    event = here.note(f"sent an army of {len(going)} to {to}", caused_by, army=len(going), marching_to=to, arms=ages.arms_of(here.village), riders=riders, pace=pace)
     journeys.set_out(here, "army", event, to, pace, going)
     here.world.armies.append(Army(event.id, here.name, to, here.year, pace, going))
 
@@ -105,35 +127,86 @@ def on_the_road(here):
     for army in my_armies(here):
         for letter in news.deliver(here.world.mail, here.year, army.address):
             # a messenger who gets there in the same year as the army is too late
-            if army.state != "marching" or here.year >= army.left + planet.distance(here.name, army.to) * army.pace:
+            if army.state != "marching" or here.year >= army.arrives:
                 continue
             if here.rng.next() < MISSED:
                 here.note(f"never found the army on its way to {army.to}", letter.event.id, missed=True)
                 continue
             # it has walked for this many years, so that's how long it takes to walk back
-            turned = here.add(here.year, here.name, f"the army from {here.name}", "heard about the peace, and turned back", letter.event.id, {"army_of": here.name, "marched": army.event, "soldiers": len(army.people)})
-            for sent in here.world.road:
-                if sent.event.id == army.event:
-                    here.world.road.remove(sent)
-                    break
-            trip = next(trip for trip in here.world.trips if trip.event == army.event)
-            trip.until = here.year
-            walked = here.year - army.left
-            news.send(here.world.road, turned, here.year, here.name, walked)
-            here.world.trips.append(journeys.Trip("army", turned.id, here.name, army.to, here.year, here.year + walked, walked / (trip.arrives - trip.sent), 0))
-            army.state = "going home"
+            turned = here.add(here.year, here.name, f"the army from {here.name}", "heard about the peace, and turned back", letter.event.id, {"army_of": here.name, "marched": army.event, "soldiers": len(army.people), "riders": here.log[army.event].details["riders"]})
+            trip = stop_marching(here, army)
+            turn_around(here, army, trip, turned)
+
+
+def stop_marching(here, army):
+    """They won't get where they were going. Returns the trip they were on."""
+    for sent in here.world.road:
+        if sent.event.id == army.event:
+            here.world.road.remove(sent)
+            break
+    trip = next(trip for trip in here.world.trips if trip.event == army.event)
+    trip.until = here.year
+    return trip
+
+
+def turn_around(here, army, trip, turned):
+    import news
+    walked = here.year - army.left
+    news.send(here.world.road, turned, here.year, army.home, walked)
+    here.world.trips.append(journeys.Trip("army", turned.id, army.home, army.to, here.year, here.year + walked, walked / (trip.arrives - trip.sent), 0))
+    army.state = "going home"
 
 
 def call_back(here, name, peace):
-    """Send someone after the army. They walk twice as fast, so if it's been gone for a few years, it takes as long again to catch up."""
+    """Send someone after the army. They go twice as fast, so if it's been gone for a few years, it takes as long again to catch up."""
     import news
     for army in my_armies(here):
         if army.to == name and army.state == "marching" and army.left < here.year and not army.noticed:
             if army.pace == ages.AIRSHIP_PACE:
                 here.note(f"had no way to call its airship back from {name}", peace.id, too_fast=army.event)
                 continue
+            if army.pace == arms.RIDER_PACE and roads.fastest(here.world.ways, here.name, name, here.year) == roads.FOOT:
+                here.note(f"had nobody who could catch its riders on the way to {name}", peace.id, too_fast=army.event)
+                continue
             runner = here.note(f"sent someone after its army, to call it back from {name}", peace.id, called=army.event)
             news.send(here.world.mail, runner, here.year, army.address, here.year - army.left)
+
+
+def watch_the_hills(here, act):
+    """An airship goes out to meet an army that's still on the way. act is what you did here this year, or None."""
+    if here.village.age != ages.STEAMPUNK or len(fighters(here)) < CREW or any(not army.noticed for army in my_armies(here)):
+        return  # nobody to fly it, or it's gone to war
+    for army in here.world.armies:
+        if army.to != here.name or army.state != "marching" or not army.left < here.year < army.arrives or army.pace == ages.AIRSHIP_PACE:
+            continue
+        if here.village.believes.get(army.home) != "war" and army.home not in here.village.foes:
+            continue  # nobody has told them to look
+        if act is not None and (act.what == "sent rain" or act.what == "sent a storm" and here.name in act.details["targets"]):
+            here.note(f"couldn't fly out to look for the army from {army.home}", act.id, too_wet=True)
+            return
+        if here.rng.next() < FINDS:
+            catch(here, army)
+            return
+
+
+def catch(here, army):
+    """An airship over people on foot. They can only do something about it if they have guns."""
+    weapons = here.log[army.event].details["arms"]
+    shot_down = weapons in arms.GUNS and one_in(here.rng, SHOT_DOWN)
+    caught = here.note(f"caught the army from {army.home} in the hills", army.event, caught=army.home, soldiers=len(army.people), winner=army.home if shot_down else here.name)
+    if shot_down:
+        crew = [here.rng.choice(fighters(here)) for i in range(CREW)]
+        fall(here, [person for i, person in enumerate(crew) if person not in crew[:i]], here.rng.randint(1, CREW), "died in battle", caught)
+        return  # and the army goes on
+    fall(here, army.people, here.rng.randint(max(1, len(army.people) // 3), len(army.people)), "died far from home", caught)
+    army.people = [person for person in army.people if person.status != "dead"]
+    trip = stop_marching(here, army)
+    here.world.travelers.pop(army.event)
+    if not army.people:
+        army.state = "lost"
+        return
+    turned = here.add(here.year, here.name, f"the army from {army.home}", "turned back in the hills", caught.id, {"army_of": army.home, "marched": army.event, "soldiers": len(army.people), "arms": weapons, "riders": here.log[army.event].details["riders"]})
+    turn_around(here, army, trip, turned)
 
 
 # ---- getting there ----
@@ -167,17 +240,24 @@ def army_comes(here, event):
         strike_back(here, sender, attack.id, reason)
 
 
-def fight(here, army, attack, arms, surprised):
+def fight(here, army, attack, weapons, surprised):
     """The same kind of battle as in war.py, but one side has walked for years and the other is at home."""
+    mine = ages.arms_of(here.village)
+    fort = here.village.fort is not None and weapons != ages.STEAMPUNK  # an airship flies right over it
+    charge = here.log[army.event].details["riders"] and not fort and mine not in arms.GUNS
+    attack.details.update(charge=charge, behind_fort=fort)
     home = war.fighters(here.people())
-    ours = sum(10 + max(0, person.food) for person in home) * ages.ARMS[ages.arms_of(here.village)] * (SURPRISED if surprised else 1)
-    theirs = sum(10 + max(0, person.food) for person in army.people) * ages.ARMS[arms] * 2  # they're the best fighters their village had
+    ours = sum(10 + max(0, person.food) for person in home) * ages.ARMS[mine] * (arms.FORT if fort else SURPRISED if surprised else 1)
+    theirs = sum(10 + max(0, person.food) for person in army.people) * ages.ARMS[weapons] * (arms.CHARGE if charge else 1) * 2  # they're the best fighters their village had
     won = here.rng.next() * (ours + theirs) < theirs
     attack.details["winner"] = army.home if won else here.name
     fall(here, home, here.rng.randint(1, max(2, len(home) // 5)) if won else here.rng.randint(0, 2), "died in battle", attack)
     fall(here, army.people, here.rng.randint(0, 1) if won else here.rng.randint(len(army.people) // 3, len(army.people)), "died far from home", attack)
     army.people = [person for person in army.people if person.status != "dead"]
+    arms.tear_up(here.village, [mine, weapons], attack, here.year, here.add)
     if won:
+        if fort and weapons in arms.BREAKS_FORTS:
+            arms.knock_down(here.village, f"had its fort knocked down by the army from {army.home}", attack.id, here.year, here.add)
         plunder(here, army, attack)
 
 
@@ -219,8 +299,8 @@ def go_home(here, army, caused_by):
         return
     army.state = "going home"
     count = len(army.people)
-    left = here.add(here.year, here.name, f"the army from {army.home}", f"started home with {count} of its people" if count > 1 else "started home, and only one of them was left", caused_by, {"army_of": army.home, "marched": army.event, "soldiers": count, "arms": here.log[army.event].details["arms"], "plunder": here.log[caused_by].details.get("plunder", 0)})
-    years = planet.distance(here.name, army.home) * army.pace
+    left = here.add(here.year, here.name, f"the army from {army.home}", f"started home with {count} of its people" if count > 1 else "started home, and only one of them was left", caused_by, {"army_of": army.home, "marched": army.event, "soldiers": count, "arms": here.log[army.event].details["arms"], "riders": here.log[army.event].details["riders"], "plunder": here.log[caused_by].details.get("plunder", 0)})
+    years = years_on_the_way(here.name, army.home, army.pace)
     news.send(here.world.road, left, here.year, army.home, years)
     here.world.trips.append(journeys.Trip("army", left.id, here.name, army.home, here.year, here.year + years))
 
@@ -240,7 +320,7 @@ def army_returns(here, event):
 def stop_waiting(here):
     """An army that was lost doesn't send word. One day, they stop looking at the road."""
     for army in my_armies(here):
-        due = army.left + 2 * army.pace * planet.distance(here.name, army.to)
+        due = 2 * army.arrives - army.left
         if army.state == "lost" and not army.noticed and here.year > due + 2:
             army.noticed = True
             here.note(f"stopped waiting for the army it sent to {army.to}", army.event, gave_up=army.event)

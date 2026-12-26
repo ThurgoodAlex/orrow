@@ -8,18 +8,18 @@ const REDS = ["#B8322E", "#A32A36", "#C6483A", "#96263A"], PALE = ["#EAD9B8", "#
 const SOON = 1; // you can see an army on the hills this many years before it gets here
 
 // Who is walking, and where in the line. along is forward, and across is to the side.
-export function party({ kind, event, count = 1, suitor, arms }) {
+export function party({ kind, event, count = 1, suitor, arms, riders }) {
   const n = kind === "messenger" || suitor ? 1 : kind === "traders" ? 2 : kind === "builders" ? 4 : clamp(count, 1, 10), rows = kind === "army" ? 2 : 1;
   return Array.from({ length: n }, (_, i) => {
     const seed = event * 7 + i * 13, cloth = { army: REDS, traders: PALE, family: WARM, messenger: ["#6FC8AE"], builders: WARM }[kind];
     return { seed, kind: seed, cloth: cloth[Math.floor(hash(seed, 5) * cloth.length)], age: kind === "family" && i > 1 ? 6 + hash(seed, 6) * 9 : 22 + hash(seed, 7) * 26,
-      armed: kind === "army", shield: arms, flag: kind === "army" && i === 0, bundle: kind === "family" && i < 2, lantern: kind === "family" && i === 0, holds: kind === "builders" && i % 2 === 0 ? "shovel" : undefined,
-      along: -Math.floor(i / rows) * 13 - (i % rows) * 5 - (hash(seed, 8) - .5) * 3, across: (i % rows) * 8 + (hash(seed, 9) - .5) * 4 };
+      armed: kind === "army", shield: arms, flag: kind === "army" && i === 0, rides: riders && (kind === "army" || kind === "messenger"), bundle: kind === "family" && i < 2, lantern: kind === "family" && i === 0, holds: kind === "builders" && i % 2 === 0 ? "shovel" : undefined,
+      along: -Math.floor(i / rows) * (riders ? 27 : 13) - (i % rows) * (riders ? 11 : 5) - (hash(seed, 8) - .5) * 3, across: (i % rows) * 8 + (hash(seed, 9) - .5) * 4 };
   });
 }
 // One of them. way is 1 when they're walking right, and -1 when they're walking left.
 export function traveler(p, g, who, { x, z, s, step = 0, gait = 0, shot = 0 }, way, t) {
-  if (who.flag) flag(g, x - way * 4 * s, z, s, way, t);
+  if (who.flag) flag(g, x - way * (who.rides ? 9 : 4) * s, z - (who.rides ? 7 * s : 0), s, way, t);
   if (who.bundle) { dab(g, x - way * 4.6 * s, z - 12 * s, x - way * 5.6 * s, z - 15 * s, 6 * s, "#7A5240"); dab(g, x - way * 5 * s, z - 15 * s, x - way * 6 * s, z - 16.5 * s, 3 * s, "#C89A6A"); }
   p.person(g, x, z, s, { ...who, spear: who.armed ? way : 0, way }, { step, gait, shot });
   if (who.lantern) lamp(g, x + way * 6 * s, z - 10 * s, 1.8 * s);
@@ -82,7 +82,8 @@ export function onTheRoad(p, v, t, since, still) {
   const found = party(v).map((who, i) => {
     if (v.fight) { // they come in as a line, and then both lines keep stepping in and falling back
       const side = p.side(v.town), a = t * 1.5 + hash(who.seed, 3) * 2, off = moving || still ? 0 : -side * (3 + 6 * Math.sin(a)), left = far - walked;
-      const x = to[0] + side * (24 + Math.floor(i / 5) * 17 + (i % 2) * 5) - ux * left + off, y = to[1] - 26 + (i % 5) * 13 - uy * left, s = p.size(y);
+      const [rows, high, deep] = v.riders ? [4, 18, 30] : [5, 13, 17]; // horses need more room
+      const x = to[0] + side * (24 + Math.floor(i / rows) * deep + (i % 2) * deep * .3) - ux * left + off, y = to[1] - 26 + (i % rows) * high - uy * left, s = p.size(y);
       return put(x, y, who, -side, (moving ? walked : off) / s * .52, moving ? 1 : clamp(Math.abs(Math.cos(a)) * 2.5, 0, 1), moving || still ? 0 : shotAt(who.seed, t));
     }
     const turn = leaving ? -1 : 1, x = from[0] + ux * (d + turn * who.along) - uy * who.across * 2.2, y = from[1] + uy * (d + turn * who.along) + who.across, s = p.size(y);
