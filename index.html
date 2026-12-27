@@ -76,6 +76,9 @@
       <button type="button" data-act="forest">Grow a forest</button>
       <button type="button" data-act="fog">Send fog</button>
       <button type="button" data-act="sickness">Send a sickness</button>
+      <button type="button" data-act="offer">Offer silver</button>
+      <button type="button" data-act="numb">Go numb</button>
+      <button type="button" data-act="answer">Answer</button>
       <button type="button" id="end">Stay silent</button>
       <button type="button" id="cancel" hidden>Never mind</button>
     </div>
@@ -151,7 +154,7 @@ const names = new Intl.ListFormat("en");
 const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.place}|${event.what}|${event.caused_by}`;
 
 const $ = id => document.getElementById(id);
-const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone", storm: "a storm", river: "melting the river", mountain: "raising a mountain", dream: "a dream", sign: "a sign", forest: "a forest", fog: "fog", sickness: "a sickness" };
+const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone", storm: "a storm", river: "melting the river", mountain: "raising a mountain", dream: "a dream", sign: "a sign", forest: "a forest", fog: "fog", sickness: "a sickness", offer: "silver", numb: "going numb", answer: "an answer" };
 const DREAMS = { planet: "you, breathing under the floor", neighbors: "the people next door", hills: "lamps past the hills" };
 let DEATHS = [], COST = {}; // filled in from villager.py and powers.py
 let EXTRA = 0;
@@ -215,6 +218,12 @@ function drawVillage(village, others, everyone, year) {
   if (village.grove !== null) land.push(`The planet's forest has been growing since year ${log[village.grove].year}.`);
   if (village.sign !== null) land.push(`They ${log[village.sign].what} in year ${log[village.sign].year}. ${{ kind: "They say it's a promise.", cruel: "They say it's a warning.", "a rock": "They say it's nothing at all." }[village.reading] ?? "They don't agree about what it means."}`);
   if (land.length) box.append(el("p", land.join(" "), "feelings"));
+  const known = [], sided = side => alive.filter(p => p.side === side).length;
+  if (village.current !== null) known.push(`They ran a current through the silver in year ${log[village.current].year}, and they're waiting to see what you do.`);
+  if (village.awake !== null) known.push(`They've known you're alive since year ${log[village.awake].year}. Listeners: ${sided("Listener")}. Drillers: ${sided("Driller")}.${village.leans ? ` It's a village of ${village.leans}s.` : ""}`);
+  if (village.question !== null) known.push(`They asked you: ${questionOf(village)}`);
+  if (village.numb !== null) known.push(`You stopped feeling anything there in year ${log[village.numb].year}.`);
+  if (known.length) box.append(el("p", known.join(" "), "feelings"));
 
   if (alive.length) {
     const table = el("table");
@@ -235,7 +244,7 @@ function drawVillage(village, others, everyone, year) {
         body.insertRow().append(th);
       }
       const row = body.insertRow();
-      row.append(el("td", p.name), el("td", p.age, "num"), el("td", p.food, "num"), el("td", p.belief));
+      row.append(el("td", p.name), el("td", p.age, "num"), el("td", p.food, "num"), el("td", p.side ? `${p.belief} (${p.side})` : p.belief));
     }
     box.append(table);
   } else {
@@ -296,6 +305,7 @@ const strengthLeft = () => turn.reduce((left, act, i) => left - costOf(act.split
 function actName(act) {
   const [kind, targets] = act.split(":");
   const [first, second] = targets?.split("/") ?? (["silence", "lift"].includes(kind) ? [] : [valleys[0].name]);
+  if (kind === "answer") return `saying ${second} to ${first}`;
   if (kind === "dream") return `a dream in ${first} about ${DREAMS[second ?? "planet"]}`;
   return ACT_NAMES[kind] + (second ? ` between ${first} and ${second}` : first ? ` on ${first}` : "");
 }
@@ -407,11 +417,11 @@ function drawActs() {
     : `It's about to be year ${year}. What do you do in ${valley.name}? Pick as much as you have the strength for, in any valley, then end your turn and let ten years go by.`;
   $("famine").textContent = famineLine(before.warnings);
   $("famine").hidden = !before.warnings.length;
-  $("strength").textContent = `Strength: ${left} of 10. ${Object.entries(COST).filter(([, cost]) => cost).map(([kind]) => `${costOf(kind)} for ${ACT_NAMES[kind]}`).join(", ")}. Some comes back every turn, and more if you stay silent.${tookStrength(choosing * 10)}`;
+  $("strength").textContent = `Strength: ${left} of 10. ${Object.entries(COST).filter(([kind, cost]) => cost && !(kind in KNOWN && !whoKnows(kind).length)).map(([kind]) => `${costOf(kind)} for ${ACT_NAMES[kind]}`).join(", ")}. Some comes back every turn, and more if you stay silent.${tookStrength(choosing * 10)}`;
   for (const button of document.querySelectorAll("[data-act]")) {
     const kind = button.dataset.act;
-    button.disabled = here === 0 || costOf(kind) > left || (kind === "mountain" && here < 2);
-    button.hidden = kind === "lift" && valley !== valleys[0]; // the stone is in the first valley
+    button.disabled = here === 0 || costOf(kind) > left || (kind === "mountain" && here < 2) || (kind in KNOWN && !whoKnows(kind).length);
+    button.hidden = kind === "lift" && valley !== valleys[0] || kind in KNOWN && !whoKnows(kind).length; // the stone is in the first valley
   }
   $("end").textContent = turn.length ? "End turn" : "Stay silent";
   $("end").disabled = here === 0 && !turn.length && !before.anyone;
@@ -454,11 +464,18 @@ function livingVillages() {
   return before.villages.map(village => village.name).filter(name => before.people.some(p => p.village === name && p.status === "alive"));
 }
 
+// These only work on a village that knows you're alive, and you can only answer one that asked you something.
+const KNOWN = { offer: village => village.awake !== null, numb: village => village.awake !== null && village.numb === null, answer: village => village.question !== null };
+const whoKnows = kind => livingVillages().filter(name => KNOWN[kind](before.villages.find(village => village.name === name)));
+const questionOf = village => log[village.question].what.slice(18); // without "asked the planet, "
+
 // Some acts need a village, and a mountain needs two. The others happen to the whole valley.
 function pickTarget(kind) {
   const names = livingVillages();
   const where = { storm: "Where does the storm go?", sign: "Which village finds it?", forest: "Which village does it grow around?", sickness: "Which village gets sick?" }[kind];
   if (where) return askTarget(where, names.map(name => [name, `${kind}:${name}`]));
+  if (kind === "offer" || kind === "numb") return askTarget(kind === "offer" ? "Who gets the silver?" : "Which village do you stop feeling?", whoKnows(kind).map(name => [name, `${kind}:${name}`]));
+  if (kind === "answer") return askTarget("What do you say?", whoKnows(kind).flatMap(name => ["yes", "no"].map(said => [`${said === "yes" ? "Yes" : "No"}, to ${name}: ${questionOf(before.villages.find(village => village.name === name))}`, `answer:${name}/${said}`])));
   if (kind === "dream") return askTarget("Who dreams, and what about?", names.flatMap(name => Object.entries(DREAMS).map(([topic, about]) => [`${name}: ${about}`, `dream:${name}/${topic}`])));
   if (kind === "mountain") {
     const pairs = names.flatMap(dry => names.filter(other => other !== dry).map(other => [dry, other]));
@@ -542,7 +559,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "arms.py", "war.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "marches.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "arms.py", "war.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "awakening.py", "marches.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);

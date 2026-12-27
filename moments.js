@@ -22,6 +22,14 @@ export const KINDS = {
   split: { is: e => /^couldn't agree about/.test(e.what), weight: 7, mood: "bad", say: e => `${e.who} ${e.what}.` },
   prophet: { is: e => e.details.prophet === true, weight: 5, mood: "odd", quiet: 10, say: e => `${short(e.who)} had a dream, and people in ${e.place} believe it.` },
   meaning: { is: e => typeof e.details.reading === "string", weight: 5, mood: "odd", say: e => `${e.who} ${e.what}.` },
+  current: { is: e => e.details.current === true, weight: 10, mood: "odd", say: e => `${e.who} ran a current through your silver. They're waiting to see what you do.`,
+    until: (e, after) => after.find(x => x.place === e.place && (x.details.current === false || x.details.awake !== undefined))?.year ?? Infinity },
+  awake: { is: e => e.details.awake !== undefined, weight: 9, mood: "odd", say: e => `${e.who} knows that you're alive, and that ${e.details.awake === "kind" ? "you're kind" : "you can be hurt"}.` },
+  onlyMetal: { is: e => e.details.current === false, weight: 7, mood: "bad", say: e => `${e.who} decided that your silver is only a strange kind of metal.` },
+  asked: { is: e => e.details.question !== undefined, weight: 7, mood: "odd", say: e => `${e.who} is asking you, ${e.what.slice(18)}`,
+    until: (e, after) => after.find(x => x.place === e.place && x.details.heard !== undefined)?.year ?? Infinity },
+  leans: { is: e => Boolean(e.details.leans), weight: 6, mood: "odd", quiet: 20, say: e => `${e.who} ${e.what}.` },
+  parted: { is: e => e.details.sided !== undefined, weight: 6, mood: "bad", quiet: 15, say: e => `${e.who} ${e.what}.` },
   war: { is: e => /^went to war with /.test(e.what), weight: 9, mood: "bad", with: e => e.what.slice(17), say: e => `${e.who} ${e.what}.` },
   peace: { is: e => e.details.peace_with !== undefined, weight: 6, mood: "good", with: e => e.details.peace_with, say: e => `${e.who} and ${e.details.peace_with} aren't at war anymore.` },
   hunger: { is: e => e.details.begging === true, weight: 7, mood: "bad", quiet: 20, lasts: 2, say: e => /^begged/.test(e.what) ? `${e.who} is begging you for food.` : `${e.who} is running out of food.`,
@@ -64,7 +72,7 @@ export const KINDS = {
   fortFell: { is: e => e.details.fort === false, weight: 6, mood: "bad", quiet: 20, say: e => `${e.who} ${e.what.replace("the ground shook", "you shook")}.` },
   caught: { is: e => e.details.caught !== undefined, weight: 8, mood: "bad", far: true, with: e => e.details.caught, say: e => e.details.winner === e.place ? `${e.who}'s airship caught the army from ${e.details.caught} before it got there.` : `The army from ${e.details.caught} shot down ${e.who}'s airship.` },
   scar: { is: e => e.details.scar >= 3 && /^had its ground torn up/.test(e.what), weight: 6, mood: "bad", quiet: 40, say: e => `Nothing much will grow where ${e.who} fought.` },
-  leaving: { is: e => e.details.leaving !== undefined, weight: 6, mood: "bad", far: true, quiet: 20, say: e => `People are leaving ${e.who} for ${e.what.replace(/^.* leave for /, "")}.` },
+  leaving: { is: e => e.details.leaving !== undefined && !e.details.sided, weight: 6, mood: "bad", far: true, quiet: 20, say: e => `People are leaving ${e.who} for ${e.what.replace(/^.* leave for /, "")}.` },
   arrived: { is: e => /^took in /.test(e.what), weight: 5, mood: "good", quiet: 20, say: e => `${e.who} ${e.what}.` },
 };
 const MANY = 5; // this many deaths in one village in one year is news

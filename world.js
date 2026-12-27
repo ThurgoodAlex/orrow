@@ -4,7 +4,7 @@ import { loadSim } from "./sim.js";
 import { History, SIGNS, TOWNS, lookAt, short } from "./story.js";
 import { Atlas } from "./atlas.js";
 import { Globe } from "./globe.js";
-import { asksLine, famineLine } from "./warning.js";
+import { asksLine, famineLine, waitingLine } from "./warning.js";
 import { findMoments } from "./moments.js";
 import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
@@ -12,14 +12,16 @@ const $ = id => document.getElementById(id);
 const OPENING_SEED = 8042; // a wedding in year 1, under a roof that a shake brings down, and two villages that usually last
 const YEAR_MS = 2300, ACT_YEAR_MS = 5200, RUB_LIFE = 13;
 const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], silence: ["Stay silent", "stayed silent"], lift: ["Lift the stone", "lifted the stone"], storm: ["Send a storm", "sent a storm"], river: ["Melt the river", "melted the river"], mountain: ["Raise a mountain", "raised a mountain"],
-  dream: ["Send a dream", "sent a dream"], sign: ["Leave a sign", "left a sign"], forest: ["Grow a forest", "grew a forest"], fog: ["Send fog", "sent fog"], sickness: ["Send a sickness", "sent a sickness"] };
+  dream: ["Send a dream", "sent a dream"], sign: ["Leave a sign", "left a sign"], forest: ["Grow a forest", "grew a forest"], fog: ["Send fog", "sent fog"], sickness: ["Send a sickness", "sent a sickness"],
+  offer: ["Offer silver", "offered silver"], numb: ["Go numb", "went numb"], answer: ["Answer", "answered"] }; // the last three only work on a village that knows you're alive
 // The acts that go to one village, and what you're asked when you pick one.
 const TO_ONE = { storm: ["Which village?", "The storm stays over the one you pick."], dream: ["Who should dream?", "One person will wake up with it. Everyone else decides whether to believe them."], sign: ["Who should find it?", "It'll be something strange, and it won't do anything. They'll have to decide what it means."],
-  forest: ["Which village?", "The trees take five years to grow. After that they give a little food, and they can hide the village from an army."], sickness: ["Which village?", "It starts with three people, and travelers can carry it to other places. Rain washes it away."] };
+  forest: ["Which village?", "The trees take five years to grow. After that they give a little food, and they can hide the village from an army."], sickness: ["Which village?", "It starts with three people, and travelers can carry it to other places. Rain washes it away."],
+  offer: ["Who gets it?", "You push silver up out of the ground. It helps with the harvest for ten years, and it wins people over, but the Drillers might go looking for more."], numb: ["Under which village?", "You'll stop feeling it for twenty years. Their digging can't hurt you, their silver goes dark, and the Listeners there will think you've gone."] };
 const DREAMS = { planet: ["You, breathing under the floor", "you"], neighbors: ["The people next door", "the people next door"], hills: ["Lamps, somewhere past the hills", "the hills"] };
 const named = act => act.split(":")[0], targets = act => (act.split(":")[1] || "").split("/").filter(Boolean); // "storm:Low Tansy", "mountain:Cutter's Rest/Low Tansy"
 const split = written => written.split(";").filter(Boolean); // a turn, as a list of acts
-const ACT_COLOR = { rain: "#8cc8e8", shake: "#f08aa0", silence: "#b7a9cc", lift: "#7fe8c6", storm: "#6f86d6", river: "#4fb3bf", mountain: "#e0a0d8", dream: "#b9b2ff", sign: "#ffd27a", forest: "#74c98c", fog: "#d9dcea", sickness: "#bccb62" };
+const ACT_COLOR = { rain: "#8cc8e8", shake: "#f08aa0", silence: "#b7a9cc", lift: "#7fe8c6", storm: "#6f86d6", river: "#4fb3bf", mountain: "#e0a0d8", dream: "#b9b2ff", sign: "#ffd27a", forest: "#74c98c", fog: "#d9dcea", sickness: "#bccb62", offer: "#d6e2ff", numb: "#8d7fc0", answer: "#ffe8a8" };
 const AND = new Intl.ListFormat("en");
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -54,6 +56,7 @@ function place(at) {
   if (at.field !== undefined) { const [x, y] = p.fields[at.field]; return [x - (at.field ? 30 : 54), y + (p.wide ? 44 : 38)]; }
   if (at.stones) return p.stones;
   if (at.sign !== undefined) return p.signPos(at.sign);
+  if (at.gift !== undefined) return p.sidePos(at.gift, 3);
   if (at.forge !== undefined) return p.forgePos(at.forge);
   if (at.works) return p.worksPos(...at.works);
   if (at.mine !== undefined) { const [x, y] = p.minePos(at.mine); return [x + (at.beside ? 34 : 0), y + (at.beside ? 14 : 0)]; }
@@ -75,9 +78,14 @@ function buildScene(at, extra = {}) {
   for (const h of houses) if (h.town === 2 && h.fallen === null) { h.x += (hash(h.n, at) - .5) * 20; h.y += (hash(at, h.n) - .5) * 10; }
   const dry = TOWNS.map(town => { let bad = 0, n = 0; for (let y = Math.max(1, at - 4); y <= at; y++) for (const e of hist.inYear(y)) if (e.who === "the weather" && e.place === town) { n++; if (e.what === "was bad") bad += y > at - 2 ? 1.25 : .8; } return n ? clamp(bad / n - .22, 0, 1) : .1; });
   const left = town => { const e = hist.emptied(TOWNS.indexOf(town), at); return e && at - e.year; }; // years since the last person died
+  const since = id => id == null ? null : at - hist.log[id].year;
+  const awakened = v => { // what they know about you, which side they're on, and what you've done about it
+    const sided = v ? living.filter(p => p.village === v.name && p.side) : [];
+    return { awake: v?.awake != null, knew: since(v?.awake), lesson: v?.lesson ?? null, leans: v?.leans ?? null, listeners: sided.length ? sided.filter(p => p.side === "Listener").length / sided.length : .5, sided: sided.length, numb: since(v?.numb), given: since(v?.given), asking: v?.question != null, waiting: v?.current != null };
+  };
   const village = town => { // the habit, and the mine if they have one
     const v = state.villages.find(v => v.name === town), caved = hist.stories.some(s => s.kind === "mine" && !s.sulfur && TOWNS[s.town] === town && s.year <= at && at - s.year < 12);
-    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), holy: v?.holy ?? null, faith: v?.faith ?? null, rules: v?.rules ?? [], powder: v?.powder != null, shut: v?.shut != null, heat: v?.heat || 0, wrong: v?.wrong ?? null, horses: v?.horses != null, fort: v?.fort != null, ruin: v?.fort == null && v?.fort_lost != null ? hist.fortFell(v.fort_lost, at) : null, scar: v?.scar || 0, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine, grove: hist.groveIn(town, at), sign: hist.signIn(town, at), reading: v?.reading ?? null, sick: state.people.filter(p => p.status === "alive" && p.village === town && p.sick != null).length };
+    return { habit: v?.habit || null, soil: v?.soil != null, shadow: v?.shadow != null, age: v?.age || "Stone", woods: v?.woods ?? 10, ...hist.metalIn(TOWNS.indexOf(town), at), holy: v?.holy ?? null, faith: v?.faith ?? null, rules: v?.rules ?? [], powder: v?.powder != null, shut: v?.shut != null, heat: v?.heat || 0, wrong: v?.wrong ?? null, horses: v?.horses != null, fort: v?.fort != null, ruin: v?.fort == null && v?.fort_lost != null ? hist.fortFell(v.fort_lost, at) : null, scar: v?.scar || 0, mine: v?.mine || false, depth: v?.depth || 0, caved: caved && !v?.mine, grove: hist.groveIn(town, at), sign: hist.signIn(town, at), reading: v?.reading ?? null, sick: state.people.filter(p => p.status === "alive" && p.village === town && p.sick != null).length, ...awakened(v) };
   };
   const towns = TOWNS.map(town => ({ settled: state.people.some(p => p.village === town) || hist.emptied(TOWNS.indexOf(town), at) !== null, ...village(town), left: left(town), alive: living.filter(p => p.village === town).length, harvest: hist.inYear(at).some(e => e.who === "the weather" && e.place === town && e.what === "was good") || at === 0 ? "good" : "bad" }));
   const washedOut = v => { const id = v?.cut_off?.[TOWNS[1]]; return id !== undefined && hist.log[id]?.what !== "raised a mountain"; }; // a flood took the crossing
@@ -89,7 +97,8 @@ function buildScene(at, extra = {}) {
   const feels = (from, to) => state.villages.find(v => v.name === from)?.feelings[to] || { trust: 0, fear: 0, met: null };
   const low = feels(TOWNS[0], TOWNS[1]), cut = feels(TOWNS[1], TOWNS[0]), now = hist.scenesOf(at);
   [0, 1].forEach(t => { if (towns[t].shadow) dry[t] = Math.min(1, dry[t] + .35); }); // no rain gets past the mountain
-  const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, sick: Boolean(p.sick), hears: Boolean(p.hears), prophet: p.prophet != null, seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
+  const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, sick: Boolean(p.sick), hears: Boolean(p.hears), side: p.side, prophet: p.prophet != null, seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
+  for (const h of houses) { const sided = (rooms.get(h.n) || []).filter(p => p.side), l = sided.filter(p => p.side === "Listener").length; h.side = sided.length ? l * 2 >= sided.length ? "Listener" : "Driller" : null; }
   const made = { year: at, state, houses, dry, towns, people, graves: kept, spots, now, stoneUp: now.act === "lifted the stone",
     scars: houses.filter(h => h.fallen !== null && hist.broughtBy(h.fell) === "shake" && h.fallen < 45).map(h => ({ x: h.x, y: h.y, fresh: 1 - h.fallen / 45 })),
     marks: spots.filter(s => s.story.mark).map(s => ({ x: s.x, y: s.y, kind: s.story.mark })),
@@ -98,6 +107,8 @@ function buildScene(at, extra = {}) {
     ridges: hist.ridges.filter(r => r.year <= at).map(r => r.pair),
     washed: washedOut(state.villages.find(v => v.name === TOWNS[0])),
     met: low.met !== null, trust: Math.min(low.trust, cut.trust), fear: [low.fear, cut.fear], ...extra };
+  const run = hist.inYear(at).find(e => e.details.current), lit = hist.inYear(at).some(e => e.details.lights);
+  if (!opening && (run || lit)) made.current = run ? TOWNS.indexOf(run.place) : null; // the year your silver lights up, and where the current went in
   made.watch = [...new Set(hist.watchFires(at).map(f => TOWNS.indexOf(f.town)))];
   made.wars = hist.wars.filter(w => w.start.year <= at && (w.end === null || w.end > at)).map(w => w.pair);
   made.torn = opening ? [] : hist.battlefields(at, state).map(({ town, pair, ...field }) => { const [x, y] = pair ? paint.battlefield(pair) : paint.road(town).to; return { ...field, x, y }; });
@@ -224,6 +235,9 @@ function show(to, { animate = false } = {}) {
     if (n.act === "left a sign") lasting.signOn = on.map(name => TOWNS.indexOf(name));
     lasting.lifting = scene.fog === null && hist.fogIn(year - 1) !== null && !calm;
     if (n.act === "grew a forest") lasting.growOn = on.map(name => TOWNS.indexOf(name));
+    if (n.act === "offered silver") lasting.giveOn = on.map(name => TOWNS.indexOf(name));
+    if (n.act === "went numb") lasting.numbOn = on.map(name => TOWNS.indexOf(name));
+    if (n.act === "answered") Object.assign(lasting, { answerOn: on.map(name => TOWNS.indexOf(name)), said: hist.inYear(year).find(e => e.who === "the planet").details.answer });
     const dreamt = n.act === "sent a dream" && hist.inYear(year).find(e => e.details.dream && e.who !== "the planet"), bed = dreamt && spot(hist.homeAt(dreamt.who, dreamt.id).house);
     if (bed) lasting.dream = { ...bed, topic: dreamt.details.dream };
     if (n.act === "sent a storm") lasting.stormOn = on.map(name => TOWNS.indexOf(name));
@@ -252,7 +266,8 @@ const caption = () => isFar() ? atlas.caption(year) : hist.caption(year);
 function warn() {
   const text = looking || opening || isFar() ? "" : famineLine(scene.state.warnings);
   const asks = looking || opening || isFar() || year % 10 ? "" : asksLine(scene.state.villages, sim.patience); // they ask in the last year of a turn
-  if ($("asks").textContent !== asks) $("asks").textContent = asks;
+  const waiting = looking || opening || isFar() ? "" : waitingLine(scene.state.villages.map(v => hist.sinceEvent(v.current ?? v.question, year) ? v : { ...v, current: null, question: null }), v => hist.asked(v.question)), wants = [waiting, asks].filter(Boolean).join(" ");
+  if ($("asks").textContent !== wants) $("asks").textContent = wants;
   if ($("famine").textContent !== text) $("famine").textContent = text; // so it's only read out when it changes
 }
 
@@ -308,16 +323,19 @@ function choose(index) {
   else if (!atlas.aliveIn(here, year)) say(hist.caption(year), "There are still people in your other valleys. Pull out to see all of Orrow, or act here anyway.");
   else say(hist.caption(year), taught || turn.length ? `${stirs()}What do you do? ${how}` : `What do you do? ${how} You can also swipe down for rain, or press and hold to shake.`);
   $("play").textContent = "Play";
-  const known = Object.keys(ACTS).filter(act => act !== "silence" && (act !== "lift" || here === 0)); // the stone is by Low Tansy
+  const known = Object.keys(ACTS).filter(act => act !== "silence" && (act !== "lift" || here === 0) && (!(act in KNOWN) || whoKnows(act).length)); // the stone is by Low Tansy
   meter(left(), sim.took(index * 10));
   choices(picked(), ...known.map(act => {
-    const b = button(ACTS[act][0], () => pickTarget(act)), cost = costOf(act);
+    const b = button(act === "answer" && whoKnows(act).length === 1 ? `Answer ${whoKnows(act)[0]}` : ACTS[act][0], () => pickTarget(act)), cost = costOf(act);
     b.append(el("small", String(cost), { ariaLabel: `, takes ${cost} strength` }));
     if (tired(act)) { b.disabled = true; b.title = `You need ${cost} strength. You have ${left()}.`; }
     return b;
   }), button(turn.length ? "End turn" : "Stay silent", endTurn, "main"), back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"));
 }
 
+// Some acts only work on a village that knows you're there. These are the villages here that you could do each of them to.
+const KNOWN = { offer: v => v.awake !== null, numb: v => v.awake !== null && v.numb === null, answer: v => v.question !== null };
+const whoKnows = act => hist.stateAt(choosing * 10).villages.filter(v => KNOWN[act](v) && atlas.alive[v.name][choosing * 10] && !(act !== "offer" && turn.some(done => named(done) === act && targets(done)[0] === v.name))).map(v => v.name);
 // Each act costs a little more than it would have if you'd done nothing else this turn.
 const costOf = (act, before = turn.length) => sim.costs[named(act)] + sim.extra * before;
 const left = () => turn.reduce((strength, act, i) => strength - costOf(act, i), sim.strength(choosing * 10));
@@ -326,8 +344,9 @@ const tired = act => left() < costOf(act);
 function did(act, tense = 1) {
   const kind = named(act), on = targets(act), where = on[0] || sim.map.valleys[0].name, verb = ACTS[kind][tense];
   if (kind === "mountain") return `${verb} between ${on[0]} and ${on[1]}`;
+  if (kind === "answer") return `${tense ? "said" : "Say"} ${on[1]} to ${where}`;
   if (kind === "dream") return `${verb} to ${where} about ${DREAMS[on[1] ?? "planet"][1]}`;
-  return ["silence", "lift"].includes(kind) ? verb : `${verb} ${{ shake: "", river: "in ", sign: "in ", forest: "around " }[kind] ?? "to "}${where}`;
+  return ["silence", "lift"].includes(kind) ? verb : `${verb} ${{ shake: "", river: "in ", sign: "in ", forest: "around ", numb: "under " }[kind] ?? "to "}${where}`;
 }
 // What you've picked for this turn. Tap one to take it back.
 function picked() {
@@ -347,11 +366,16 @@ function pickTarget(act) {
   if (tired(act)) return;
   const alive = TOWNS.filter(town => town && atlas.alive[town][choosing * 10]), back = button("Never mind", () => choose(choosing), "plain");
   const dry = pair => { say("Which side goes dry?", "The rain won't get past the mountain. The other side keeps it."); choices(...pair.map((name, i) => button(name, () => doAct(`mountain:${name}/${pair[1 - i]}`))), back); };
+  if (act === "answer") {
+    const names = whoKnows(act), reply = name => { say(`${name} asked you, “${hist.asked(hist.stateAt(choosing * 10).villages.find(v => v.name === name).question)}”`, "They'll believe you, whether it's true or not. You can also say nothing, and they'll notice that too."); choices(...["yes", "no"].map(word => button(word === "yes" ? "Yes" : "No", () => doAct(`answer:${name}/${word}`))), back); };
+    if (names.length === 1) return reply(names[0]);
+    say("Who do you answer?"); return choices(...names.map(name => button(name, () => reply(name))), back);
+  }
   if (TO_ONE[act]) {
     if (!alive.length) { say("Nobody lives here.", `${{ storm: "A storm", dream: "A dream", sign: "A sign", forest: "A forest", sickness: "A sickness" }[act]} needs a village.`); return choices(back); }
     const about = name => { say(`What does someone in ${name} dream about?`, "If they already think you're cruel, they'll take any dream as a warning."); choices(...sim.dreams.map(topic => button(DREAMS[topic][0], () => doAct(`dream:${name}/${topic}`))), back); };
     say(...TO_ONE[act]);
-    return choices(...alive.map(name => button(name, () => act === "dream" ? about(name) : doAct(`${act}:${name}`))), back);
+    return choices(...(act in KNOWN ? whoKnows(act) : alive).map(name => button(name, () => act === "dream" ? about(name) : doAct(`${act}:${name}`))), back);
   }
   if (act === "mountain") {
     if (alive.length < 2) { say(alive.length ? `${alive[0]} is the only village here.` : "Nobody lives here.", "A mountain needs two, so it can stand between them."); return choices(back); }
@@ -525,7 +549,7 @@ function openDiary(name) {
   const buttons = el("div", null, { className: "buttons" });
   if (d.alive && scene.spots.length) buttons.append(button("Look back through their eyes", () => theirStories(name), "main"));
   buttons.append(closer());
-  openBook(`${d.name}'s diary`, el("h2", d.name), el("p", `${d.alive ? `Age ${d.age}` : d.end} ${d.alive ? "· " : ""}${d.where} · ${d.came}`, { className: "soft" }), facts, pages, buttons);
+  openBook(`${d.name}'s diary`, el("h2", d.name), el("p", `${d.alive ? `Age ${d.age}` : d.end} ${d.alive ? "· " : ""}${d.side ? `${d.side} · ` : ""}${d.where} · ${d.came}`, { className: "soft" }), facts, pages, buttons);
   chosen = name; scene.chosen = name;
 }
 
@@ -560,6 +584,16 @@ function whisperLines(town) { // what your quieter acts have left here
   if (grove !== null && grove < 40) said.push(grove < 5 ? `The forest you grew is still small. It'll be big enough to hide in ${5 - grove === 1 ? "next year" : `in ${5 - grove} years`}.` : "The forest you grew stands around it, and an army could walk right past.");
   if (sign) said.push(`They found ${SIGNS[sign.kind][1]} in year ${sign.year}. ${{ kind: "They've decided it's a promise.", cruel: "They've decided it's a warning.", "a rock": "They've decided it's nothing at all." }[reading] ?? "They haven't decided what it means."}`);
   if (prophets.length) said.push(`They listen to ${AND.format(prophets.map(p => short(p.name)))}, who had a dream once.`);
+  return said.length ? [el("p", said.join(" "), { className: "soft" })] : [];
+}
+
+function nerveLine(town) { // whether they know you're alive, and what they want to do about it
+  const { awake, lesson, leans, listeners, sided, numb, given, waiting } = scene.towns[TOWNS.indexOf(town)], said = [], l = Math.round(listeners * sided), d = sided - l;
+  if (waiting) said.push("They ran a current through you, and they're waiting to see what you do.");
+  if (awake) said.push(`They know you're alive, and that ${lesson === "kind" ? "you're kind" : "you can be hurt"}.`);
+  if (sided) said.push(leans ? `It's a village of ${leans}s, who ${leans === "Listener" ? "only take what you offer" : "go and get what they need"}.` : "They can't agree what to do about it.", `${l} ${l === 1 ? "is a Listener" : "are Listeners"} and ${d} ${d === 1 ? "is a Driller" : "are Drillers"}.`);
+  if (given !== null && given < 10) said.push("They're still using the silver you gave them.");
+  if (numb !== null) said.push(`You can't feel anything there. It'll come back in ${20 - numb} year${numb === 19 ? "" : "s"}.`);
   return said.length ? [el("p", said.join(" "), { className: "soft" })] : [];
 }
 
@@ -605,7 +639,7 @@ function openStories() {
   if (playing) stop();
   const names = town => scene.state.people.filter(p => p.status === "alive" && p.village === town).map(p => button(`${short(p.name)}, ${p.age}`, () => openDiary(p.name)));
   openBook("Stories", el("h2", "Stories"), el("p", scene.spots.length ? "What they talk about this year. Pick one to look underneath." : "Nothing has left a mark on them yet.", { className: "soft" }), rows(scene.spots.map(({ story }) => button(story.title, () => lookBack(story)))),
-    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...waysLine(town), ...whisperLines(town), ...faithLine(town), ...buriedLines(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
+    ...TOWNS.filter((_, t) => scene.towns[t].settled).flatMap(town => [el("h2", town), metalLine(town), ...nerveLine(town), ...waysLine(town), ...whisperLines(town), ...faithLine(town), ...buriedLines(town), ...farLines(town), rows(names(town).length ? names(town) : [el("p", hist.emptied(TOWNS.indexOf(town), year) ? `Nobody lives here now. ${short(hist.emptied(TOWNS.indexOf(town), year).last.who)} was the last, in year ${hist.emptied(TOWNS.indexOf(town), year).year}.` : "Nobody lives here now.", { className: "soft" })])]), closer());
 }
 
 function openMenu() {
@@ -916,7 +950,7 @@ function tick(dt) {
     const step = calm ? 1 : dt / (news.trip ? 1.3 : 2.4);
     far.k = far.to > far.k ? Math.min(far.to, far.k + step) : Math.max(far.to, far.k - step);
     if (far.k === 1 && news.trip && !news.trip.down) attempt(arriveFar);
-    if (isFar()) { const k = far.k; globe.live(far.scene, calm ? 1 : clock, { k: k * k * (3 - 2 * k), u: calm ? .6 : clamp(since * 1000 / (far.scene.acts.length ? ACT_YEAR_MS : YEAR_MS), 0, 1), here, still: calm }); }
+    if (isFar()) { const k = far.k; globe.live(far.scene, calm ? 1 : clock, { k: k * k * (3 - 2 * k), u: calm ? .6 : clamp(since * 1000 / (far.scene.acts.length || far.scene.nerves.currents.length ? ACT_YEAR_MS : YEAR_MS), 0, 1), here, still: calm }); }
     else { news.trip = null; farButton(); if (scene.year !== year) show(year); else { say(caption(), atlas.elsewhere(here, year)); warn(); notice(); } idle(); } // you're down
     return nextYear(since);
   }
@@ -936,7 +970,7 @@ function tick(dt) {
   nextYear(since);
 }
 function nextYear(since) {
-  const acted = isFar() ? far.scene.acts.length : fx.act;
+  const acted = isFar() ? far.scene.acts.length || far.scene.nerves.currents.length : fx.act || scene.current !== undefined;
   if (playing && since * 1000 > (acted ? ACT_YEAR_MS : YEAR_MS)) attempt(() => { if (!atlas.anyone(year)) over(); else if (year >= acts.length * 10) { stop(false); choose(acts.length); } else show(year + 1, { animate: true }); });
 }
 
@@ -957,7 +991,7 @@ try {
   globe = new Globe(paint, sim.map);
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem("orrow")); } catch { /* nothing saved */ }
-  const wanted = new URLSearchParams(location.search), ok = list => list.flatMap(split).every(a => named(a) in sim.costs && targets(a).every((t, i) => named(a) === "dream" && i ? sim.dreams.includes(t) : sim.map.valleys.some(v => v.name === t || v.towns.includes(t))));
+  const wanted = new URLSearchParams(location.search), ok = list => list.flatMap(split).every(a => named(a) in sim.costs && targets(a).every((t, i) => named(a) === "dream" && i ? sim.dreams.includes(t) : named(a) === "answer" && i ? ["yes", "no"].includes(t) : sim.map.valleys.some(v => v.name === t || v.towns.includes(t))));
   const real = n => sim.map.valleys[n] ? Number(n) : 0; // a valley that exists
   const asked = wanted.has("seed") ? { seed: Number(wanted.get("seed")), acts: (wanted.get("acts") || "").split(",").filter(Boolean) } : null;
   // a finished painting behind the title
