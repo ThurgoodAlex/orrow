@@ -20,6 +20,9 @@ export function lookAt(valley) {
   FOE = new RegExp(`^(?:went to war with|took up arms against|took .*'s? side against|fought|mixed up why it was fighting|forgot why it was fighting|laid down its weapons against|feared the planet more than|asked the planet to strike) (${TOWNS.filter(Boolean).join("|")})`);
 }
 const ORES = ["tin", "copper", null]; // what each village digs out of you for bronze
+// The strange things you can leave. The first word is what whispers.py calls it, then its short name, and then what they found.
+export const SIGNS = { stone: ["the warm stone", "a stone that's always warm"], flowers: ["the ring of flowers", "a ring of flowers that never dies"], spring: ["the humming spring", "a spring that hums at night"], tree: ["the silver tree", "a tree with silver leaves"] };
+const DREAMT = { planet: "something breathing under the floor", neighbors: "the people next door, asleep", hills: "lamps, somewhere past the hills" };
 const across = (a, b) => (a === 1) !== (b === 1); // only Cutter's Rest is on the far bank
 const list = new Intl.ListFormat("en");
 const pick = (options, seed) => options[Math.abs(Math.floor(Math.sin(seed * 91.7) * 9973)) % options.length];
@@ -42,11 +45,11 @@ const fieldOf = battle => /plains$/.test(battle.what) ? "on the plains" : "at th
 // What a letter says, told to the planet. A letter only has the sender's own words in it.
 export function retell(sender, words) {
   const act = words.match(/^the planet (.*) in (.*)$/);
-  if (act) return { "shook the ground": `you shook ${act[2]}`, "sent rain": `you sent rain to ${act[2]}`, "sent a storm": `you sent a storm to ${act[2]}`, "lifted the stone": `you lifted a stone in ${act[2]}` }[act[1]] || `you ${act[1]} in ${act[2]}`;
+  if (act) return { "shook the ground": `you shook ${act[2]}`, "sent rain": `you sent rain to ${act[2]}`, "sent a storm": `you sent a storm to ${act[2]}`, "sent a fog": `you sent fog to ${act[2]}`, "sent a dream": `you sent a dream to ${act[2]}`, "grew a forest": `you grew a forest in ${act[2]}`, "sent a sickness": `you sent a sickness to ${act[2]}`, "lifted the stone": `you lifted a stone in ${act[2]}` }[act[1]] || `you ${act[1]} in ${act[2]}`;
   return toYou(words.replace(/^it /, `${sender} `).replace("begged the planet", "begged you"));
 }
 // What they learn about the planet, they learn about you.
-const toYou = text => text.replace("study the planet", "study you").replace("about the planet", "about you").replace("measured the planet", "measured you").replace("the planet's heat", "your heat").replace("what the planet is", "what you are").replace("the planet is only a rock", "you're only a rock").replace("cool the planet", "cool you").replace("believed it, because asking had worked", "believed it when asking worked").replace("the planet is ", "you're ").replace("the planet was ", "you were ").replace("the planet had ", "you had ").replace("the planet wants ", "you want ").replace("the planet", "you");
+const toYou = text => text.replace("study the planet", "study you").replace("about the planet", "about you").replace("measured the planet", "measured you").replace("the planet's heat", "your heat").replace("what the planet is", "what you are").replace("the planet is only a rock", "you're only a rock").replace("cool the planet", "cool you").replace("believed it, because asking had worked", "believed it when asking worked").replace("the planet's forest", "your forest").replace("the planet loves", "you love").replace("the planet is ", "you're ").replace("the planet was ", "you were ").replace("the planet had ", "you had ").replace("the planet wants ", "you want ").replace("the planet", "you");
 const yearsAgo = n => n === 1 ? "a year ago" : `${n} years ago`;
 // A letter or a traveler getting there, in one line. e is the event in the village that got it.
 export function letterLine(e, log) {
@@ -126,12 +129,20 @@ export class History {
   // What brought a house down: "shake" or "storm".
   broughtBy(fall) { return this.log[fall.caused_by]?.what === "sent a storm" ? "storm" : "shake"; }
 
+  // Everyone in this valley who died of a sickness that goes back to one event.
+  fromSickness(id) { return this.here.filter(e => e.what === "died of the sickness" && this.because(e).some(x => x.id === id)).map(e => e.who); }
+  // How old the forest is that you grew around a village, and null if you never did.
+  groveIn(town, year) { const e = this.here.findLast(e => e.place === town && e.year <= year && e.details.grove); return e ? year - e.year : null; }
+  signIn(town, year) { const e = this.here.findLast(e => e.place === town && e.year <= year && e.details.sign); return e ? { kind: e.details.sign, year: e.year } : null; }
+  // How many years the fog has been in the valley, or null if there isn't any.
+  fogIn(year) { const e = this.here.findLast(e => e.who === "the fog" && e.year <= year); return e?.details.fog ? year - e.year : null; }
+
   // One event in plain words, told to the planet. "you" is always the planet.
   phrase(e) {
     if (e.who === "the planet" && e.details.valley && e.details.valley !== VALLEY) return retell("", `the planet ${e.what} in ${e.details.valley}`);
     if (e.details.sender && e.details.words) return `a letter from ${e.details.sender} reached ${e.who}`;
     if (e.details.words) return `${e.who} sent word that ${retell(e.who, e.details.words)}`;
-    if (e.who === "the planet") return { "sent rain": "you sent rain", "shook the ground": "you shook", "stayed silent": "you stayed silent", "lifted the stone": "you lifted the stone" }[e.what] || `you ${e.what.replace(/^was /, "were ")}`;
+    if (e.who === "the planet") return { "sent rain": "you sent rain", "shook the ground": "you shook", "stayed silent": "you stayed silent", "lifted the stone": "you lifted the stone", "sent a fog": "you sent fog" }[e.what] || `you ${e.what.replace(/^was /, "were ")}`;
     if (e.who === "the river") return `the river ${e.what}`;
     if (e.who === "the weather") return `the harvest in ${e.place} ${e.what}`;
     if (e.what === "lost food due to earthquake") return `the shaking cost ${short(e.who)} food`;
@@ -184,6 +195,20 @@ export class History {
       const touched = this.effects(e.id).filter(x => x.place === TOWNS[town] && /kind$/.test(x.what)).map(x => x.who);
       if (touched.length) found.push({ id: `rain${e.id}-${town}`, kind: "rain", event: e, year: e.year, town, at: { field: town }, who: touched, weight: 3 + touched.length / 2, mark: "flowers",
         title: "Flowers by the field", truth: `Year ${e.year}. You sent rain. ${some(touched)} ${touched.length > 1 ? "were" : "was"} hungry when it came.` });
+    }
+    for (const e of log) {
+      const town = TOWNS.indexOf(e.place), d = e.details, add = rest => found.push({ id: `whisper${e.id}`, event: e, year: e.year, town, who: [], mark: null, ...rest });
+      if (d.sign) add({ kind: "sign", holy: d.sign, at: { sign: town }, weight: 14, title: cap(SIGNS[d.sign][0]), truth: `Year ${e.year}. You left it there. It doesn't mean anything. You wanted to see what they'd say.` });
+      if (d.prophet) {
+        const woke = this.log[this.log[e.caused_by].what.startsWith("dreamed") ? e.caused_by : e.id], angry = /is angry$/.test(e.what);
+        add({ kind: "dream", variant: "planet", angry, prophet: e.who, event: woke, at: { door: this.homeAt(e.who, e.id).house }, weight: 11, title: `Where ${short(e.who)} had the dream`, truth: `Year ${e.year}. You showed ${short(e.who)} something breathing under the floor. That was all it was. ${angry ? "They were already afraid of you, so they thought it was a warning." : "They thought it meant that you love them."}` });
+      }
+      if (d.hidden) add({ kind: "hidden", variant: d.hidden, foe: d.sender, at: { edge: town, n: found.length }, weight: 12, title: "Where the army went past", truth: `Year ${e.year}. The army from ${d.sender} was looking for ${e.place}, and walked past it in ${d.hidden === "fog" ? "your fog" : "the forest you grew"}. They could hear people talking.` });
+      if (e.who === "the planet" && e.what === "sent a sickness") {
+        const first = this.effects(e.id).filter(x => x.what === "became sick"), lost = this.fromSickness(e.id);
+        if (first.length) add({ kind: "sickbed", town: TOWNS.indexOf(first[0].place), at: { door: this.homeAt(first[0].who, first[0].id).house }, who: lost, weight: 9 + lost.length, title: "Where the sickness began",
+          truth: `Year ${e.year}. You sent it. It started with ${some(first.map(x => x.who))}${lost.length ? `, and it killed ${lost.length > 4 ? `${lost.length} people` : some(lost)} here` : ", and nobody here died of it"}.` });
+      }
     }
     for (const war of this.wars) {
       if (!war.battles.length) continue;
@@ -289,9 +314,9 @@ export class History {
       const wrong = [...new Map(this.versions(story, state).filter(d => !["true", "old"].includes(d.story)).map(d => [tidy(d.reason), d])).values()].sort((a, b) => ["mixed up", "luck", "sacred"].indexOf(b.story) - ["mixed up", "luck", "sacred"].indexOf(a.story));
       return [wrong[0], wrong.findLast(d => d.who !== wrong[0]?.who)].filter(Boolean).map(d => layer(`${short(d.who)} says`, tidy(d.reason), { "mixed up": { kind: "hunger" }, luck: { kind: "quiet" }, sacred: { kind: "fall", variant: "cruel" } }[d.story], { "mixed up": 4, luck: 9, sacred: 17 }[d.story]));
     }
-    if (story.kind === "fall") {
+    if (story.kind === "fall" || story.kind === "sign") {
       const families = [...new Map(locals.filter(p => ["cruel", "kind"].includes(p.belief)).map(p => [p.belief, p])).values()];
-      return families.map(p => { const { text, kind, variant } = this.told(story, p.name, year, state); return layer(`${short(p.name)} says`, text, { kind, variant }, (variant === "cruel" ? 8 : 5) + cost); });
+      return families.map(p => { const { text, kind, variant, holy } = this.told(story, p.name, year, state); return layer(`${short(p.name)} says`, text, { kind, variant, holy }, (variant === "cruel" ? 8 : 5) + cost + (story.kind === "sign" ? old : 0)); });
     }
     return [];
   }
@@ -456,6 +481,10 @@ export class History {
     const mood = Object.entries(tally).sort((a, b) => b[1] - a[1])[0][0], witnesses = living.filter(p => this.people.get(p.name).from <= story.year).length;
     if (story.kind === "fall" && story.storm && witnesses) return { cruel: "The sky hates us. It chose that house.", kind: "That roof was always rotten.", forgetful: "Nobody was watching the sky for us.", unsure: "The wind came up. Nobody knows why.", "a rock": "Storms happen. It doesn't mean anything." }[mood];
     if (story.kind === "fall") return witnesses === 0 ? "There's always been a mound there." : { cruel: "The ground hates us. It chose that house.", kind: "That roof was always rotten.", forgetful: "Nobody was holding it up anymore.", unsure: "The ground moved. Nobody knows why.", "a rock": "Ground moves sometimes. It doesn't mean anything." }[mood];
+    if (story.kind === "sign") return { kind: "It's a promise. It's looking after us.", cruel: "It's a warning. Don't touch it.", "a rock": "It's just one of those things. You get used to it.", forgetful: "It was left here a long time ago, by someone who forgot about it." }[mood] || "Everyone's got an idea about it, and they're all different.";
+    if (story.kind === "dream") return story.angry ? `${short(story.prophet)} tried to warn us.` : mood === "a rock" ? `${short(story.prophet)} ate something bad, and talked about it for years.` : mood === "cruel" ? "It was a nice dream. It wasn't true." : `${short(story.prophet)} knew what's under the floor.`;
+    if (story.kind === "hidden") return { cruel: "It was only playing with them. We're next.", kind: "The planet put its hand over us.", "a rock": "They couldn't read a map." }[mood] || "We stood very still, and they went past.";
+    if (story.kind === "sickbed") return { cruel: "The planet breathed on us.", kind: "It must have come from somewhere else.", forgetful: "We called, and nobody came." }[mood] || "People get sick. It wasn't anyone's fault.";
     if (story.kind === "door" || story.kind === "hunger") return story.mourners || mood === "forgetful" ? "The planet forgot us that year." : mood === "cruel" ? "The planet took the harvest." : "There wasn't enough to go around. It was nobody's fault.";
     if (story.alone) return `${short(story.event.who)} was never careful with food.`;
     if (story.trade) return "We've always looked after each other.";
@@ -512,6 +541,18 @@ export class History {
       const feel = { house: { kind: "I still think there was a reason.", cruel: "We should have known." }, holy: { "a rock": "All those bowls, and nobody was listening.", kind: "They got it wrong. I don't think we have." }, battle: {}, raid: {}, theft: {}, hunger: {}, diary: {}, sacks: {} }[story.site][belief] || { house: "Every beam was broken the same way.", raid: "I'd only ever heard our side.", theft: "The door was broken, and the shelves were still full.", battle: "There were two kinds of buttons, all mixed up.", hunger: "The next house still had grain in its jars.", diary: "I read it twice. It wasn't what I'd been taught.", holy: "Somebody's great-grandmother left those.", sacks: "Every one of them had another village's mark on it." }[story.site];
       return { text: `${start} ${feel}`, ...story.paints };
     }
+    if (story.kind === "sign") {
+      const it = SIGNS[story.holy][0], look = { kind: "sign", holy: story.holy };
+      if (!here) return { text: `They've got something strange over there. They won't stop talking about ${it}.`, kind: "none" };
+      return { text: `${saw ? start : "It's older than I am."} ${{ kind: "It's a promise. You can tell when you stand next to it.", cruel: "It's a warning. My children aren't allowed near it.", "a rock": "It's odd, and that's all it is.", forgetful: "Somebody left it here for us, and never came back." }[belief] ?? "I've looked at it every day, and I still don't know."}`, ...look, variant: { kind: "kind", cruel: "cruel" }[belief] ?? "" };
+    }
+    if (story.kind === "dream") {
+      if (name === story.prophet) return { text: story.angry ? "I heard it breathing, and it was angry. I know what I heard." : "I heard it breathing. I wasn't scared. It was like being little, and hearing my mother in the next room.", kind: "dream", variant: "planet" };
+      if (!here) return { text: "Someone over there had a dream, and now they all go on about it.", kind: "none" };
+      return { text: `${start} ${belief === "a rock" ? "It was a dream. I have them too." : belief === "cruel" ? "It breathes, all right. So does a wolf." : belief === "kind" ? "I put my ear on the floor that night, and I heard it too." : `${short(story.prophet)} came out shouting before it was light.`}`, kind: "dream", variant: "planet" };
+    }
+    if (story.kind === "hidden") return here ? { text: `${start} ${belief === "kind" ? "The planet hid us." : belief === "cruel" ? "It let us hear every step they took." : "We could hear their boots, and then we couldn't."}`, kind: "hidden", variant: story.variant } : { text: "They say an army got lost over there. I never saw one.", kind: "none" };
+    if (story.kind === "sickbed") return here ? { text: `${start} ${belief === "cruel" ? "It wasn't bad luck. Something wanted us gone." : belief === "kind" ? "The planet would never do that. It came in with a stranger." : "We hung blankets over the windows, and waited."}`, kind: "sickbed" } : { text: "They were sick over there. We stayed on our side.", kind: "none" };
     if (story.kind === "study") {
       if (!here) return { text: "They've got a tower over there. They say they're looking at the ground, but it points at the sky.", kind: "none" };
       if (story.variant) return { text: `${start} ${belief === "kind" ? "It loves us. What else is there to find out?" : "Everybody was so sure, so nobody went up there anymore."}`, kind: "study", variant: "cold" };
@@ -601,6 +642,18 @@ export class History {
       if (mine && e.what === "lost food to the army") add(e, "They took what they could carry. They looked as hungry as we were.");
       if (mine && e.what === "settled" && e.year > 0 && !d.away) add(e, "They let me in, and gave me soup. Nobody's asked where I'm from yet.");
       if (/^took in a stranger/.test(e.what) && near) add(e, "Somebody walked in from nowhere. We made room.", "There's a stranger here. They don't know any of our songs.");
+      if (mine && d.dream) add(e, ...{ planet: ["I dreamed that something was breathing under the floor. I put my hand on it, and it was warm."], neighbors: ["I dreamed about the people next door. They were asleep, and they looked just like us."], hills: ["I dreamed about lamps past the hills. There were so many that I couldn't count them."] }[d.dream]);
+      if (mine && /^told everyone about a dream, and they laughed/.test(e.what)) add(e, "I told them about the dream. They laughed until they cried.", "Nobody believes me. I know what I saw.");
+      if (mine && d.prophet) add(e, /angry$/.test(e.what) ? "I told them that it's angry. They went very quiet." : "I told them that it loves us. They came back the next night to hear it again.");
+      if (mine && d.prophet === false) add(e, "I told them it loved us, and then it did this. I can't look at anyone.");
+      if (mine && /^believed in .*'s dream$/.test(e.what)) add(e, `I listened to ${short(e.what.slice(12, -8))} for hours. I think it's true.`);
+      if (near && d.sign) add(e, kid ? `We found ${SIGNS[d.sign][1]}! I found it first.` : `There's ${SIGNS[d.sign][1]}, out past the last house. It wasn't there yesterday.`);
+      if (mine && / was a (promise|warning)$/.test(e.what) && /^(said|was persuaded) that/.test(e.what)) add(e, /promise$/.test(e.what) ? "I've made up my mind about it. It's a promise." : "I've made up my mind about it. It's a warning.");
+      if (near && !kid && /^argued about what/.test(e.what)) add(e, "We argued about that thing again. My brother left before the soup.", "Everyone shouted, and nobody knows any more than they did.");
+      if (near && !kid && /^couldn't agree about/.test(e.what)) add(e, "Some of them packed up and left tonight. All because of that thing.");
+      if (near && /^saw a forest begin/.test(e.what)) add(e, kid ? "There are baby trees everywhere! I'm taller than all of them." : "There are little trees coming up all around us. Nobody planted them.");
+      if (near && d.hidden) add(e, `We put out the lamps and held our breath. The army went right past us in the ${d.hidden}.`);
+      if (e.who === "the fog" && d.fog) add(e, kid ? "I couldn't see my own feet today." : "Fog. I walked into the same fence twice.", "You can't see the river from the door. You can hear it, though.");
       if (mine && e.what === "became sick") add(e, "My head's hot and my legs won't listen.", "I can hear everyone being quiet outside the door.");
       if (mine && /^got better/.test(e.what)) add(e, /rain/.test(e.what) ? "It rained, and I woke up hungry. I'm better." : "I stood up today. The light's very bright.");
       if (mine && /^began to hear/.test(e.what)) add(e, "The ground said something. I didn't tell anyone.");
@@ -920,6 +973,7 @@ export class History {
       if (down) return "The river went back down. The fields are black with mud, and things grow well in it.";
       return again ? `${again.who} ${again.what}.` : "";
     }
+    const whisper = this.whisperCaption(year, act, on); if (whisper) return whisper;
     if (act.what === "sent a storm") {
       const n = dead.filter(e => e.what === "died in the collapse").length, out = has(/^got out when/).length;
       return `You sent a storm over ${on[0]}. ${fell.length ? `${fell.length === 1 ? "A house" : `${count(fell.length)} houses`} came down${n ? `, and ${died(n).toLowerCase()}` : out ? ", but everyone got out" : ""}.` : "The roofs held."}`;
@@ -927,6 +981,31 @@ export class History {
     if (act.what === "melted the river") return "You melted the river. It came up over the fields and took the crops, and left dark mud behind.";
     if (act.what === "raised a mountain") return `You raised a mountain between ${on[0]} and ${on[1]}. The rain won't reach ${on[0]} now.`;
     return "";
+  }
+
+  // The quiet acts, and what they made of them that same year.
+  whisperCaption(year, act, on) {
+    const all = this.inYear(year), has = test => all.filter(e => test.test(e.what)), [town] = on;
+    if (act.what === "sent a fog") return "You sent fog. Nobody can see across the river, and nobody can find the way in.";
+    if (act.what === "grew a forest") return `You grew a forest around ${town}. The trees only come up to their knees so far.`;
+    if (act.what === "left a sign") { const found = all.find(e => e.details.sign); return found ? `You left something in ${town}: ${SIGNS[found.details.sign][1]}. They're already arguing about what it means.` : `You left something strange in ${town}. Nobody's there to find it.`; }
+    if (act.what === "sent a sickness") {
+      const sick = this.effects(act.id).filter(e => e.what === "became sick"), dead = has(/^died of the sickness$/).filter(e => e.place === town);
+      return sick.length ? `You sent a sickness to ${town}. ${some(sick.map(e => e.who))} ${sick.length > 1 ? "are" : "is"} in bed${dead.length ? `. It's already taken ${dead.length === sick.length ? dead.length > 1 ? "all of them" : "them" : some(dead.map(e => e.who))}` : ""}.` : `You sent a sickness to ${town}. Everyone there has already had it.`;
+    }
+    if (act.what !== "sent a dream") return "";
+    const woke = all.find(e => e.details.dream && e.caused_by === act.id); if (!woke) return `You sent a dream to ${town}. There was nobody to have it.`;
+    const who = short(woke.who), showed = `You showed ${who} ${DREAMT[woke.details.dream]}.`, then = this.effects(woke.id), is = test => then.find(e => test.test(e.what));
+    if (is(/and they laughed$/)) return `${showed} ${who} told everyone, and they laughed.`;
+    const prophet = then.find(e => e.details.prophet); if (prophet) return `${showed} ${/angry$/.test(prophet.what) ? "It was meant to be you, and now they think you're angry" : "It was you. Now they think you love them, and people are listening"}.`;
+    if (is(/already knew who lived there$/)) return `${showed} They already knew who lived there.`;
+    if (is(/^sent someone to see/)) return `${showed} Someone left ${town} to see what's past the hills.`;
+    const peace = has(/^made peace with/)[0], sorry = is(/^felt sorry for/), afraid = is(/^was afraid that/), no = is(/^didn't want to hear/);
+    if (peace && (sorry || peace.caused_by === woke.id)) return `${showed} It's hard to hate someone after that. ${peace.who} ${peace.what}.`;
+    if (sorry) return `${showed} ${town} trusts ${sorry.what.match(/^felt sorry for (.*), because/)[1]} a little more now.`;
+    if (afraid) return `${showed} They took it as a warning, and now they're watching ${afraid.what.match(/^was afraid that (.*) was coming/)[1]}.`;
+    if (no) return `${showed} ${town} didn't want to hear about it.`;
+    return `${showed} Nobody knew who they were.`;
   }
 
   // Wars: who started it, who fought, what they've forgotten, and how it ended.
@@ -940,7 +1019,8 @@ export class History {
     const attack = all.find(e => e.details.surprised !== undefined); if (attack) lines.push(`${letterLine(attack, this.log)}${all.some(e => /^had its fort knocked down by the army/.test(e.what)) ? ` Its fort is gone.` : ""}`);
     const caught = all.find(e => e.details.caught), wet = all.find(e => e.details.too_wet);
     if (caught) lines.push(this.caughtLine(caught));
-    if (wet) lines.push(`${wet.who} couldn't fly out to look for ${wet.what.replace(/^.* look for /, "")} in ${this.log[wet.caused_by].what === "sent rain" ? "the rain" : "your storm"}.`);
+    if (wet) lines.push(`${wet.who} couldn't fly out to look for ${wet.what.replace(/^.* look for /, "")} in ${this.log[wet.caused_by].what === "sent rain" ? "the rain" : this.log[wet.caused_by].who === "the fog" ? "the fog" : "your storm"}.`);
+    const hidden = all.find(e => e.details.hidden); if (hidden) lines.push(`The army from ${hidden.details.sender} walked right past ${hidden.who} in ${hidden.details.hidden === "fog" ? "your fog" : "the forest you grew"}, and turned around.`);
     const spared = all.find(e => e.details.spared !== undefined); if (spared) lines.push(`The army from ${spared.details.sender} saw what you'd done to ${spared.who}, and went home.`);
     const insult = find(/^took it as an insult from /), refusal = insult && this.log[insult.caused_by];
     if (refusal) lines.push(`${short(refusal.who)} came from ${insult.details.about}, and ${trim(refusal.what)}. ${insult.who} took it as an insult.`);
@@ -1013,7 +1093,13 @@ export class History {
     const guest = has(/^took in a stranger$/)[0], who = guest && all.find(e => e.caused_by === guest.id && e.what === "settled"), brought = who && all.find(e => e.caused_by === who.id && e.details.custom);
     if (guest) return `A stranger named ${short(who.who)} heard the music in ${guest.place}, and stayed.${brought ? ` Where they come from, they ${brought.details.custom}.` : ""}`;
     const dead = has(/^died of the sickness$/), sick = has(/^became sick$/);
-    if (dead.length) return `The sickness took ${some(dead.map(e => e.who))}.`;
+    if (dead.length && !all.some(e => e.what === "sent a sickness" && dead.every(x => e.details.targets.includes(x.place)))) return `The sickness took ${some(dead.map(e => e.who))}.`;
+    const carried = sick.find(e => e.details.carried); if (carried) return `Travelers from ${carried.details.carried} brought the sickness to ${carried.place}. ${short(carried.who)} has it now.`;
+    if (sick.length && all.some(e => e.what === "sent a sickness" && e.details.targets.includes(sick[0].place))) return ""; // you know. You sent it
+    const parted = has(/^couldn't agree about/)[0]; if (parted) return `${parted.who} ${parted.what}.`;
+    const fallen = all.find(e => e.details.prophet === false); if (fallen) return `${short(fallen.who)} told everyone that you loved them. Nobody listens to ${short(fallen.who)} now.`;
+    const decided = all.find(e => typeof e.details.reading === "string"); if (decided) return `${decided.who} ${decided.what}.`;
+    const blind = has(/ in the fog$/).find(e => /^couldn't find/.test(e.what)); if (blind) return `${blind.who} went out to fight, and ${blind.what}.`;
     if (sick.length && !this.inYear(year - 1).some(e => e.what === "became sick" && e.place === sick[0].place)) return `${short(sick[0].who)} is sick in ${sick[0].place}. It could spread.`;
     const way = this.wayCaption(year); if (way) return way;
     // the first night of it. After that, everydayThings mentions it now and then
@@ -1100,6 +1186,12 @@ export class History {
     add("drilled", drilled, `${drilled?.who} drilled deeper into you. You're running a fever.`, `${drilled?.who} drilled deeper into your heat. It takes a little of your strength.`);
     const parched = all.find(e => e.who === "the weather" && e.what === "was bad" && this.log[e.caused_by]?.details.heat !== undefined);
     if (parched) add("fever", parched, `The rain dried up before it reached ${parched.place}. It's your fever.`, `You're too warm, and the fields in ${parched.place} are cracking.`);
+    const lifted = all.find(e => e.who === "the fog" && e.what === "lifted"), spread = has(/^saw the planet's forest spread/)[0], argued = has(/^argued about what/)[0], won = has(/^believed in .*'s dream$/)[0], grown = has(/^thought the forest was a present/)[0];
+    add("lifted", lifted, "The fog lifted. They can see each other again.");
+    if (this.fogIn(year)) add("fog", {}, "The fog's still here. They talk more quietly in it.", "You can hear them calling each other in the fog.");
+    add("grove", grown ?? spread, `The forest you grew is getting taller around ${(grown ?? spread)?.place}.`, `Your forest is spreading. The children in ${(grown ?? spread)?.place} have given the trees names.`);
+    if (argued) add("argued", argued, `They're arguing about ${argued.what.slice(18, -6)} in ${argued.who} again.`);
+    if (won) add("dream", won, `${short(won.who)} ${won.what.replace(/ of year \d+/, "")}.`);
     add("green", green, `Trees are growing back around ${green?.who}.`);
     add("ore", ore[0], ore.length > 1 ? "They dug into you for copper and tin. It takes a little of your strength." : `${ore[0]?.who} ${ore[0]?.what}. It takes a little of your strength.`);
     add("movers", movers[0], `${some(movers.map(e => e.who))} moved to ${movers[0]?.place}.`);

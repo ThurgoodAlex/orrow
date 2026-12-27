@@ -25,6 +25,7 @@ import powers
 import roads
 import settling
 import villager
+import whispers
 
 
 def quiet_run(seed, acts, mail=None, trips=None, ways=None):
@@ -55,6 +56,10 @@ def pick_acts(seed):
             acts[i] = f"storm:{places[0]}"
         elif act == "mountain":
             acts[i] = f"mountain:{places[0]}/{places[1]}"
+        elif act == "dream":
+            acts[i] = f"dream:{places[0]}/{picker.choice(list(whispers.DREAMS))}"
+        elif act in ("forest", "sickness", "sign"):
+            acts[i] = f"{act}:{places[0]}"
         elif act not in ("silence", "lift") and valley is not planet.HOME:
             acts[i] = f"{act}:{valley.name}"
     # now and then, squeeze a few of them into one turn
@@ -134,8 +139,11 @@ def check_habits(log):
     age = {}
     woods = {}
     scar = {}
+    grove = {}  # the year you grew a forest around each village
     for event in log:
         details = event.details
+        if "grove" in details:
+            grove[event.place] = event.year if details["grove"] else None
         if "scar" in details:
             scar[event.place] = details["scar"]
         if "soil" in details:
@@ -172,6 +180,8 @@ def check_habits(log):
                     best += arms.SCAR_HARVEST
                 worst = beliefs.WORST_HARVEST.get(habit, 2)
                 best = max(best, worst)
+                if grove.get(event.place) is not None and event.year - grove[event.place] >= whispers.FOREST_GROWS and woods.get(event.place, ages.MOST_WOODS) > ages.BARE:
+                    best, worst = best + whispers.FOREST_FOOD, worst + whispers.FOREST_FOOD
                 if soil.get(event.place) is not None:
                     since = event.year - log[soil[event.place]].year
                     best, worst = (best + powers.RICH_SOIL, worst + powers.RICH_SOIL) if since else (powers.FLOOD_HARVEST, 0)
@@ -577,7 +587,8 @@ def check_ages(log):
             age[place] = details["age"]
         if "woods" in details:
             step = details["woods"] - trees
-            if step != (-1 if now == ages.IRON else 1) or not 0 <= details["woods"] <= ages.MOST_WOODS:
+            yours = "grove" in log[event.caused_by].details  # your forest grows whatever they do
+            if step != (-1 if now == ages.IRON and not yours else 1) or not 0 <= details["woods"] <= ages.MOST_WOODS:
                 wrong = "has the wrong number of trees"
             woods[place] = details["woods"]
         if "takes" in details and not (now == ages.STEAMPUNK and "heat" in details or now == ages.BRONZE and place in ages.ORE):
@@ -790,6 +801,69 @@ def check_nights(log):
             wrong = "kept a night it doesn't have"
         if wrong:
             problems.append(f"Year {event.year}: {event.place} {wrong}")
+    return problems
+
+
+def check_whispers(log):
+    """Dreams, forests, fog, sickness and signs only do what they should, for as long as they should."""
+    problems = []
+    fog = None  # the event where it rolled in
+    prophets = set()
+    grove, sign, reading = {}, {}, {}
+    begun = {}  # each act that makes people sick, and how many it started with
+    for event in log:
+        details, place = event.details, event.place
+        cause = log[event.caused_by] if event.caused_by is not None else None
+        wrong = None
+        if "fog" in details:
+            if details["fog"]:
+                if cause.what != "sent a fog":
+                    wrong = "came from nowhere"
+                fog = event
+            else:
+                if fog is None or event.year != fog.year + whispers.FOG_YEARS:
+                    wrong = "lifted at the wrong time"
+                fog = None
+        elif fog is not None and event.year >= fog.year + whispers.FOG_YEARS and event.who != "the planet":
+            if not (event.year == fog.year + whispers.FOG_YEARS and ("occasion" in details)):
+                wrong = "was still in the fog after it should have lifted"
+        if fog is not None and (event.what.startswith(("fought ", "caught the army")) or details.get("army") and details["arms"] == ages.STEAMPUNK):
+            wrong = f"{event.what} in the fog"
+        if event.what.endswith("in the fog") and "couldn't find" in event.what and fog is None:
+            wrong = "got lost in a fog that wasn't there"
+        if "dream" in details and event.who != "the planet" and (cause.what != "sent a dream" or cause.year != event.year or cause.details["targets"] != [place]):
+            wrong = "had a dream that you didn't send"
+        if "prophet" in details:
+            if details["prophet"] == (event.who in prophets) or details["prophet"] and "dream" not in cause.details:
+                wrong = "became a prophet for no reason, or stopped being one twice"
+            (prophets.add if details["prophet"] else prophets.discard)(event.who)
+        if event.what.startswith("believed in ") and event.what.endswith("'s dream") and cause.who not in prophets:
+            wrong = "believed somebody who isn't a prophet"
+        if "grove" in details:
+            if details["grove"] and cause.what != "grew a forest" or not details["grove"] and event.year != grove[place] + whispers.FOREST_LASTS:
+                wrong = "had a forest come or go at the wrong time"
+            grove[place] = event.year if details["grove"] else None
+        if "hidden" in details:
+            if details["hidden"] == "fog" and fog is None or details["hidden"] == "forest" and (grove.get(place) is None or event.year < grove[place] + whispers.FOREST_GROWS):
+                wrong = "was hidden by nothing"
+        if "sign" in details and event.who == place:
+            if cause.what != "left a sign" or details["sign"] == sign.get(place, (None, 0))[0]:
+                wrong = "found a sign that you didn't leave, or the same one twice"
+            sign[place] = (details["sign"], event.year)
+        if "sides" in details and (event.year - sign[place][1]) % whispers.ARGUE_EVERY:
+            wrong = "argued about a sign at the wrong time"
+        if event.what.startswith("was settled again by"):
+            reading[place] = None
+        if "reading" in details:
+            if "sides" in details and details["reading"] == reading.get(place):
+                wrong = "changed its mind to what it already thought"
+            reading[place] = details["reading"]
+        if event.what == "became sick" and cause.what == "sent a sickness":
+            begun[cause.id] = begun.get(cause.id, 0) + 1
+            if begun[cause.id] > whispers.FIRST_SICK or cause.details["targets"] != [place] or cause.year != event.year:
+                wrong = "caught your sickness in the wrong place, or too many people did"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.who} {wrong}")
     return problems
 
 
@@ -1057,6 +1131,14 @@ def check_letters(log, mail, trips, ways):
     knows = set()  # (village, a village it knows about)
     homes = {}  # everyone alive, and their village
     walks = {trip.event for trip in trips}
+    foggy = {(event.details["valley"], event.year + i) for event in log if event.what == "sent a fog" for i in range(whispers.FOG_YEARS)}
+
+    def after_fog(place, year):
+        """A letter that should get there this year waits for the fog to lift."""
+        while (planet.VALLEY_OF[place].name, year) in foggy:
+            year += 1
+        return year
+
     for event in log:
         details = event.details
         wrong = None
@@ -1074,7 +1156,7 @@ def check_letters(log, mail, trips, ways):
                 years = roads.years_by(sent.details.get("by", roads.FOOT), sent.place, event.place)
             else:
                 years = roads.years_between(ways, sent.place, event.place, sent.year)
-            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != sent.year + years:
+            if sent.place != details["sender"] or sent.year != details["sent"] or event.year != (sent.year + years if sent.id in walks else after_fog(event.place, sent.year + years)):
                 wrong = "got a letter too early, too late, or from the wrong village"
             if planet.VALLEY_OF[sent.place] is planet.VALLEY_OF[event.place]:
                 wrong = "got a letter from its own valley"
@@ -1117,7 +1199,7 @@ def check_letters(log, mail, trips, ways):
 def check_valley(log, people, name):
     """Everything that has to be true inside one valley."""
     people = [person for person in people if planet.VALLEY_OF[person.village].name == name]
-    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_arms, check_faith, check_digs, check_nights, check_famine]
+    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_arms, check_faith, check_digs, check_nights, check_whispers, check_famine]
     return check_houses(log, people) + [problem for check in checks for problem in check(log)]
 
 

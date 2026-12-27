@@ -4,7 +4,7 @@ import { letterLine, short } from "./story.js";
 import { flies, visitors } from "./travelers.js";
 
 const NAMES = new Intl.ListFormat("en");
-const DID = { "shook the ground": v => `You shook ${v}.`, "sent rain": v => `You sent rain to ${v}.`, "lifted the stone": () => "You lifted the stone by Low Tansy.", "sent a storm": (v, on) => `You sent a storm to ${on[0]}.`, "melted the river": v => `You melted the river in ${v}.`, "raised a mountain": (v, on) => `You raised a mountain between ${on[0]} and ${on[1]}.`, "stayed silent": () => "You said nothing, and it was quiet everywhere." };
+const DID = { "shook the ground": v => `You shook ${v}.`, "sent rain": v => `You sent rain to ${v}.`, "lifted the stone": () => "You lifted the stone by Low Tansy.", "sent a storm": (v, on) => `You sent a storm to ${on[0]}.`, "melted the river": v => `You melted the river in ${v}.`, "raised a mountain": (v, on) => `You raised a mountain between ${on[0]} and ${on[1]}.`, "sent a fog": v => `You sent fog to ${v}.`, "sent a dream": (v, on) => `You sent a dream to ${on[0]}.`, "left a sign": (v, on) => `You left something strange in ${on[0]}.`, "grew a forest": (v, on) => `You grew a forest around ${on[0]}.`, "sent a sickness": (v, on) => `You sent a sickness to ${on[0]}.`, "stayed silent": () => "You said nothing, and it was quiet everywhere." };
 
 const toYou = text => text.replace("study the planet", "study you").replace("the planet's heat", "your heat").replace("cool the planet", "cool you").replace("when the ground shook", "when you shook");
 const cap = text => text[0].toUpperCase() + text.slice(1);
@@ -28,7 +28,7 @@ export class Atlas {
   built(town, year) {
     const last = this.news.findLast(e => e.place === town && e.year <= year && e.details.before), measured = this.news.findLast(e => e.place === town && e.year <= year && e.details.wrong !== undefined);
     return { age: last?.details.age ?? "Stone", heat: this.latest(town, year, "heat") ?? 0, wrong: last && measured && measured.id > last.id ? measured.details.wrong : null,
-      market: this.latest(town, year, "market") ?? false, fort: this.latest(town, year, "fort") ?? false, masons: this.news.some(e => e.place === town && e.year <= year && ["Renaissance", "Steampunk"].includes(e.details.age)), scar: this.latest(town, year, "scar") ?? 0, holy: this.latest(town, year, "holy") ?? null, faith: this.latest(town, year, "faith") ?? null, asks: (this.years.get(year) || []).some(e => e.place === town && e.details.asks) };
+      market: this.latest(town, year, "market") ?? false, fort: this.latest(town, year, "fort") ?? false, masons: this.news.some(e => e.place === town && e.year <= year && ["Renaissance", "Steampunk"].includes(e.details.age)), scar: this.latest(town, year, "scar") ?? 0, grove: this.latest(town, year, "grove") ?? false, holy: this.latest(town, year, "holy") ?? null, faith: this.latest(town, year, "faith") ?? null, asks: (this.years.get(year) || []).some(e => e.place === town && e.details.asks) };
   }
 
   // Everything globe.js needs to draw one year.
@@ -41,7 +41,8 @@ export class Atlas {
     const pairs = new Map();
     for (const e of this.news) if (e.details.knows && e.year <= year) { const pair = [this.valleyOf(e.place), this.valleyOf(e.details.knows)].sort(); pairs.set(String(pair), pair); }
     const acts = this.actsIn(year).filter(e => !/^was too tired/.test(e.what)).map(e => ({ what: e.what, valley: e.details.valley ? this.map.valleys.findIndex(v => v.name === e.details.valley) : null }));
-    return { towns, letters, trips, clashes: this.clashes(year), friends: [...pairs.values()], acts, ...this.waysIn(year, pairs) };
+    const fogs = this.map.valleys.map((v, n) => n).filter(n => this.news.findLast(e => e.who === "the fog" && e.year <= year && e.details.valley === this.map.valleys[n].name)?.details.fog);
+    return { fogs, towns, letters, trips, clashes: this.clashes(year), friends: [...pairs.values()], acts, ...this.waysIn(year, pairs) };
   }
   // Where an airship caught an army on the way, and how far the army had come.
   clashes(year) {
@@ -94,7 +95,7 @@ export class Atlas {
   // What you did in a year. It can be several things, but only one in each valley.
   actsIn(year) { return (this.years.get(year) || []).filter(e => e.who === "the planet"); }
   told(acts) {
-    const wide = /^(shook the ground|sent rain|melted the river)$/, lines = [];
+    const wide = /^(shook the ground|sent rain|sent a fog|melted the river)$/, lines = [];
     for (const e of acts) {
       if (/^was too tired/.test(e.what)) lines.push(`You were too tired${e.what.slice(13)}.`);
       else if (!wide.test(e.what)) lines.push(DID[e.what](e.details.valley, e.details.targets || []));
@@ -120,6 +121,10 @@ export class Atlas {
     }
     for (const town of Object.keys(this.alive)) if (this.alive[town][year] === 0 && this.alive[town][year - 1] > 0) lines.push(`The last light in ${town} went out.`);
     for (const e of has(/^was attacked by the army/)) lines.push(`${letterLine(e, this.byId)}${this.tooLate(e) ? ` ${this.tooLate(e)}` : ""}`);
+    for (const e of all) if (e.details.hidden) lines.push(`${e.who} ${e.what}.`);
+    for (const e of all) if (e.details.carried) lines.push(`Travelers from ${e.details.carried} brought the sickness to ${e.place}.`);
+    for (const e of has(/^couldn't agree about/)) lines.push(`${e.who} ${e.what}.`);
+    for (const e of all) if (e.details.prophet) lines.push(`${short(e.who)} had a dream, and people in ${e.place} believe it.`);
     for (const e of all) if (e.details.caught) lines.push(this.caughtLine(e));
     for (const e of has(/^sent an army of/)) lines.push(`${e.who} ${e.what}. ${this.trips.find(t => t.event === e.id).arrives - year} ${e.details.arms === "Steampunk" ? "years to fly" : e.details.riders ? "years to ride" : "years to walk"}.`.replace(" 1 years", " A year"));
     for (const e of has(/^(heard about the peace|never found the army|stopped waiting for|had no way to call its airship|had nobody who could catch|couldn't fly out)/)) lines.push(`${cap(e.who)} ${e.what}.`);
@@ -138,6 +143,7 @@ export class Atlas {
     for (const e of all) if (e.details.lasted >= 40 && /^gave up on/.test(e.what)) lines.push(`After ${e.details.lasted} years, ${e.who} ${e.what}.`);
     for (const e of all) if (e.details.faith) lines.push(`${e.who} ${e.what}. ${e.details.was ? "It's still you" : "They mean you"}.`);
     for (const e of has(/^(learned to make|began to study|drilled into|burst its boilers|lost its engines|shut down its engines|lost its sulfur)/)) lines.push(`${e.who} ${toYou(e.what)}.`);
+    for (const e of has(/^decided that the .* was (a promise|a warning|nothing)/)) lines.push(`${e.who} ${e.what}.`);
     for (const e of has(/^measured the planet, and was/)) lines.push(`${e.who} tried to measure how far around you are. They were off by ${e.details.wrong} valley${e.details.wrong > 1 ? "s" : ""}.`);
     for (const e of has(/^argued about whether/)) lines.push(`They're arguing about your fever in ${e.who}.`);
     for (const e of has(/^became a market town/)) lines.push(`${e.who} ${e.what}. Traders come there from all over.`);

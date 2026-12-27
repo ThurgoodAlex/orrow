@@ -71,6 +71,11 @@
       <button type="button" data-act="storm">Send a storm</button>
       <button type="button" data-act="river">Melt the river</button>
       <button type="button" data-act="mountain">Raise a mountain</button>
+      <button type="button" data-act="dream">Send a dream</button>
+      <button type="button" data-act="sign">Leave a sign</button>
+      <button type="button" data-act="forest">Grow a forest</button>
+      <button type="button" data-act="fog">Send fog</button>
+      <button type="button" data-act="sickness">Send a sickness</button>
       <button type="button" id="end">Stay silent</button>
       <button type="button" id="cancel" hidden>Never mind</button>
     </div>
@@ -146,7 +151,8 @@ const names = new Intl.ListFormat("en");
 const sameLine = event => DEATHS.includes(event.what) ? event.id : `${event.place}|${event.what}|${event.caused_by}`;
 
 const $ = id => document.getElementById(id);
-const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone", storm: "a storm", river: "melting the river", mountain: "raising a mountain" };
+const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone", storm: "a storm", river: "melting the river", mountain: "raising a mountain", dream: "a dream", sign: "a sign", forest: "a forest", fog: "fog", sickness: "a sickness" };
+const DREAMS = { planet: "you, breathing under the floor", neighbors: "the people next door", hills: "lamps past the hills" };
 let DEATHS = [], COST = {}; // filled in from villager.py and powers.py
 let EXTRA = 0;
 let before = null; // the people, villages and strength just before the turn being chosen
@@ -206,6 +212,8 @@ function drawVillage(village, others, everyone, year) {
     const last = log.findLast(event => event.place === village.name && event.year <= year && event.id >= met && event.details.sender === name && !event.details.unread);
     box.append(el("p", `Knows ${name}. The last news from there came in year ${last.year}, and it was from year ${last.details.sent}.${village.believes[name] ? ` They think it's at ${village.believes[name]}.` : ""}`, "feelings"));
   }
+  if (village.grove !== null) land.push(`The planet's forest has been growing since year ${log[village.grove].year}.`);
+  if (village.sign !== null) land.push(`They ${log[village.sign].what} in year ${log[village.sign].year}. ${{ kind: "They say it's a promise.", cruel: "They say it's a warning.", "a rock": "They say it's nothing at all." }[village.reading] ?? "They don't agree about what it means."}`);
   if (land.length) box.append(el("p", land.join(" "), "feelings"));
 
   if (alive.length) {
@@ -288,6 +296,7 @@ const strengthLeft = () => turn.reduce((left, act, i) => left - costOf(act.split
 function actName(act) {
   const [kind, targets] = act.split(":");
   const [first, second] = targets?.split("/") ?? (["silence", "lift"].includes(kind) ? [] : [valleys[0].name]);
+  if (kind === "dream") return `a dream in ${first} about ${DREAMS[second ?? "planet"]}`;
   return ACT_NAMES[kind] + (second ? ` between ${first} and ${second}` : first ? ` on ${first}` : "");
 }
 
@@ -445,10 +454,12 @@ function livingVillages() {
   return before.villages.map(village => village.name).filter(name => before.people.some(p => p.village === name && p.status === "alive"));
 }
 
-// A storm needs a village, and a mountain needs two. The others happen to the whole valley.
+// Some acts need a village, and a mountain needs two. The others happen to the whole valley.
 function pickTarget(kind) {
   const names = livingVillages();
-  if (kind === "storm") return askTarget("Where does the storm go?", names.map(name => [name, `storm:${name}`]));
+  const where = { storm: "Where does the storm go?", sign: "Which village finds it?", forest: "Which village does it grow around?", sickness: "Which village gets sick?" }[kind];
+  if (where) return askTarget(where, names.map(name => [name, `${kind}:${name}`]));
+  if (kind === "dream") return askTarget("Who dreams, and what about?", names.flatMap(name => Object.entries(DREAMS).map(([topic, about]) => [`${name}: ${about}`, `dream:${name}/${topic}`])));
   if (kind === "mountain") {
     const pairs = names.flatMap(dry => names.filter(other => other !== dry).map(other => [dry, other]));
     return askTarget("Where does it stand, and who loses their rain?", pairs.map(([dry, other]) => [`Between ${dry} and ${other}, and ${dry} goes dry`, `mountain:${dry}/${other}`]));
@@ -531,7 +542,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "arms.py", "war.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "arms.py", "war.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "marches.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);

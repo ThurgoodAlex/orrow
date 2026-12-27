@@ -100,7 +100,7 @@ def where_act(kind, targets):
     if not targets:
         return HOME
     if targets[0] in VALLEY_OF:
-        return VALLEY_OF[targets[0]]  # a storm or a mountain names villages
+        return VALLEY_OF[targets[0]]  # everything else that has a target names a village first
     return valley_named(targets[0])
 
 

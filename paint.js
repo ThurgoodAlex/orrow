@@ -6,6 +6,7 @@ import { airship, cannon, engine, musket, observatory, running, smoke, strider, 
 import { home } from "./homes.js";
 import { bucket, holyPlace, torch } from "./temples.js";
 import { market, road as paintRoad, ship } from "./ways.js";
+import { dream, fallingLight, fog, mist, remember, sign, signGlow, sprouting, staff, yourTree } from "./wonders.js";
 import { SADDLE, TORN, battleground, clash, fallenFort, fort, horse, paddock, torn } from "./forts.js";
 import { bread, openDoor, pit, sack, shovel } from "./ruins.js";
 
@@ -80,7 +81,7 @@ export class Painter {
     this.fields = wide ? [[W * .235, D * .57], [W * .76, D * .59], [W * .16, D * .335]] : [[W * .62, D * .7], [W * .84, D * .42], [W * .4, D * .255]];
     this.grids = {};
     this.slots = [[], [], []];
-    this.trees = this.greens = this.forges = this.roads = this.works = null;
+    this.trees = this.greens = this.forges = this.roads = this.works = this.groves = this.signs = null;
     this.home();
   }
 
@@ -274,6 +275,40 @@ export class Painter {
     return this.trees = list;
   }
 
+  // Where the trees go if you grow a forest around a village: a wide ring, open where the road comes in.
+  groveList(town) {
+    this.groves ??= [];
+    if (this.groves[town]) return this.groves[town];
+    const { W, depth: D } = this, [cx, cy] = this.towns[town], { from, to } = this.road(town), small = this.wide ? 1 : .66, list = [];
+    const houses = [0, 1, 2].flatMap(t => { this.housePos(t, 1); return this.slots[t].slice(0, 14); }), spots = [this.forgePos(town), this.signPos(town), ...[0, 1, 2, 3, 4].map(n => this.greenPos(town, n))];
+    for (let i = 0; i < 900 && list.length < (town === 2 ? 46 : 84); i++) {
+      const a = i * 2.39996, d = ((town === 2 ? 74 : 112) + hash(i, 61 + town) * (town === 2 ? 44 : 78)) * small, x = cx + Math.cos(a) * d * 1.35, y = cy + Math.sin(a) * d * .8;
+      if (x < 10 || x > W - 10 || y < 10 || y > D * .8 || Math.abs(x - this.river(y)) < 34 || (x > this.river(y)) !== east(town) || this.height(x, y) > .85) continue;
+      if (houses.some(h => Math.abs(h[0] - x) < 34 && y - h[1] > -12 && y - h[1] < 46) || spots.some(s => Math.abs(s[0] - x) < 40 && y - s[1] > -16 && y - s[1] < 40)) continue;
+      if (this.fields.some(f => Math.abs(x - f[0]) < 96 && Math.abs(y - f[1]) < 42) || this.nearGraves(x, y, 14) || Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 62) continue;
+      const long = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1, u = clamp(((x - from[0]) * (to[0] - from[0]) + (y - from[1]) * (to[1] - from[1])) / long ** 2, 0, 1.1);
+      if (Math.hypot(x - mix(from[0], to[0], u), y - mix(from[1], to[1], u)) < 26 || list.some(o => Math.abs(o[0] - x) < 13 && Math.abs(o[1] - y) < 7)) continue;
+      list.push([x, y, 1.1 + hash(i, 62) * .8, i]);
+    }
+    return this.groves[town] = list;
+  }
+  // Where you leave something strange: open ground at the edge of the village.
+  signPos(town) {
+    this.signs ??= [];
+    if (this.signs[town]) return this.signs[town];
+    const [cx, cy] = this.towns[town], road = this.road(town), taken = [...[0, 1, 2, 3, 4].map(n => this.greenPos(town, n)), this.forgePos(town), ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(k => this.worksPos(town, k)), road.to, ...[0, 1, 2].map(t => this.minePos(t))], houses = [0, 1, 2].flatMap(t => this.slots[t].slice(0, 12));
+    let best = [cx, cy + 50], most = -99;
+    for (let i = 30; i < 900; i++) {
+      const a = i * 2.39996, d = 6 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.35, y = cy + Math.sin(a) * d * .85;
+      if (x < 40 || x > this.W - 40 || y < this.depth * .1 || y > this.depth * .66 || Math.abs(x - this.river(y)) < 58 || (x > this.river(y)) !== east(town) || this.height(x, y) > .55 || this.nearGraves(x, y, 22)) continue;
+      if (this.fields.some(f => Math.abs(x - f[0]) < 104 && Math.abs(y - f[1]) < 42) || Math.hypot(x - this.stones[0], (y - this.stones[1]) * 1.4) < 80) continue;
+      if (houses.some(h => Math.abs(h[0] - x) < 42 && y - h[1] > -22 && y - h[1] < (i < 600 ? 80 : 40))) continue; // tall things would cover the roofs behind them
+      const free = Math.min(60, ...taken.map(s => Math.hypot(s[0] - x, (s[1] - y) * 1.4)), ...houses.map(h => Math.hypot(h[0] - x, (h[1] - 10 - y) * 1.2))) - d * .05;
+      if (free > most) { most = free; best = [x, y]; }
+    }
+    return this.signs[town] = best;
+  }
+
   // --- the still part of a year ---
   paint(scene, cam = this.cam) {
     [this.base, this.old] = [this.old, this.base];
@@ -358,6 +393,15 @@ export class Painter {
     scene.towns.forEach((town, n) => { if (!town.settled) return; if (n === 2) this.herd(items, g, town); else this.field(g, n, town); if (town.alive && town.habit) this.habit(items, g, n, scene); });
     this.saplings(scene).filter(([x, y]) => clear(x, y)).forEach(([x, y, z, i]) => items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, 0, dusk)]));
     for (const [x, y, z, i, near] of this.treeList()) if (!clear(x, y)) continue; else if (hash(i, 77) * 10 >= scene.towns[near].woods) items.push([y, () => this.stump(g, x, this.ground(x, y), z * 7)]); else items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, dry[x < this.river(y) ? 0 : 1], dusk)]);
+    scene.towns.forEach((town, n) => {
+      if (town.grove != null) for (const [x, y, z, i] of this.groveList(n)) {
+        if (!clear(x, y)) continue;
+        if (town.grove > 20 && hash(i, 63) * 6 > town.woods + .5) { items.push([y, () => this.stump(g, x, this.ground(x, y), z * 7)]); continue; } // they've cut it down
+        const tall = z * (1.6 + 7.4 * smooth((town.grove + hash(i, 64)) / 6)) * (this.wide ? 1 : .85);
+        items.push([y, () => town.grove < 40 ? yourTree(g, x, this.ground(x, y), tall, i, dusk) : this.tree(g, x, this.ground(x, y), tall, i, 0, dusk)]);
+      }
+      if (town.sign) { const [x, y] = this.signPos(n); items.push([y, () => sign(g, x, this.ground(x, y), this.size(y) * (this.wide ? 1.45 : 1.15), town.sign.kind, town.alive ? town.reading : null)]); }
+    });
     for (const house of scene.houses) {
       const left = scene.towns[house.town].left, stands = 38 + hash(house.n, 21) * 45; // empty houses give way one by one
       items.push([house.y, () => {
@@ -726,7 +770,7 @@ export class Painter {
   // --- people ---
   // step is how far through a stride they are, gait is 0 standing still to 1 walking, hop is for dancing.
   person(g, x, z, s, look, { step = 0, gait = 0, hop = 0, shot = 0 } = {}) {
-    const { cloth, age = 30, hungry, kind, sick, hears, spear, shield, kneel, holds, rides } = look;
+    const { cloth, age = 30, hungry, kind, sick, hears, spear, shield, kneel, holds, rides, prophet } = look;
     if (rides) { const way = look.way || Math.sign(spear) || 1; horse(g, x, z, s, way, { step: step * .8, gait, seed: look.seed }); z -= (SADDLE + Math.abs(Math.sin(step * .8)) * 1.2 * gait) * s; x -= way * s; gait = 0; }
     const k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (kneel ? -4.6 : swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = kneel ? kneel * 3 * k : hungry || sick || age > 62 ? 2.6 * k : .4 * k;
     if (hears) for (const u of [1, 1.7]) { g.strokeStyle = `rgba(150,240,208,${.85 / u})`; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x, z + 1, 8 * u * k, 3 * u * k, 0, 0, 7); g.stroke(); } // you answer them
@@ -745,6 +789,7 @@ export class Painter {
     else if (spear) { dab(g, x - spear * 5 * k, z - 8 * k - bob, x + spear * 15 * k, z - 17 * k - bob, 1.5 * k, "#5A3A32"); dab(g, x + spear * 15 * k, z - 17 * k - bob, x + spear * 19 * k, z - 18.8 * k - bob, 2.4 * k, "#E4E8F2"); }
     if (spear && !guns && shield && shield !== "Stone") { const u = x + spear * 5 * k, v = z - 10.5 * k - bob; disc(g, u, v, 4.6 * k, shield !== "Bronze" ? "#566078" : "#9A5A2C"); disc(g, u - .6 * k, v - .6 * k, 3.4 * k, shield !== "Bronze" ? "#AEB6C8" : "#E0A04C"); disc(g, u, v, 1.2 * k, "#FFF0CC"); }
     if (kneel) dab(g, x + bend * .8, z - 12.4 * k - bob, x + bend + kneel * 5 * k, z - 13.6 * k - bob, 1.8 * k, "#E8B894"); // hands out
+    if (prophet && !holds && !spear && !kneel && age >= 16) staff(g, x, z, k, look.seed % 2 ? 1 : -1);
     if (holds) ({ bucket, torch, shovel, sack })[holds](g, x, z - 9 * k, k, look.way);
     if (age > 62 && !kneel) dab(g, x + 6 * k, z, x + 5 * k, z - 11 * k, 1.3 * k, "#5A3A32");
   }
@@ -819,6 +864,13 @@ export class Painter {
     }
     for (const grave of scene.graves) this.targets.push({ type: "grave", name: grave.name, x: grave.x, y: this.ground(grave.x, grave.y) - 4, r: 6 });
 
+    scene.towns.forEach((town, n) => { if (town.sign) { const [x, y] = this.signPos(n); signGlow(g, x, this.ground(x, y), this.size(y) * (this.wide ? 1.45 : 1.15), town.sign.kind, fx.still ? 2 : t); } });
+    if (fx.signOn) for (const n of fx.signOn) if (scene.towns[n].sign) { const [x, y] = this.signPos(n); fallingLight(g, x, this.ground(x, y), scene.towns[n].sign.kind, clamp((fx.since ?? 9) / 3.6, 0, 1), t); }
+    if (fx.growOn && fx.since < 3.6) for (const n of fx.growOn) { const [x, y] = this.towns[n]; sprouting(g, x, this.ground(x, y), (n === 2 ? 95 : 150) * (this.wide ? 1 : .7), fx.since / 3.6, t); }
+    if (fx.growOn) for (const n of fx.growOn) for (const [x, y, , i] of this.groveList(n)) { const u = clamp(fx.u * 1.5 - hash(i, 65) * .5, 0, 1), z = this.ground(x, y); if (u > 0 && u < 1) { oval(g, x, z, 9 * u, 4 * u, `rgba(150,240,170,${.5 * (1 - u)})`); disc(g, x, z - 20 * u, 1.8, `rgba(200,255,200,${1 - u})`); } }
+    scene.towns.forEach((town, n) => { const a = Math.max(Math.min(.75, town.sick * .15), fx.sickOn?.includes(n) ? .85 * fx.whisper : 0); if (a > 0) { const [x, y] = this.towns[n]; mist(g, x, this.ground(x, y) + 6, (n === 2 ? 95 : 165) * (this.wide ? 1 : .7), a, fx.still ? 0 : t); } });
+    if (scene.fog != null || fx.lifting) fog(this, g, scene.fog != null ? fx.fog ?? 1 : 1 - smooth((fx.since ?? 9) / 2.6), fx.still ? 0 : t, scene.houses.filter(h => h.people && h.fallen === null).map(h => [h.x - 7 * this.size(h.y), this.ground(h.x, h.y) - 14 * this.size(h.y), h.n]));
+    if (fx.dream && fx.whisper) { const { x, y, topic } = fx.dream; dream(this, g, x, this.ground(x, y), topic, fx.whisper, fx.still ? 3 : t); }
     for (const n of scene.watch || []) for (const [x, y] of this.watchPos(n)) this.watchFire(g, x, y, fx.still ? 0 : t);
     if (fx.lamps) this.lamps(g, fx.lamps, t);
     if (fx.souls) for (const s of fx.souls) { const u = clamp(fx.u, 0, 1); lamp(g, s.x + Math.sin(u * 8 + s.x) * 5, this.ground(s.x, s.y) - 16 - u * 74, 2.6, 1 - u); }
@@ -921,7 +973,7 @@ export class Painter {
 
   past(g, { kind, x, y, cast = 6, variant = "", storm = false, holy, faith }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
-    const mood = { fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: variant === "left" ? ["#15101E", "#8A5A5C", "255,206,140"] : ["#0E0A18", "#C8502E", "255,150,70"], carry: ["#101A2C", "#6A5A7C", "255,214,150"], doors: ["#101A2C", "#8A6A5C", "255,210,130"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"], rite: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : { "the Giver": ["#12283A", "#5AA898", "180,244,214"], "the Angry One": ["#1E0E18", "#B8402E", "255,140,70"], "the Sleeper": ["#121636", "#5A64A8", "200,206,255"] }[faith], fever: ["#1E121C", "#C85A34", "255,150,80"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
+    const mood = { sign: variant === "cruel" ? ["#2A1424", "#C85A3A", "255,170,120"] : ["#2A2440", "#E8B878", "255,226,160"], dream: ["#141432", "#5A5490", "190,190,255"], sickbed: ["#1E2420", "#7A8450", "214,220,130"], hidden: ["#1C2434", "#8A94A8", "226,230,240"], fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: variant === "left" ? ["#15101E", "#8A5A5C", "255,206,140"] : ["#0E0A18", "#C8502E", "255,150,70"], carry: ["#101A2C", "#6A5A7C", "255,214,150"], doors: ["#101A2C", "#8A6A5C", "255,210,130"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"], rite: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : { "the Giver": ["#12283A", "#5AA898", "180,244,214"], "the Angry One": ["#1E0E18", "#B8402E", "255,140,70"], "the Sleeper": ["#121636", "#5A64A8", "200,206,255"] }[faith], fever: ["#1E121C", "#C85A34", "255,150,80"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
     g.setTransform(q, 0, 0, q, 0, 0);
     g.globalCompositeOperation = "multiply"; g.fillStyle = kind === "raid" || kind === "quiet" || kind === "door" ? "#8A7C9C" : "#DDB294"; g.fillRect(0, 0, W, H);
@@ -953,6 +1005,7 @@ export class Painter {
     const around = (n, rx, ry, pose) => { for (let i = 0; i < n; i++) { const a = i / n * 6.283 + .4; fig(x + Math.cos(a) * rx, y + 14 + Math.sin(a) * ry, i, typeof pose === "function" ? pose(i) : pose, Math.cos(a) > 0 ? -1 : 1); } };
     const sacks = (px, py, n) => { for (let i = 0; i < n; i++) { const pz = this.ground(px, py); oval(g, px + (i % 3) * 9, pz - 5 - Math.floor(i / 3) * 8, 6, 6.5, i % 2 ? "#B08A54" : "#9A7448"); dab(g, px + (i % 3) * 9 - 2, pz - 10 - Math.floor(i / 3) * 8, px + (i % 3) * 9 + 2, pz - 11 - Math.floor(i / 3) * 8, 2, "#E0C088"); } };
 
+    if (["sign", "dream", "sickbed", "hidden"].includes(kind)) remember(this, g, { kind, x, y, z, variant, holy, cast }, fig, around);
     if (kind === "fall") {
       if (variant === "cruel") { // the way a frightened villager remembers it: something in the sky chose that roof
         for (const e of [-1, 1]) { oval(g, x + e * 26, z - 118, 15, 6, "#E8503A"); oval(g, x + e * 26, z - 118, 5, 5, "#FFE6A6"); }

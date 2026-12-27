@@ -130,7 +130,7 @@ def pray(villages, homes, year, log, add):
     return prayers
 
 
-def go_on(villages, homes, act, year, rng, log, add, feel, loot):
+def go_on(villages, homes, act, year, rng, log, add, feel, loot, fog=None):
     """One year of every war. Returns the treaties, as (village, other village, event). A wedding may seal them."""
     treaties = []
     for start in wars_now(villages, log):
@@ -157,7 +157,10 @@ def go_on(villages, homes, act, year, rng, log, add, feel, loot):
             treaties.append((one, two, treaty))
             continue
         if one_in(rng, 2):
-            battle(villages, one, two, homes, start, year, rng, add, loot)
+            if fog is not None:
+                add(year, one.name, one.name, f"couldn't find {two.name} in the fog", fog.id, {})
+            else:
+                battle(villages, one, two, homes, start, year, rng, add, loot)
         for village, other in [(one, two), (two, one)]:
             forget_why(village, other, homes[village.name], start, year, rng, log, add)
     return treaties

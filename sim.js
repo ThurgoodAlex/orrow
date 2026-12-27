@@ -1,7 +1,7 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log, one valley
 // at a time, and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "powers.py", "arms.py", "war.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "marches.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "powers.py", "arms.py", "war.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "marches.py"];
 const GLUE = `
 import json
 import math
@@ -15,6 +15,7 @@ import planet
 import powers
 import roads
 import villager
+import whispers
 
 log = []
 logs = {}  # the same log, one part for each valley
@@ -71,7 +72,7 @@ def the_ways():
     return [{"kind": way.kind, "from": way.origin, "to": way.to, "began": way.began, "opened": way.opened, "closed": way.closed,
              "takes": planet.distance(way.origin, way.to) if way.to else None, "breaks": [[valley.name, *years] for valley, *years in way.breaks]} for way in ways]
 
-NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted", "unearthed", "night", "road_to", "road_from", "road_broke", "road_mended", "ships", "route", "grounded", "market", "horses", "fort", "scar", "caught", "too_wet")
+NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted", "unearthed", "night", "road_to", "road_from", "road_broke", "road_mended", "ships", "route", "grounded", "market", "horses", "fort", "scar", "caught", "too_wet", "grove", "fog", "prophet", "sign", "reading", "hidden", "carried")
 
 def whole_planet():
     """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""
@@ -105,7 +106,7 @@ def whole_planet():
             now[town] -= 1
             deaths[town, event.year, event.what] = deaths.get((town, event.year, event.what), 0) + 1
         if (event.who == "the planet" or any(key in event.details for key in NEWS) or event.id in crossed
-                or event.what.startswith(("went to war", "laid down its weapons", "was founded", "was settled again"))):
+                or event.what.startswith(("went to war", "laid down its weapons", "was founded", "was settled again", "couldn't agree about"))):
             news.append(vars(event))
     fill(log[-1].year + 1)
     sent = [{"from": letter.event.place, "to": letter.to, "sent": letter.event.year, "arrives": letter.arrives, "lost": None} for letter in mail if letter.to in planet.VALLEY_OF]
@@ -150,6 +151,7 @@ export async function loadSim() {
     costs: constant("powers.COST"), // what each act takes out of you
     extra: constant("powers.EXTRA"), // and how much more for each act before it in the same turn
     patience: constant("faith.PATIENCE"), // how many times in a row they'll ask without an answer
+    dreams: constant("list(whispers.DREAMS)"), // what you can put in a dream
     DEATHS: constant("villager.DEATHS"),
     ACTS: constant("villager.ACTS"),
     map: JSON.parse(python.runPython("the_map()")),

@@ -15,6 +15,7 @@ from typing import Any
 import beliefs
 import customs
 import planet
+import whispers
 
 ARMY_PACE = 2     # how many years an army takes to cross one valley
 MOST_TRUST = 10   # nobody trusts people they can't see any more than this
@@ -55,6 +56,7 @@ class Here:
     settle: Any     # give someone new a house
     come_home: Any  # give someone who was away a house again
     resettle: Any   # start again in an empty village
+    fog: Any = None  # the event where it rolled into this valley, for as long as it stays
 
     @property
     def name(self):
@@ -108,6 +110,9 @@ def set_out(here, kind, event, to, pace=None, travelers=(), by=None):
         years = roads.years_by(by, here.name, to)
         if by != roads.FOOT:
             event.details["by"] = by
+    sick = whispers.yours(here.people(), here.log)
+    if sick is not None:
+        event.details["sickness"] = sick
     news.send(here.world.road, event, here.year, to, years)
     here.world.trips.append(Trip(kind, event.id, here.name, to, here.year, here.year + years))
     for person in travelers:
@@ -135,6 +140,7 @@ def arrival(here, event, what, **details):
         here.village.ideas[details["idea"]] = came.id
     if found_out:
         here.village.knows[event.place] = came.id
+    whispers.catch_from(here, event, came)
     return came
 
 
