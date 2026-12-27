@@ -45,7 +45,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food, and says what people are asking you for. `famine.py` and `faith.py` decide when.
 - `moments.js` picks what's worth telling you about the places you aren't looking at. To add a new kind of news, add an entry to its `KINDS` list.
-- `world.js` ties them together: the opening, acting, looking back.
+- `world.js` ties them together: the opening, acting, looking back. The acts you can pick are sorted into groups in `GROUPS`, and `DOES` says what each one does. A new act needs both.
 
 It only reads the log, so it can't change history.
 

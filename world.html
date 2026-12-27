@@ -18,7 +18,7 @@
   h1, h2, #line, .diary q { font-family: Alegreya, Georgia, serif; }
   button, input { font: 500 17px "Alegreya Sans", system-ui, sans-serif; color: var(--ink); }
   button { min-height: 44px; padding: 8px 16px; border: 1px solid #7d6a99; border-radius: 10px; background: var(--glass); cursor: pointer; }
-  button:hover { background: #4b3a6b; }
+  @media (hover: hover) { button:hover { background: #4b3a6b; } } /* on a phone, this would stick to whatever you tapped last */
   button:focus-visible, a:focus-visible, input:focus-visible, #paint:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
   button.main { background: var(--gold); border-color: var(--gold); color: #2b1d10; } button.main:hover { background: #ffe2a8; }
   button.plain { background: none; border-color: transparent; text-decoration: underline; text-underline-offset: 3px; }
@@ -36,7 +36,7 @@
   @keyframes arrive { from { opacity: 0; transform: translateY(-10px); } }
   @media (prefers-reduced-motion: reduce) { .slip { animation: none; } }
   #bottom { position: fixed; inset: auto 0 0; padding: 44px max(20px, 4vw) 14px; background: linear-gradient(transparent, rgba(28, 19, 46, .78) 44%, rgba(28, 19, 46, .92)); pointer-events: none; }
-  #bottom > * { pointer-events: auto; }
+  #bottom > * { pointer-events: auto; } #bottom > #words { pointer-events: none; } #famine, #asks { pointer-events: auto; }
   #line { margin: 0 auto 12px; max-width: 34em; min-height: 1.3em; font-size: clamp(21px, 2.1vw, 28px); line-height: 1.28; text-align: center; text-wrap: balance; pointer-events: none; }
   #line small { display: block; margin-top: 6px; font: 400 17px/1.4 "Alegreya Sans", system-ui, sans-serif; color: var(--dim); }
   #famine { margin: -4px auto 12px; max-width: 40em; text-align: center; text-wrap: balance; color: #ffb3a1; font-weight: 500; } #famine:empty { display: none; }
@@ -44,7 +44,12 @@
   #choices { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 12px; min-height: 44px; }
   #strength { display: flex; align-items: center; justify-content: center; gap: 10px; margin: -4px 0 10px; font-size: 16px; color: var(--dim); }
   #strength span { display: flex; gap: 4px; } #strength i { width: 14px; height: 8px; border-radius: 4px; background: rgba(251, 240, 221, .2); } #strength i.full { background: var(--gold); }
-  #choices button small { margin-left: 7px; font-size: 14px; color: var(--gold); } #choices button:disabled { opacity: .45; cursor: not-allowed; }
+  #groups { display: flex; gap: 8px; } #groups button { position: relative; min-width: 104px; } #groups [aria-expanded="true"] { background: var(--ink); border-color: var(--ink); color: var(--plum); }
+  #groups .waiting::after { content: ""; position: absolute; top: -4px; right: -4px; width: 12px; height: 12px; border-radius: 50%; background: var(--mint); }
+  #end { display: flex; gap: 8px; }
+  #cards { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  #cards button { width: 218px; display: grid; grid-template-columns: 1fr auto; align-content: start; gap: 1px 8px; padding: 9px 12px; text-align: left; line-height: 1.25; border-left: 5px solid var(--act); }
+  #cards b { color: var(--gold); } #cards small { grid-column: 1 / -1; font-size: 15px; line-height: 1.25; color: var(--dim); } #cards button:disabled { opacity: .5; cursor: not-allowed; }
   #turn { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; } #turn span { color: var(--dim); }
   #time { display: flex; align-items: center; gap: 14px; }
   #time button { min-width: 82px; }
@@ -81,7 +86,19 @@
     #book { top: auto; bottom: 0; right: 0; width: 100%; max-height: 56dvh; border-radius: 16px 16px 0 0; z-index: 2; }
     #slip { order: 1; width: 100%; } .slip { width: 100%; } #top > button { padding: 8px 11px; font-size: 16px; }
     #time { gap: 8px; } #year { min-width: 62px; } #choices button { padding: 8px 12px; } #bottom { padding-inline: 14px; }
+    #groups { width: 100%; } #groups button { flex: 1; min-width: 0; padding-inline: 4px; }
+    #cards { display: grid; grid-template-columns: 1fr 1fr; } #cards button { width: auto; }
+    #end { width: 100%; } #end .main { flex: 1; }
+    #turn { flex-wrap: nowrap; justify-content: start; overflow-x: auto; } #turn > * { flex: none; }
   }
+  /* there isn't room for the words and the cards together, so the words wait until you've picked */
+  @media (max-width: 700px), (max-height: 560px) {
+    #bottom { padding-top: 32px; background: linear-gradient(transparent, rgba(28, 19, 46, .66) 40px, rgba(28, 19, 46, .92)); }
+    #bottom > #words { max-height: 34dvh; overflow-y: auto; pointer-events: auto; }
+    #bottom.picking { background: linear-gradient(transparent, rgba(28, 19, 46, .9) 28px); } .picking #words, .picking #time { display: none; }
+    #strength { font-size: 15px; gap: 8px; } #strength i { width: 10px; }
+  }
+  @media (max-height: 560px) and (min-width: 701px) { #bottom { padding-top: 20px; } #bottom > #words { max-height: 24dvh; } #line small { display: none; } #turn { flex-wrap: nowrap; overflow-x: auto; justify-content: safe center; } #turn > * { flex: none; } }
 </style>
 </head>
 <body>
@@ -96,9 +113,11 @@
 </div>
 
 <div id="bottom" hidden>
-  <p id="line" aria-live="polite"></p>
-  <p id="famine" role="status"></p>
-  <p id="asks" role="status"></p>
+  <div id="words">
+    <p id="line" aria-live="polite"></p>
+    <p id="famine" role="status"></p>
+    <p id="asks" role="status"></p>
+  </div>
   <div id="strength" hidden></div>
   <div id="choices"></div>
   <div id="time">
