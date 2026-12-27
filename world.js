@@ -18,6 +18,11 @@ const ACTS = { rain: ["Send rain", "sent rain"], shake: ["Shake", "shook"], sile
 const TO_ONE = { storm: ["Which village?", "The storm stays over the one you pick."], dream: ["Who should dream?", "One person will wake up with it. Everyone else decides whether to believe them."], sign: ["Who should find it?", "It'll be something strange, and it won't do anything. They'll have to decide what it means."],
   forest: ["Which village?", "The trees take five years to grow. After that they give a little food, and they can hide the village from an army."], sickness: ["Which village?", "It starts with three people, and travelers can carry it to other places. Rain washes it away."],
   offer: ["Who gets it?", "You push silver up out of the ground. It helps with the harvest for ten years, and it wins people over, but the Drillers might go looking for more."], numb: ["Under which village?", "You'll stop feeling it for twenty years. Their digging can't hurt you, their silver goes dark, and the Listeners there will think you've gone."] };
+// How the acts are sorted when you pick one, and what each of them does, in a few words.
+const GROUPS = { Sky: ["rain", "storm", "fog"], Ground: ["shake", "river", "mountain", "forest", "lift"], Whispers: ["dream", "sign", "sickness"], Silver: ["answer", "offer", "numb"] };
+const DOES = { rain: "A good harvest for the whole valley", storm: "Ruins one village's food", fog: "Nobody can fight for three years", shake: "Knocks down houses, opens the ground", river: "A flood now, rich soil later",
+  mountain: "Keeps two villages apart", forest: "Hides one village, feeds it a little", lift: "The big stone by Low Tansy", dream: "One person wakes up with an idea", sign: "Something odd for them to argue over", sickness: "Spreads with travelers",
+  answer: "They asked you something", offer: "Helps their harvests, wins them over", numb: "Their digging can't hurt you" };
 const DREAMS = { planet: ["You, breathing under the floor", "you"], neighbors: ["The people next door", "the people next door"], hills: ["Lamps, somewhere past the hills", "the hills"] };
 const named = act => act.split(":")[0], targets = act => (act.split(":")[1] || "").split("/").filter(Boolean); // "storm:Low Tansy", "mountain:Cutter's Rest/Low Tansy"
 const split = written => written.split(";").filter(Boolean); // a turn, as a list of acts
@@ -29,6 +34,7 @@ const canvas = $("paint");
 let sim, paint, hist, seed = OPENING_SEED, acts = []; // acts has one string for each turn, like "rain;storm:Low Tansy"
 let year = 0, scene = null, playing = false, clock = 0, yearStart = 0;
 let choosing = null; // which turn you're choosing, or null while just watching
+let group = null; // which group of acts is open
 let turn = [], turnOf = null; // the acts you've picked for it so far, and which turn they're for
 let looking = null, opening = null, hover = null, chosen = null, taught = false;
 let fx = { fade: 1 }, camMove = null, broken = false;
@@ -44,7 +50,7 @@ const valley = () => sim.map.valleys[here], inValley = act => here === 0 || ["si
 function el(tag, text, attrs = {}) { const node = Object.assign(document.createElement(tag), attrs); if (text !== undefined && text !== null) node.textContent = text; return node; }
 const button = (text, onclick, className = "") => el("button", text, { type: "button", onclick: () => attempt(onclick), className });
 function say(text, small = "") { $("line").replaceChildren(text, ...(small ? [el("small", small)] : [])); }
-function choices(...nodes) { if (choosing === null) $("strength").hidden = true; $("choices").replaceChildren(...nodes.filter(Boolean)); }
+function choices(...nodes) { if (choosing === null) $("strength").hidden = true; $("bottom").classList.remove("picking"); $("choices").replaceChildren(...nodes.filter(Boolean)); }
 function attempt(action) {
   try { return action(); } catch (error) { console.error(error); playing = false; say("Something broke in the simulation or the painting.", `${error.message}. The plain view may show more.`); }
 }
@@ -314,23 +320,46 @@ function idle() { // what the buttons offer when nothing else is going on
 
 function choose(index) {
   stop(false);
-  if (turnOf !== index) { turn = []; turnOf = index; }
+  if (turnOf !== index) { turn = []; turnOf = index; group = null; }
   choosing = index;
-  const back = index < acts.length, later = acts.length - index - 1, how = turn.length ? "Pick something else too, or end your turn and let ten years go by." : "Pick as much as you have the strength for, then end your turn and let ten years go by.";
+  const back = index < acts.length, later = acts.length - index - 1, known = taught || acts.length > 2, how = known ? "" : turn.length ? "Pick something else too, or end your turn and let ten years go by." : "Pick as much as you have the strength for, then end your turn.";
   if (back) say(`Year ${index * 10 + 1} is about to begin. Last time you ${AND.format(split(acts[index]).map(act => did(act)))}. What do you do instead?`, later ? `This erases ${later === 1 ? "the turn" : `the ${later} turns`} after it.` : "");
   else if (!atlas.anyone(year)) return over();
-  else if (isFar()) say(atlas.caption(year), `What do you do in ${valley().name}? Tap another valley to act there. ${how}`);
+  else if (isFar()) say(atlas.caption(year), `You're acting in ${valley().name}. Tap another valley to act there. ${how}`);
   else if (!atlas.aliveIn(here, year)) say(hist.caption(year), "There are still people in your other valleys. Pull out to see all of Orrow, or act here anyway.");
-  else say(hist.caption(year), taught || turn.length ? `${stirs()}What do you do? ${how}` : `What do you do? ${how} You can also swipe down for rain, or press and hold to shake.`);
+  else say(hist.caption(year), known || turn.length ? `${stirs()}${how}` : `${how} You can also swipe down for rain, or press and hold to shake.`);
   $("play").textContent = "Play";
-  const known = Object.keys(ACTS).filter(act => act !== "silence" && (act !== "lift" || here === 0) && (!(act in KNOWN) || whoKnows(act).length)); // the stone is by Low Tansy
   meter(left(), sim.took(index * 10));
-  choices(picked(), ...known.map(act => {
-    const b = button(act === "answer" && whoKnows(act).length === 1 ? `Answer ${whoKnows(act)[0]}` : ACTS[act][0], () => pickTarget(act)), cost = costOf(act);
-    b.append(el("small", String(cost), { ariaLabel: `, takes ${cost} strength` }));
-    if (tired(act)) { b.disabled = true; b.title = `You need ${cost} strength. You have ${left()}.`; }
+  // the stone is by Low Tansy, and the silver ones need a village that knows you're there
+  const groups = Object.entries(GROUPS).map(([name, all]) => [name, all.filter(act => (act !== "lift" || here === 0) && (!(act in KNOWN) || whoKnows(act).length))]).filter(([, all]) => all.length);
+  const open = groups.find(([name]) => name === group), tabs = el("div", null, { id: "groups" }), end = el("div", null, { id: "end" });
+  if (!open) group = null;
+  tabs.append(...groups.map(([name, all]) => {
+    const b = button(name, () => openGroup(name === group ? null : name), all.includes("answer") ? "waiting" : "");
+    b.setAttribute("aria-expanded", name === group);
+    if (all.includes("answer")) b.setAttribute("aria-label", `${name}, someone asked you a question`);
     return b;
-  }), button(turn.length ? "End turn" : "Stay silent", endTurn, "main"), back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"));
+  }));
+  end.append(...[back && button("Never mind", () => { choosing = null; show(acts.length * 10); idle(); }, "plain"), button(turn.length ? "End turn" : "Stay silent", endTurn, "main")].filter(Boolean));
+  choices(picked(), open && actCards(...open), tabs, end);
+  $("bottom").classList.toggle("picking", !!open); // on a small screen, the cards take the place of the words
+}
+
+function openGroup(name) {
+  const was = group;
+  group = name; choose(choosing);
+  [...$("groups").children].find(b => b.firstChild.data === (name ?? was))?.focus({ preventScroll: true });
+}
+function actCards(name, known) {
+  const cards = el("div", null, { id: "cards", role: "group", ariaLabel: name });
+  cards.append(...known.map(act => {
+    const b = button(act === "answer" && whoKnows(act).length === 1 ? `Answer ${whoKnows(act)[0]}` : ACTS[act][0], () => pickTarget(act)), cost = costOf(act);
+    b.style.setProperty("--act", ACT_COLOR[act]);
+    b.append(el("b", String(cost), { ariaHidden: "true" }), el("small", tired(act) ? `Needs ${cost} strength` : DOES[act]));
+    if (tired(act)) b.disabled = true; else b.setAttribute("aria-label", `${b.firstChild.data}, takes ${cost} strength. ${DOES[act]}`);
+    return b;
+  }));
+  return cards;
 }
 
 // Some acts only work on a village that knows you're there. These are the villages here that you could do each of them to.
@@ -357,7 +386,7 @@ function picked() {
 }
 function meter(strength, taken = 0) {
   $("strength").hidden = false;
-  $("strength").replaceChildren(`Strength ${strength} of 10${taken ? `. Their digging took ${taken}` : ""}`, el("span"));
+  $("strength").replaceChildren(`Strength ${strength} of 10${taken ? `, digging took ${taken}` : ""}`, el("span"));
   $("strength").lastChild.append(...Array.from({ length: 10 }, (_, i) => el("i", null, { className: i < strength ? "full" : "" })));
 }
 
@@ -399,7 +428,7 @@ function over() {
 function doAct(act) {
   if (choosing === null) return;
   if (tired(act)) return say("You're too tired for that.", turn.length ? "Take something back, or end your turn." : "Do something smaller, or stay silent and rest.");
-  turn.push(act); closeBook();
+  turn.push(act); group = null; closeBook();
   choose(choosing);
 }
 function endTurn() {
@@ -653,7 +682,7 @@ function openMenu() {
 $("newsButton").onclick = () => attempt(() => $("book").getAttribute("aria-label") === "News" && !$("book").hidden ? closeBook() : openNews());
 $("storiesButton").onclick = () => attempt(() => ["Stories", "Valleys"].includes($("book").getAttribute("aria-label")) && !$("book").hidden ? closeBook() : openStories());
 $("menuButton").onclick = () => attempt(() => $("book").getAttribute("aria-label") === "Menu" && !$("book").hidden ? closeBook() : openMenu());
-addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("book").hidden) closeBook(); else if (looking) leaveLook(); else if (isFar()) goDown(); } });
+addEventListener("keydown", e => { if (e.key === "Escape") { if (!$("book").hidden) closeBook(); else if (looking) leaveLook(); else if (group && choosing !== null) openGroup(null); else if (isFar()) goDown(); } });
 
 // --- news from the places you aren't looking at ---
 const SLIP_YEARS = 2; // how many years a moment stays in the corner before a smaller one can take its place
@@ -900,6 +929,7 @@ canvas.addEventListener("pointerup", e => {
     if (choosing !== null && last[1] - from[1] > 120 && Math.abs(last[0] - from[0]) < 90 && held < 1.2) return doAct(inValley("rain"));
     if (moved > 10) return;
     const t = under(from);
+    if (!t && group && choosing !== null) return openGroup(null);
     if (!t) return closeBook();
     if (t.type === "spot") lookBack(scene.spots.find(s => s.id === t.id).story); else if (t.type === "visitor") { if (playing) stop(); say(t.says); } else openDiary(t.name);
   });
