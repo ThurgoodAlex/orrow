@@ -136,7 +136,7 @@ def feel_silence(person, year, act, silent_before, rng, add):
             change(person, year, "slept a little easier", act.id, add, grudge=-1)
         else:
             change(person, year, "stopped fearing the ground", act.id, add, belief="unsure", grudge=-person.grudge)
-    elif silent_before and person.belief == "unsure" and person.age >= 16 and rng.randint(1, 4) == 1:
+    elif silent_before and person.belief == "unsure" and person.age >= 16 and person.side is None and rng.randint(1, 4) == 1:
         change(person, year, "decided the planet is only a rock", act.id, add, belief="a rock")
 
 

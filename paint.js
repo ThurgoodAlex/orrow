@@ -7,6 +7,7 @@ import { home } from "./homes.js";
 import { bucket, holyPlace, torch } from "./temples.js";
 import { market, road as paintRoad, ship } from "./ways.js";
 import { dream, fallingLight, fog, mist, remember, sign, signGlow, sprouting, staff, yourTree } from "./wonders.js";
+import { answering, asking, badge, gift, goingNumb, houseSign, lightUp, numbGround, pulses, recall, restingNerves, risingSilver, spire, spireLight, tower, towerLight } from "./nerves.js";
 import { SADDLE, TORN, battleground, clash, fallenFort, fort, horse, paddock, torn } from "./forts.js";
 import { bread, openDoor, pit, sack, shovel } from "./ruins.js";
 
@@ -81,7 +82,7 @@ export class Painter {
     this.fields = wide ? [[W * .235, D * .57], [W * .76, D * .59], [W * .16, D * .335]] : [[W * .62, D * .7], [W * .84, D * .42], [W * .4, D * .255]];
     this.grids = {};
     this.slots = [[], [], []];
-    this.trees = this.greens = this.forges = this.roads = this.works = this.groves = this.signs = null;
+    this.trees = this.greens = this.forges = this.roads = this.works = this.groves = this.signs = this.sides = this.nerves = null;
     this.home();
   }
 
@@ -309,6 +310,33 @@ export class Painter {
     return this.signs[town] = best;
   }
 
+  // Where Listeners and Drillers build, behind the houses, where you can see how tall they are: 0 is the first spire, 1 is the
+  // first tower, and 2 is for a second one of either. 3 is where you push silver up out of the ground.
+  sidePos(town, k) {
+    this.sides ??= [];
+    if (this.sides[town]) return this.sides[town][k];
+    const { W, depth: D } = this, [cx, cy] = this.towns[town], small = this.wide ? 1 : .72, road = this.road(town), houses = [0, 1, 2].flatMap(t => { this.housePos(t, 1); return this.slots[t].slice(0, 13); }), found = [];
+    const taken = [this.forgePos(town), this.signPos(town), road.to, ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => this.worksPos(town, n)), ...[0, 1, 2].map(t => this.minePos(t)), ...[0, 1, 2].filter(t => t < town).flatMap(t => [0, 1, 2, 3].map(n => this.sidePos(t, n)))];
+    for (const k of [0, 1, 2, 3]) {
+      let best = [cx + [-70, 70, 0, 20][k] * small, cy + (k === 3 ? 40 : -40) * small], least = Infinity;
+      for (let i = 8; i < 1100; i++) {
+        const a = i * 2.39996, d = 6 * Math.sqrt(i), x = cx + Math.cos(a) * d * 1.45, y = cy + Math.sin(a) * d * .8;
+        if (x < 34 || x > W - 34 || y < D * .05 || y > D * .66 || Math.abs(x - this.river(y)) < 40 || (x > this.river(y)) !== east(town) || this.height(x, y) > .8 || this.nearGraves(x, y, 18)) continue;
+        const crowd = Math.max(0, ...houses.map(h => 34 * small - Math.abs(h[0] - x) > 0 && y - h[1] > (k === 3 ? -66 : -26) && y - h[1] < (k === 3 ? 30 : 92) ? 60 : 0), ...taken.map(s => 44 * small - Math.hypot(s[0] - x, (s[1] - y) * 1.3)), ...found.map(s => 66 * small - Math.hypot(s[0] - x, s[1] - y)), ...this.fields.map(f => Math.abs(x - f[0]) < 90 && Math.abs(y - f[1]) < 36 ? 50 : 0));
+        const cost = d + crowd * 6 + (k === 3 ? Math.max(0, cy - y) * 2 : Math.max(0, y - cy) * 3) + (k < 2 ? Math.max(0, (k ? cx - x : x - cx) + 24 * small) * .8 : 0); // spires to the left, towers to the right
+        if (cost < least) { least = cost; best = [x, y]; }
+      }
+      found.push(best);
+    }
+    return (this.sides[town] = found)[k];
+  }
+  // The spires and towers standing in a village: [which side, where, how big, how tall]. They're as tall as their side is strong.
+  sidesIn(town, n) {
+    if (!town.awake || !town.alive) return [];
+    const grown = smooth((town.knew + 2) / 14), at = (side, k, share) => { const [x, y] = this.sidePos(n, k); return { side, x, y, s: this.size(y) * (this.wide ? 1 : .72) * (n === 2 ? .8 : 1), tall: clamp(share * 1.15, .12, 1) * grown }; }, { listeners: l } = town;
+    return [...(l > .12 ? [at("Listener", 0, l)] : []), ...(l < .88 ? [at("Driller", 1, 1 - l)] : []), ...(town.leans && town.knew > 8 ? [at(town.leans, 2, town.leans === "Listener" ? l * .6 : (1 - l) * .6)] : [])];
+  }
+
   // --- the still part of a year ---
   paint(scene, cam = this.cam) {
     [this.base, this.old] = [this.old, this.base];
@@ -387,8 +415,14 @@ export class Painter {
     for (const scar of scene.scars) this.crack(g, scar);
     scene.towns.forEach((town, n) => { if (town.roads?.length) paintRoad(this, g, this.road(n), { broken: town.roads.some(r => r.broken), paved: ["Renaissance", "Steampunk"].includes(town.age) }); });
     this.crossing(g, scene);
+    scene.towns.forEach((town, n) => { if (town.numb !== null && town.settled) numbGround(this, g, n, 1); });
+    restingNerves(this, g, scene);
 
     const items = [];
+    scene.towns.forEach((town, n) => {
+      for (const { side, x, y, s, tall } of this.sidesIn(town, n)) items.push([y, () => (side === "Listener" ? spire : tower)(g, x, this.ground(x, y), s, tall, town.numb === null)]);
+      if (town.given !== null && town.given <= 10 && town.settled) { const [x, y] = this.sidePos(n, 3); items.push([y, () => gift(g, x, this.ground(x, y), this.size(y) * (this.wide ? 1 : .8), town.given)]); }
+    });
     for (const ridge of scene.ridges || []) { const at = this.ridgePos(ridge); items.push([at[1], () => this.ridge(g, at, dusk)]); }
     scene.towns.forEach((town, n) => { if (!town.settled) return; if (n === 2) this.herd(items, g, town); else this.field(g, n, town); if (town.alive && town.habit) this.habit(items, g, n, scene); });
     this.saplings(scene).filter(([x, y]) => clear(x, y)).forEach(([x, y, z, i]) => items.push([y, () => this.tree(g, x, this.ground(x, y), z * 7, i, 0, dusk)]));
@@ -407,7 +441,7 @@ export class Painter {
       items.push([house.y, () => {
         if (house.fallen !== null) this.rubble(g, house);
         else if (left !== null && left > stands) this.rubble(g, { ...house, fallen: 12 + left - stands });
-        else { this.house(g, house, scene); if (left) this.overgrow(g, house, smooth(left / 40)); }
+        else { this.house(g, house, scene); if (left) this.overgrow(g, house, smooth(left / 40)); if (house.side && scene.towns[house.town].numb === null) houseSign(g, house.x, this.ground(house.x, house.y), this.size(house.y), house.side); }
       }]);
     }
     (scene.wars || []).flat().forEach((town, i, all) => { if (all.indexOf(town) === i && scene.towns[town].alive) { const [x, y] = this.bannerPos(town); items.push([y, () => this.banner(g, x, y, town)]); } });
@@ -770,7 +804,7 @@ export class Painter {
   // --- people ---
   // step is how far through a stride they are, gait is 0 standing still to 1 walking, hop is for dancing.
   person(g, x, z, s, look, { step = 0, gait = 0, hop = 0, shot = 0 } = {}) {
-    const { cloth, age = 30, hungry, kind, sick, hears, spear, shield, kneel, holds, rides, prophet } = look;
+    const { cloth, age = 30, hungry, kind, sick, hears, spear, shield, kneel, holds, rides, prophet, side } = look;
     if (rides) { const way = look.way || Math.sign(spear) || 1; horse(g, x, z, s, way, { step: step * .8, gait, seed: look.seed }); z -= (SADDLE + Math.abs(Math.sin(step * .8)) * 1.2 * gait) * s; x -= way * s; gait = 0; }
     const k = s * (.5 + .5 * Math.min(age, 16) / 16), swing = Math.cos(step) * gait, bob = (kneel ? -4.6 : swing * swing * .5 + hop) * k, leg = Math.sin(step) * STRIDE * gait * k, bend = kneel ? kneel * 3 * k : hungry || sick || age > 62 ? 2.6 * k : .4 * k;
     if (hears) for (const u of [1, 1.7]) { g.strokeStyle = `rgba(150,240,208,${.85 / u})`; g.lineWidth = 1.5; g.beginPath(); g.ellipse(x, z + 1, 8 * u * k, 3 * u * k, 0, 0, 7); g.stroke(); } // you answer them
@@ -781,6 +815,7 @@ export class Painter {
     dab(g, x, z - 7 * k - bob, x + bend, z - 14.5 * k - bob, 5.6 * k, cloth);
     dab(g, x - 1.7 * k, z - 7 * k - bob, x - 1.7 * k + bend, z - 14 * k - bob, 1.4 * k, "rgba(255,236,206,.45)");
     disc(g, x + bend * 1.3, z - 19 * k - bob, 3.1 * k, sick ? "#C3D0A0" : "#E8B894");
+    if (side && !sick) badge(g, x + bend * .7, z - 11.5 * k - bob, k, side);
     if (sick) { dab(g, x + bend * .1, z - 6 * k - bob, x + bend, z - 14 * k - bob, 7.4 * k, "#D9D3DE"); dab(g, x - 2 * k, z - 9 * k - bob, x + 3 * k, z - 8 * k - bob, 1.4 * k, "#A897B4"); } // wrapped in a blanket
     dab(g, x + bend * 1.3 - 2 * k, z - 21.2 * k - bob, x + bend * 1.3 + 1.6 * k, z - 21.6 * k - bob, 2.4 * k, age > 58 ? "#D9D3DE" : ["#3A2430", "#6A4030", "#8A5A34", "#2A2230"][kind % 4]);
     const guns = shield === "Gunpowder" || shield === "Steampunk";
@@ -831,7 +866,8 @@ export class Painter {
       const y = (hash(i, 41) * this.depth + t * 14) % this.depth, x = this.river(y) + (hash(i, 42) - .5) * 18 * this.land.river, z = this.ground(x, y);
       dab(g, x, z, x + 1, z + 6, 2, `rgba(214,240,236,${.5 * Math.sin((t * .5 + hash(i, 43)) % 1 * 3.14)})`);
     }
-    const dusk = scene.dusk || 0;
+    const dusk = scene.dusk || 0, slow = fx.still ? 1 : t;
+    pulses(this, g, scene, slow);
     for (const house of scene.houses) {
       if (!house.people || house.fallen !== null) continue;
       const z = this.ground(house.x, house.y), s = this.size(house.y);
@@ -840,6 +876,10 @@ export class Painter {
     }
     this.machines(g, scene, t, fx.still);
     scene.towns.forEach((town, n) => { if (town.ships && town.alive) { const [x, y] = this.shipPos(n); ship(g, x, this.ground(x, y), this.size(y) * (this.wide ? 1.05 : .9), east(n) ? -1 : 1, fx.still ? 0 : t, false); } });
+    scene.towns.forEach((town, n) => {
+      if (town.numb === null) for (const { side, x, y, s, tall } of this.sidesIn(town, n)) (side === "Listener" ? spireLight : towerLight)(g, x, this.ground(x, y), s, tall, slow);
+      if (town.asking && town.alive) { const [x, y] = this.greenPos(n, 0); asking(g, x, this.ground(x, y), this.size(y) * (this.wide ? 1.1 : .8), slow); }
+    });
     if (scene.clash) { // an airship catching an army, out in the hills
       const { from, to } = this.road(scene.clash.town), x = clamp(mix(from[0], to[0], .1), 70, W - 70), y = this.depth * .1, z = this.ground(x, y), s = this.wide ? 1.1 : .9, now = fx.still ? 1.3 : t;
       clash(g, x, z, s * 2.3, .5, now); airship(g, x + 14 * s, Math.max(46 * s, z - 96 * s), s * .95, x < W / 2 ? -1 : 1, fx.still ? 0 : t);
@@ -870,6 +910,11 @@ export class Painter {
     if (fx.growOn) for (const n of fx.growOn) for (const [x, y, , i] of this.groveList(n)) { const u = clamp(fx.u * 1.5 - hash(i, 65) * .5, 0, 1), z = this.ground(x, y); if (u > 0 && u < 1) { oval(g, x, z, 9 * u, 4 * u, `rgba(150,240,170,${.5 * (1 - u)})`); disc(g, x, z - 20 * u, 1.8, `rgba(200,255,200,${1 - u})`); } }
     scene.towns.forEach((town, n) => { const a = Math.max(Math.min(.75, town.sick * .15), fx.sickOn?.includes(n) ? .85 * fx.whisper : 0); if (a > 0) { const [x, y] = this.towns[n]; mist(g, x, this.ground(x, y) + 6, (n === 2 ? 95 : 165) * (this.wide ? 1 : .7), a, fx.still ? 0 : t); } });
     if (scene.fog != null || fx.lifting) fog(this, g, scene.fog != null ? fx.fog ?? 1 : 1 - smooth((fx.since ?? 9) / 2.6), fx.still ? 0 : t, scene.houses.filter(h => h.people && h.fallen === null).map(h => [h.x - 7 * this.size(h.y), this.ground(h.x, h.y) - 14 * this.size(h.y), h.n]));
+    const run = clamp((fx.since ?? 9) / 4.4, 0, 1); // how far along these are
+    if (fx.giveOn && run < 1) for (const n of fx.giveOn) risingSilver(this, g, n, this.sidePos(n, 3), run, t);
+    if (fx.numbOn && run < 1) for (const n of fx.numbOn) goingNumb(this, g, n, run, scene.towns[n].listeners);
+    if (fx.answerOn && run < 1) for (const n of fx.answerOn) answering(this, g, n, fx.said, run, t);
+    if (scene.current !== undefined && (fx.still || run < 1)) lightUp(this, g, scene, scene.current, run, t, fx.still);
     if (fx.dream && fx.whisper) { const { x, y, topic } = fx.dream; dream(this, g, x, this.ground(x, y), topic, fx.whisper, fx.still ? 3 : t); }
     for (const n of scene.watch || []) for (const [x, y] of this.watchPos(n)) this.watchFire(g, x, y, fx.still ? 0 : t);
     if (fx.lamps) this.lamps(g, fx.lamps, t);
@@ -973,7 +1018,7 @@ export class Painter {
 
   past(g, { kind, x, y, cast = 6, variant = "", storm = false, holy, faith }) {
     const { W, H } = this, z = this.ground(x, y), s = 1.25;
-    const mood = { sign: variant === "cruel" ? ["#2A1424", "#C85A3A", "255,170,120"] : ["#2A2440", "#E8B878", "255,226,160"], dream: ["#141432", "#5A5490", "190,190,255"], sickbed: ["#1E2420", "#7A8450", "214,220,130"], hidden: ["#1C2434", "#8A94A8", "226,230,240"], fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: variant === "left" ? ["#15101E", "#8A5A5C", "255,206,140"] : ["#0E0A18", "#C8502E", "255,150,70"], carry: ["#101A2C", "#6A5A7C", "255,214,150"], doors: ["#101A2C", "#8A6A5C", "255,210,130"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"], rite: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : { "the Giver": ["#12283A", "#5AA898", "180,244,214"], "the Angry One": ["#1E0E18", "#B8402E", "255,140,70"], "the Sleeper": ["#121636", "#5A64A8", "200,206,255"] }[faith], fever: ["#1E121C", "#C85A34", "255,150,80"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
+    const mood = { sign: variant === "cruel" ? ["#2A1424", "#C85A3A", "255,170,120"] : ["#2A2440", "#E8B878", "255,226,160"], dream: ["#141432", "#5A5490", "190,190,255"], vein: variant === "cruel" ? ["#1E0E24", "#8A3A6A", "255,150,190"] : ["#0E1430", "#4A6A9C", "190,240,230"], ore: ["#1A1E38", "#7A86B4", "226,234,255"], parting: ["#1A1430", "#8A6A8C", "255,214,170"], call: ["#10142E", "#5A6A9A", "255,236,190"], sickbed: ["#1E2420", "#7A8450", "214,220,130"], hidden: ["#1C2434", "#8A94A8", "226,230,240"], fall: ["#2A1C2A", "#D89A5A", "255,190,120"], door: ["#1C1830", "#A8623A", "255,204,130"], hunger: ["#4A2A1C", "#ECC07A", "255,214,150"], gift: ["#3A2A24", "#F0C878", "255,214,130"], rain: ["#1A2230", "#8A9A98", "226,234,226"], quiet: ["#101A2C", "#4A5A7C", "180,200,230"], mine: ["#15101E", "#5A4A66", "255,196,110"], study: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#0E1836", "#4A5A9C", "255,226,160"], engine: variant === "cold" ? ["#20202C", "#8A7478", "226,220,220"] : ["#1A1018", "#C8622E", "255,150,70"], forge: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : ["#1A1018", "#B8502A", "255,160,80"], raid: variant === "left" ? ["#15101E", "#8A5A5C", "255,206,140"] : ["#0E0A18", "#C8502E", "255,150,70"], carry: ["#101A2C", "#6A5A7C", "255,214,150"], doors: ["#101A2C", "#8A6A5C", "255,210,130"], battle: ["#1C1420", "#B85A3A", "255,170,110"], wedding: ["#3A2438", "#F0B878", "255,214,130"], song: ["#101A2C", "#5AA898", "150,240,204"], rite: variant === "cold" ? ["#1C2230", "#6A7084", "190,200,214"] : { "the Giver": ["#12283A", "#5AA898", "180,244,214"], "the Angry One": ["#1E0E18", "#B8402E", "255,140,70"], "the Sleeper": ["#121636", "#5A64A8", "200,206,255"] }[faith], fever: ["#1E121C", "#C85A34", "255,150,80"] }[kind] || ["#2A1C2A", "#D89A5A", "255,204,130"];
     const [sx, sy] = this.screen(x, z), q = this.Q, zoom = this.cam.z;
     g.setTransform(q, 0, 0, q, 0, 0);
     g.globalCompositeOperation = "multiply"; g.fillStyle = kind === "raid" || kind === "quiet" || kind === "door" ? "#8A7C9C" : "#DDB294"; g.fillRect(0, 0, W, H);
@@ -1005,6 +1050,7 @@ export class Painter {
     const around = (n, rx, ry, pose) => { for (let i = 0; i < n; i++) { const a = i / n * 6.283 + .4; fig(x + Math.cos(a) * rx, y + 14 + Math.sin(a) * ry, i, typeof pose === "function" ? pose(i) : pose, Math.cos(a) > 0 ? -1 : 1); } };
     const sacks = (px, py, n) => { for (let i = 0; i < n; i++) { const pz = this.ground(px, py); oval(g, px + (i % 3) * 9, pz - 5 - Math.floor(i / 3) * 8, 6, 6.5, i % 2 ? "#B08A54" : "#9A7448"); dab(g, px + (i % 3) * 9 - 2, pz - 10 - Math.floor(i / 3) * 8, px + (i % 3) * 9 + 2, pz - 11 - Math.floor(i / 3) * 8, 2, "#E0C088"); } };
 
+    if (["vein", "ore", "parting", "call"].includes(kind)) recall(this, g, { kind, x, y, z, variant, cast }, fig, around);
     if (["sign", "dream", "sickbed", "hidden"].includes(kind)) remember(this, g, { kind, x, y, z, variant, holy, cast }, fig, around);
     if (kind === "fall") {
       if (variant === "cruel") { // the way a frightened villager remembers it: something in the sky chose that roof

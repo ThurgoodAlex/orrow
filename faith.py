@@ -82,7 +82,7 @@ FILL_COOLS = 2
 BRICKS_CHANCE = 3   # with twice as many Stokers, one in this many costs the temple
 
 GENTLE = ("sent rain", "lifted the stone")
-QUIET = ("sent a dream", "grew a forest", "sent a sickness", "left a sign")  # nobody in the other villages knows about these
+QUIET = ("sent a dream", "grew a forest", "sent a sickness", "left a sign", "offered silver", "went numb", "answered")  # nobody in the other villages knows about these
 
 
 def one_in(rng, n):
@@ -107,6 +107,8 @@ class Here:
 
     def believe(self, person, belief, what, caused_by):
         """Change someone's mind about you."""
+        if belief == "a rock" and person.side is not None:
+            belief = "forgetful"  # they know what the silver is, so it can't be that nobody's there
         details = {"belief": belief}
         if belief == "cruel" and person.grudge == 0:
             details["grudge"] = person.grudge = 1
@@ -274,7 +276,7 @@ def count_them_up(here, result):
     count = here.happen(f"counted how often asking had worked, and it was {village.worked} times out of {village.rites}".replace(" 1 times", " 1 time"), result.id, counted=village.worked, out_of=village.rites)
     for person in here.adults:
         if village.worked < SURE * village.rites:
-            if person.belief != "a rock" and one_in(here.rng, CONVINCED):
+            if person.belief != "a rock" and person.side is None and one_in(here.rng, CONVINCED):
                 here.believe(person, "a rock", "heard a scholar say the planet is only a rock", count.id)
         elif person.belief == "a rock" and one_in(here.rng, CONVINCED):
             here.believe(person, "unsure", "couldn't explain what the scholars had counted", count.id)

@@ -43,13 +43,15 @@ REACH = {
     "learned to make": 4,
     "began to study": 7,
     "drilled into": 7,
+    "sent word that the planet offered silver": 5,
+    "became a village of": 7,
 }
 HUNGER_REACH = 5  # the same, for a village that's starving
 LOST = 10         # for each year it's on the way, one in this many of those letters gets lost
 LOST_ON_THE_WAY = "the hills on the way to "  # and this is where it ends up
 
 FRIGHTENING = ["shook the ground", "sent a storm", "melted the river", "raised a mountain"]
-WONDERFUL = ["sent rain", "lifted the stone", "grew a forest", "left a sign"]
+WONDERFUL = ["sent rain", "lifted the stone", "grew a forest", "left a sign", "offered silver"]
 UNDENIABLE = ["raised a mountain", "lifted the stone"]  # even someone who thinks you're a rock has to wonder
 
 
@@ -172,6 +174,8 @@ def big_news(village, act, year, log, world, add):
             found.append(treaties[0] if treaties else event)
         elif "before" in event.details and event.what.startswith(("learned to make", "began to study", "drilled into")):
             found.append(event)
+        elif "awake" in event.details and "told" not in event.details or event.details.get("leans"):
+            found.append(event)  # only the ones who saw it for themselves write to say that you're alive
     return found
 
 

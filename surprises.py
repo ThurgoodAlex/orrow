@@ -119,6 +119,8 @@ def start_hearing(alive, last_act, year, rng, add):
 
 def explain(village, alive, act, year, log, add):
     """When you act, they tell people what you meant. A village that's afraid of you doesn't want to know."""
+    if village.numb is not None:
+        return  # they can't hear you
     for speaker in alive:
         if speaker.hears is None or speaker.hears == act.id or log[speaker.hears].year == year:
             continue

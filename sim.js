@@ -1,11 +1,12 @@
 // The only part of the painted page that talks to Python. It asks villager.py for the log, one valley
 // at a time, and for the villagers and villages as they were in a given year.
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
-const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "powers.py", "arms.py", "war.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "marches.py"];
+const FILES = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "powers.py", "arms.py", "war.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "awakening.py", "marches.py"];
 const GLUE = `
 import json
 import math
 from dataclasses import asdict
+import awakening
 import digs
 import faith
 import famine
@@ -72,25 +73,34 @@ def the_ways():
     return [{"kind": way.kind, "from": way.origin, "to": way.to, "began": way.began, "opened": way.opened, "closed": way.closed,
              "takes": planet.distance(way.origin, way.to) if way.to else None, "breaks": [[valley.name, *years] for valley, *years in way.breaks]} for way in ways]
 
-NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted", "unearthed", "night", "road_to", "road_from", "road_broke", "road_mended", "ships", "route", "grounded", "market", "horses", "fort", "scar", "caught", "too_wet", "grove", "fog", "prophet", "sign", "reading", "hidden", "carried")
+NEWS = ("sender", "to_village", "answers", "words", "begging", "before", "foe", "no_foe", "goods", "leaving", "suitor", "army", "army_of", "missed", "called", "returned", "gave_up", "too_fast", "wrong", "powder", "heat", "faith", "holy", "asks", "quenchers", "counted", "unearthed", "night", "road_to", "road_from", "road_broke", "road_mended", "ships", "route", "grounded", "market", "horses", "fort", "scar", "caught", "too_wet", "grove", "fog", "prophet", "sign", "reading", "hidden", "carried", "current", "awake", "leans", "given", "numb", "question", "heard", "sided")
 
 def whole_planet():
     """What you can see from far away: how many people live in each village each year, the letters, the big news, and who died of what."""
     alive = {name: [0] * (log[-1].year + 1) for name in planet.VALLEY_OF}
+    sides = {name: [None] * (log[-1].year + 1) for name in planet.VALLEY_OF}  # how many are [Listeners, Drillers], once anyone is
     home = {}
+    side = {}
     now = dict.fromkeys(alive, 0)
     year = 0
     news = []
     crossed = {event.caused_by for event in log if "sender" in event.details}  # everything that a letter or a traveler told another valley
     deaths = {}
     def fill(until):
+        count = {}
+        for who, town in home.items():
+            if who in side:
+                count.setdefault(town, [0, 0])[side[who] == awakening.DRILLER] += 1
         for name in alive:
             for y in range(year, until):
                 alive[name][y] = now[name]
+                sides[name][y] = count.get(name)
     for event in log:
         if event.year != year:
             fill(event.year)
             year = event.year
+        if "side" in event.details and "question" not in event.details:
+            side[event.who] = event.details["side"]
         if event.what in ("settled", "was born") or event.what.startswith("moved to "):
             if event.who in home:
                 now[home[event.who]] -= 1
@@ -114,7 +124,7 @@ def whole_planet():
         if letter.to.startswith(letters.LOST_ON_THE_WAY):  # "arrives" is when it would have got there, and "lost" is how far it got
             to = letter.to.removeprefix(letters.LOST_ON_THE_WAY)
             sent.append({"from": letter.event.place, "to": to, "sent": letter.event.year, "arrives": letter.event.year + roads.years_between(ways, letter.event.place, to, letter.event.year), "lost": letter.arrives})
-    return json.dumps({"alive": alive, "news": news, "letters": sent, "trips": on_the_way(), "ways": the_ways(),
+    return json.dumps({"alive": alive, "sides": sides, "news": news, "letters": sent, "trips": on_the_way(), "ways": the_ways(),
                        "deaths": [{"town": town, "year": year, "how": how, "count": count} for (town, year, how), count in deaths.items()]})
 
 def strength(year):

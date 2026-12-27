@@ -8,6 +8,7 @@ import { LANDS, clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp } fro
 import { boat, flies, pack, party, shipOf, traveler } from "./travelers.js";
 import { airship, engine, observatory, running } from "./works.js";
 import { holyPlace } from "./temples.js";
+import { farNerves, spire, tower } from "./nerves.js";
 import { clash, farFort, farScar } from "./forts.js";
 import { airRoute, cart, farMarket, farRoad, seaLane, ship } from "./ways.js";
 
@@ -189,7 +190,7 @@ export class Globe {
   }
 
   // The lights, the letters, and what you're doing to them.
-  overlay(g, { towns, letters, trips, friends, acts, news = [], roads, lanes, routes, clashes = [], fogs = [] }, t, u, here, still) {
+  overlay(g, { towns, letters, trips, friends, acts, news = [], roads, lanes, routes, clashes = [], fogs = [], nerves }, t, u, here, still) {
     const fade = g.globalAlpha, R = this.R, S = clamp(R / 230, .8, 1.5), at = this.valleys.map(v => this.place(v.at));
     const home = name => this.valleys.findIndex(v => v.towns.includes(name));
     // A path over the ground, a little above it. w is how far along: 0 at one valley, 1 at the other.
@@ -205,6 +206,7 @@ export class Globe {
       if (wrong.length) this.survey(g, v, 1 - Math.min(...wrong) / 7, S);
       if (heat && at[n].seen) this.fever(g, v, Math.min(1, heat / 10), t, still);
     });
+    if (nerves) farNerves(this, g, nerves, u, t, S, still);
     for (const act of acts) if (act.valley !== null && at[act.valley].seen) this.deed(g, act.what, at[act.valley], u, t, S, still);
     const labels = []; // the names go on last, so that nobody walks over them
     this.valleys.forEach((v, n) => {
@@ -217,6 +219,8 @@ export class Globe {
         const tx = x + ([-10, 11, -3][town.i] * (live.length > 1 ? 1 : 0)) * S * open, ty = y + ([2, 0, -12][town.i] * (live.length > 1 ? 1 : 0)) * S;
         if (town.grove) for (let i = 0; i < 15; i++) { const a = i * 2.4 + town.i, r = (13 + hash(i, 6) * 8) * S, px = tx + Math.cos(a) * r * open, py = ty + Math.sin(a) * r * .6 + 4 * S; dab(g, px, py, px, py - 5 * S, 4.6 * S, i % 3 ? "#3F9A72" : "#8FD6A0"); } // the forest you grew
         if (town.alive) lamp(g, tx, ty, (1.7 + Math.sqrt(town.alive) * .42) * S * (still ? 1 : 1 + .06 * Math.sin(t * 2.4 + n * 2 + town.i)), 1);
+        if (town.alive && town.numb) oval(g, tx, ty + 4 * S, 24 * S * open, 13 * S, "rgba(18,12,40,.5)"); // you can't feel it
+        if (town.alive && town.sides) { const [l, d] = town.sides, lit = !town.numb, k = .2 * S; if (l) spire(g, tx - 9 * S * open, ty - 4 * S, k, l / (l + d), lit); if (d) tower(g, tx + 9 * S * open, ty - 4 * S, k, d / (l + d), lit); }
         if (town.alive && town.faith) holyPlace(g, tx + (town.i === 1 ? 1 : -1) * (["Renaissance", "Steampunk"].includes(town.age) ? 40 : 21) * S * open, ty + 7 * S, { shrine: .62, statue: .5, temple: .38 }[town.holy] * S, { holy: town.holy, faith: town.faith }, n);
         if (town.alive && town.market) farMarket(g, tx + (town.i === 1 ? 6 : -6) * S * open, ty + 15 * S, S);
         const out = (town.i === 1 ? 1 : -1) * 30 * S * open, [mx, my] = this.middle(); // on the outside, unless that's off the edge of you
@@ -312,6 +316,9 @@ export class Globe {
     if (/^melted/.test(what)) for (let i = 0; i < 9; i++) dab(g, x - (26 - i * 2) * S, y - (12 - i * 4) * S, x + (22 - i) * S, y - (15 - i * 4) * S, 4 * S, `rgba(90,186,204,${.75 * swell})`);
     if (/^grew/.test(what)) for (let i = 0; i < 24; i++) { const a = i * 2.4, r = (24 + hash(i, 3) * 20) * S; dab(g, x + Math.cos(a) * r, y + Math.sin(a) * r * .7 + 3 * S, x + Math.cos(a) * r, y + Math.sin(a) * r * .7 - (3 + 7 * swell) * S, 5 * S, `rgba(116,214,146,${.85 * swell})`); }
     if (/^(left|sent a dream)/.test(what)) { const soft = /dream/.test(what) ? "185,178,255" : "255,210,122"; for (let i = 3; i > 0; i--) disc(g, x, y - 26 * S, i * 9 * S * (.6 + .4 * swell), `rgba(${soft},${.26 * swell})`); disc(g, x, y - 26 * S, 4 * S, `rgba(255,250,232,${swell})`); }
+    if (/^offered/.test(what)) for (let i = 0; i < 22; i++) { const v = still ? hash(i, 2) : (u * 2 + hash(i, 2)) % 1; dab(g, x + (hash(i, 1) - .5) * 40 * S, y - v * 40 * S, x + (hash(i, 1) - .5) * 40 * S, y - (v * 40 + 6) * S, 2.6 * S, `rgba(226,234,255,${swell * (1 - v)})`); }
+    if (/^went numb/.test(what)) for (let i = 4; i > 0; i--) oval(g, x, y, i * 15 * S, i * 10 * S, `rgba(16,10,38,${.24 * swell})`);
+    if (/^answered/.test(what)) for (let i = 0; i < 3; i++) { const v = still ? (i + 1) / 3 : clamp(u * 1.5 - i * .2, 0, 1); g.strokeStyle = `rgba(255,232,168,${still ? .7 : 1 - v})`; g.lineWidth = 2.4 * S; g.beginPath(); g.ellipse(x, y, (8 + v * 46) * S, (6 + v * 34) * S, 0, 0, 7); g.stroke(); }
     if (/^sent a sickness/.test(what)) for (let i = 0; i < 18; i++) oval(g, x + (hash(i, 1) - .5) * 70 * S, y + (hash(i, 2) - .5) * 30 * S, 15 * S, 6 * S, `rgba(176,194,92,${.3 * swell})`);
     if (/^sent (rain|a storm)/.test(what)) { const dark = /storm/.test(what); for (let i = 0; i < 26; i++) oval(g, x + (hash(i, 1) - .5) * 88 * S + (still ? 0 : Math.sin(t + i) * 3), y - 6 * S + (hash(i, 2) - .5) * 46 * S, 17 * S, 9 * S, dark ? `rgba(48,46,78,${.6 * swell})` : `rgba(196,214,230,${.42 * swell})`); }
   }

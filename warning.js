@@ -15,6 +15,13 @@ export function famineLine(warnings) {
   ].filter(Boolean).join(" ");
 }
 
+// Who's waiting for you to do something, because they ran a current through you or asked you a question. question finds what they asked.
+export function waitingLine(villages, question) {
+  const watching = villages.filter(v => v.current !== null).map(v => v.name), asked = villages.filter(v => v.question !== null);
+  return [watching.length && `${NAMES.format(watching)} ran a current through you, and ${watching.length > 1 ? "they're" : "it's"} watching to see what you do.`,
+    ...asked.map(v => `${v.name} is asking you, “${question(v)}”`)].filter(Boolean).join(" ");
+}
+
 const ASKS = {
   "the Giver": { one: "is asking you for rain", many: "are asking you for rain", unless: "If it doesn't rain" },
   "the Angry One": { one: "is leaving out bread so that you'll stay still", many: "are leaving out bread so that you'll stay still", unless: "If you hurt them again" },

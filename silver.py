@@ -2,19 +2,20 @@
 
 A mine makes bad harvests a little better, because silver buys tools. But it goes deeper every
 five years, and the more of you they've dug out, the more good years turn dry, for everyone.
-Shaking brings the mine down on the miners. If nobody is digging, staying silent lets you heal.
+If you've gone numb under a village, whatever it dug doesn't dry anything. Shaking brings the mine down on the miners. If nobody is digging, staying silent lets you heal.
 """
 
 EVERY = 5        # a mine goes deeper once every this many years
 DEEPEST = 10
 UNSTABLE = 4     # from this depth on, a mine can fall in by itself
 DRY_CHANCE = 0.03  # for each step of depth, the chance that a good year turns dry
+DRILLERS = 5     # Drillers open a mine one year in this many (see awakening.py)
 MINERS = "Cutter's Rest"  # they already know how to dig, so they're twice as likely to start
 
 
 def wear(villages):
     """How much of you has been dug out."""
-    return sum(village.depth for village in villages)
+    return sum(village.depth for village in villages if village.numb is None)
 
 
 def turns_dry(villages, rng):
@@ -24,7 +25,9 @@ def turns_dry(villages, rng):
 
 def why_dig(village, alive, weather_choice):
     """The event that would make them open a mine, or None if they have no reason to."""
-    if village.habit == "keep small stores":
+    if village.leans == "Driller":
+        return village.leans_since  # they know exactly what it is
+    if village.habit == "keep small stores" or village.leans == "Listener":
         return None  # they'd never dig into someone they trust
     if village.need >= len(alive) / 3:
         return weather_choice.id
@@ -38,12 +41,12 @@ def work_the_mine(village, alive, weather_choice, year, rng, add):
     grown = [person for person in alive if person.age >= 16]
     if not village.mine:
         reason = why_dig(village, alive, weather_choice)
-        chance = 50 if village.name == MINERS else 100
+        chance = DRILLERS if village.leans == "Driller" else 50 if village.name == MINERS else 100
         if reason is not None and len(grown) >= 8 and village.depth < DEEPEST and rng.randint(1, chance) == 1:
             village.mine = True
             village.mine_since = add(year, village.name, village.name, "opened a silver mine", reason, {"mine": True}).id
         return
-    if village.habit == "keep small stores":
+    if village.habit == "keep small stores" and village.leans != "Driller":
         close(village, "closed its silver mine", village.name, village.habit_since, year, add)
     elif not grown:
         close(village, "closed its silver mine", village.name, weather_choice.id, year, add)
