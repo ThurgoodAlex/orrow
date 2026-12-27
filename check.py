@@ -11,6 +11,7 @@ from multiprocessing import Pool
 
 import ages
 import arms
+import awakening
 import beliefs
 import digs
 import faith
@@ -58,8 +59,10 @@ def pick_acts(seed):
             acts[i] = f"mountain:{places[0]}/{places[1]}"
         elif act == "dream":
             acts[i] = f"dream:{places[0]}/{picker.choice(list(whispers.DREAMS))}"
-        elif act in ("forest", "sickness", "sign"):
+        elif act in ("forest", "sickness", "sign", "offer", "numb"):
             acts[i] = f"{act}:{places[0]}"
+        elif act == "answer":
+            acts[i] = f"answer:{places[0]}/{picker.choice(['yes', 'no'])}"
         elif act not in ("silence", "lift") and valley is not planet.HOME:
             acts[i] = f"{act}:{valley.name}"
     # now and then, squeeze a few of them into one turn
@@ -109,7 +112,8 @@ def check_acts(log, acts):
             while step.caused_by is not None and step.who != "the planet":
                 step = log[step.caused_by]
             # when it was a neighbor who let them starve, you had nothing to do with it
-            if step.who != "the planet" and event.what != "found out that there had been food all along":
+            # and when somebody runs a current through you, they find out by themselves
+            if step.who != "the planet" and event.what not in ("found out that there had been food all along", "couldn't explain the lights in the ground", "couldn't call the planet a rock anymore"):
                 problems.append(f"Year {event.year}: {event.who} changed belief without an act")
         if event.caused_by is not None and log[event.caused_by].what == "sent rain" and event.who == "the weather" and event.what != "was good":
             problems.append(f"Year {event.year}: it rained but the harvest was bad")
@@ -140,8 +144,14 @@ def check_habits(log):
     woods = {}
     scar = {}
     grove = {}  # the year you grew a forest around each village
+    given = {}  # the last year you gave each village silver it could use
+    numb = set()  # the villages you can't feel, where silver does nothing
     for event in log:
         details = event.details
+        if "given" in details:
+            given[event.place] = event.year
+        if "numb" in details:
+            (numb.add if details["numb"] else numb.discard)(event.place)
         if "grove" in details:
             grove[event.place] = event.year if details["grove"] else None
         if "scar" in details:
@@ -154,6 +164,7 @@ def check_habits(log):
             babies.add(event.who)
         if event.what.startswith("was settled again by"):
             habits[event.place] = None  # the people who lived by it are gone
+            given.pop(event.place, None)
         if "mine" in details:
             (mines.add if details["mine"] else mines.discard)(event.place)
         habit = habits.get(event.place)
@@ -173,7 +184,7 @@ def check_habits(log):
             if event.what == "gathered food" and log[event.caused_by].what == "was bad":
                 # babies born this year don't work, or count as a mouth to feed, until next year
                 mouths = sum(home[0] == event.place and name not in babies for name, home in homes.items())
-                best = 6 - (mouths > settling.CROWDED) + (event.place in mines) + ages.HARVEST[age.get(event.place, ages.STONE)]
+                best = 6 - (mouths > settling.CROWDED) + (event.place in mines - numb) + ages.HARVEST[age.get(event.place, ages.STONE)]
                 if woods.get(event.place, ages.MOST_WOODS) <= ages.BARE:
                     best += ages.BARE_HARVEST
                 if scar.get(event.place, 0) >= arms.DEEP:
@@ -182,6 +193,8 @@ def check_habits(log):
                 best = max(best, worst)
                 if grove.get(event.place) is not None and event.year - grove[event.place] >= whispers.FOREST_GROWS and woods.get(event.place, ages.MOST_WOODS) > ages.BARE:
                     best, worst = best + whispers.FOREST_FOOD, worst + whispers.FOREST_FOOD
+                if event.place in given and event.place not in numb and event.year - given[event.place] <= awakening.GIVEN_YEARS:
+                    best, worst = best + awakening.GIVEN_FOOD, worst + awakening.GIVEN_FOOD
                 if soil.get(event.place) is not None:
                     since = event.year - log[soil[event.place]].year
                     best, worst = (best + powers.RICH_SOIL, worst + powers.RICH_SOIL) if since else (powers.FLOOD_HARVEST, 0)
@@ -867,6 +880,88 @@ def check_whispers(log):
     return problems
 
 
+def check_awakening(log):
+    """Villages only find out that you're alive if somebody shows them, only people who know it take sides, and the silver
+    only does what it should while you can feel them."""
+    problems = []
+    age, heat, homes, side, hears = {}, {}, {}, {}, set()
+    current, tried, awake, leans, numb, question, given = {}, {}, {}, {}, {}, {}, {}
+    for event in log:
+        details, place = event.details, event.place
+        cause = log[event.caused_by] if event.caused_by is not None else None
+        wrong = None
+        if "sender" not in details and "age" in details and event.who == place:
+            age[place] = details["age"]
+        if moves_in(event):
+            homes[event.who] = place
+            if "side" in details:
+                side[event.who] = details["side"]
+        elif is_gone(event):
+            homes.pop(event.who)
+        if event.what.startswith("was settled again by"):
+            for known in (current, awake, leans, question, given):
+                known.pop(place, None)
+        if "current" in details:
+            if details["current"]:
+                if age.get(place) != ages.STEAMPUNK or cause.what != "hit a thick vein of silver" or place in awake or place in numb or event.year - tried.get(place, -99) < awakening.TRY_AGAIN:
+                    wrong = "ran a current through silver it couldn't have found"
+                current[place] = event.year
+            else:
+                if current.pop(place, None) != event.year - awakening.WAIT:
+                    wrong = "stopped waiting for you too early, or too late"
+                tried[place] = event.year
+        if "awake" in details:
+            if place in awake:
+                wrong = "found out twice"
+            if "told" in details:
+                told = details["told"]
+                if told in planet.VALLEY_OF and planet.VALLEY_OF[told] is planet.VALLEY_OF[place]:
+                    fair = told in awake and told not in numb
+                elif told in planet.VALLEY_OF:
+                    fair = "awake" in log[cause.caused_by].details and cause.details["sender"] == told
+                else:
+                    fair = homes.get(told) == place and told in side
+                if not fair:
+                    wrong = "was told by someone who doesn't know, or isn't there"
+            elif cause.who != "the planet" or not current.get(place, 999999) < event.year <= current[place] + awakening.WAIT:
+                wrong = "found out by itself, without a current or without you"
+            current.pop(place, None)
+            awake[place] = event.id
+        if "because" in details:
+            if place not in awake or homes.get(event.who) != place or details["side"] == side.get(event.who):
+                wrong = "picked a side without knowing about it, or picked the same one again"
+            side[event.who] = details["side"]
+        if "leans" in details:
+            grown = [name for name in homes if homes[name] == place and name in side]
+            if details["leans"] == leans.get(place) or place not in awake:
+                wrong = "changed to what it already was"
+            if details["leans"] and sum(side[name] == details["leans"] for name in grown) < awakening.MOST * len(grown):
+                wrong = "leans to a side that most people there aren't on"
+            leans[place] = details["leans"]
+        if event.what.startswith("couldn't live with a ") and (side[event.who] == side[details["left"]] or homes[details["left"]] != place):
+            wrong = "left somebody on their own side, or who wasn't there"
+        if "numb" in details:
+            if details["numb"] and cause.what != "went numb" or not details["numb"] and event.year != numb.pop(place) + awakening.NUMB_YEARS:
+                wrong = "went numb without you, or for the wrong number of years"
+            if details["numb"]:
+                numb[place] = event.year
+        if details.get("takes") and place in numb:
+            wrong = "took strength from you where you can't feel it"
+        if "given" in details and (cause.what != "offered silver" or cause.details["targets"] != [place] or place not in awake):
+            wrong = "got silver that you didn't offer"
+        if "question" in details:
+            if place in question or place not in awake or place in numb or event.year % 10:
+                wrong = "asked you something at the wrong time"
+            question[place] = event.year
+        if "heard" in details:
+            asked = question.pop(place, None)
+            if asked is None or (event.year < asked + awakening.WAIT if details["heard"] == "nothing" else cause.what != "answered" or cause.details["targets"] != [place] or details["heard"] != cause.details["answer"]):
+                wrong = "heard an answer to nothing, or the wrong one"
+        if wrong:
+            problems.append(f"Year {event.year}: {event.who} {wrong}")
+    return problems
+
+
 def check_famine(log):
     """A village begs when half of it could starve in a bad year and no friend can feed it, and stops only when
     most have enough again or a friend can."""
@@ -1175,7 +1270,7 @@ def check_letters(log, mail, trips, ways):
             cause = log[event.caused_by]
             there = planet.VALLEY_OF[cause.place].name if cause.place in planet.VALLEY_OF else cause.details.get("valley")
             # a child can hear you from anywhere, and then you can tell them where a custom really came from
-            hears = event.what == "began to hear the planet" or event.what.startswith("learned the real reason they ")
+            hears = event.what == "began to hear the planet" or event.what.startswith("learned the real reason they ") or "lights" in details  # and the light gets there through you
             if there not in (None, planet.VALLEY_OF[event.place].name) and not hears:
                 wrong = f"{event.what}, because of something in another valley"
         if wrong:
@@ -1199,7 +1294,7 @@ def check_letters(log, mail, trips, ways):
 def check_valley(log, people, name):
     """Everything that has to be true inside one valley."""
     people = [person for person in people if planet.VALLEY_OF[person.village].name == name]
-    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_arms, check_faith, check_digs, check_nights, check_whispers, check_famine]
+    checks = [check_villages, check_customs, check_habits, check_silver, check_land, check_surprises, check_wars, check_ages, check_arms, check_faith, check_digs, check_nights, check_whispers, check_awakening, check_famine]
     return check_houses(log, people) + [problem for check in checks for problem in check(log)]
 
 

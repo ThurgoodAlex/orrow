@@ -10,7 +10,10 @@ An act is written as a word, and some of them need a target after a colon:
     "forest:", "sickness:" and "sign:"   go to one village, like a storm
     "dream:Low Tansy/hills"              goes to one person in a village, and the last word is what it's about
 
-whispers.py has the rules for the last five.
+    "offer:" and "numb:"                 go to one village, once it knows that you're alive
+    "answer:Low Tansy/yes"               is what you say to a village that asked you something, "yes" or "no"
+
+whispers.py has the rules for dreams, forests, fog, sickness and signs, and awakening.py has them for the last three.
 
 A turn is ten years, written as one or more acts with ; between them, like "rain;storm:Low Tansy;rain:Candle Pass".
 You can do as much in a turn as you have the strength for. In each valley, your acts happen one year after
@@ -26,7 +29,8 @@ from dataclasses import dataclass, field
 import planet
 
 COST = {"silence": 0, "rain": 1, "lift": 1, "storm": 3, "shake": 4, "river": 4, "mountain": 6,
-        "dream": 1, "sign": 1, "forest": 2, "fog": 2, "sickness": 3}
+        "dream": 1, "sign": 1, "forest": 2, "fog": 2, "sickness": 3,
+        "offer": 3, "numb": 2, "answer": 1}
 EXTRA = 1        # the second act of a turn costs this much more, the third one twice this much more, and so on
 MOST_STRENGTH = 10
 MOST_TAKEN = 2   # however many villages dig, you're big enough that they never take more than this in ten years
@@ -37,7 +41,8 @@ MOST_IN_ONE_VALLEY = 9  # one a year, so they're over before the next turn. You'
 
 # what it says in the log when you're too tired
 TRIED = {"rain": "send rain", "lift": "lift the stone", "storm": "send a storm", "shake": "shake the ground", "river": "melt the river", "mountain": "raise a mountain",
-         "dream": "send a dream", "sign": "leave a sign", "forest": "grow a forest", "fog": "send a fog", "sickness": "send a sickness"}
+         "dream": "send a dream", "sign": "leave a sign", "forest": "grow a forest", "fog": "send a fog", "sickness": "send a sickness",
+         "offer": "offer silver", "numb": "go numb", "answer": "answer"}
 
 STORM_FOOD = 4      # how much food a storm takes from each person
 FLOOD_HARVEST = 1   # the most anyone gathers in the year of a flood

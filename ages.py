@@ -293,7 +293,7 @@ def study(village, villages, homes, adults, act, year, rng, log, add, feel):
         if reason is not None and one_in(rng, POWDER_CHANCE):
             village.powder = add(year, village.name, village.name, "learned to make gunpowder", reason, {"powder": True}).id
             frighten(village, villages, homes, f"was afraid of the guns in {village.name}", village.powder, feel)
-    cool = village.heat <= COOL_ENOUGH
+    cool = village.heat <= COOL_ENOUGH and village.leans != "Listener"
     idea, chance = learned_from(village, STEAMPUNK, villages, homes, year, log)
     if cool and idea is not None and one_in(rng, chance):
         tap(village, villages, homes, idea, year, log, add, feel)
@@ -384,7 +384,7 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
         elif village.heat >= MOST_HEAT:
             become(village, without_engines(village, after, log), "burst its boilers", village.last_drill, year, log, add)
         elif year % DRILL_EVERY == 0:
-            village.last_drill = change_heat(village, DRILL_HEAT, "drilled deeper into the planet's heat", village.age_since, year, add, takes=DRILL_TAKES).id
+            village.last_drill = change_heat(village, DRILL_HEAT, "drilled deeper into the planet's heat", village.age_since, year, add, takes=DRILL_TAKES if village.numb is None else 0).id
         return
 
     # renaissance
@@ -404,7 +404,7 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
     if village.age == IRON:
         if village.habit == "keep small stores":
             become(village, after, "put out its forges to spare the trees", village.habit_since, year, log, add)
-        elif village.woods == 0 and village.heat <= COOL_ENOUGH and one_in(rng, LAST_TREE_CHANCE):
+        elif village.woods == 0 and village.heat <= COOL_ENOUGH and village.leans != "Listener" and one_in(rng, LAST_TREE_CHANCE):
             tap(village, villages, homes, last_cut(village, log), year, log, add, feel)
         elif village.woods == 0:
             become(village, after, "ran out of trees, and its forges went cold", last_cut(village, log), year, log, add)
@@ -428,7 +428,7 @@ def live_through(village, villages, homes, act, year, rng, log, add, feel):
             others = suppliers(village, villages) or [other for other in villages if other.name in ORE and other is not village]
             become(village, STONE, f"ran out of {missing(village)}", why_no_trade(village, homes, others, log), year, log, add)
         elif village.name in ORE and year % DIG_EVERY == 0:
-            add(year, village.name, village.name, DIGS[ORE[village.name]], village.age_since, {"takes": DIG_TAKES})
+            add(year, village.name, village.name, DIGS[ORE[village.name]], village.age_since, {"takes": DIG_TAKES if village.numb is None else 0})
         return
     friends = [other for other in friends if can_trade(village, other, homes, FRIENDS) and log[village.feelings[other.name].met].year <= year - OLD_NEIGHBORS]
     if friends and len(adults) >= SMITHS and one_in(rng, BRONZE_CHANCE):
