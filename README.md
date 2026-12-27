@@ -10,7 +10,7 @@ Send rain, shake the ground, raise a mountain or stay silent, then let ten years
 
 Every event remembers what caused it, so you can ask "Why?" and follow the answer back through the years. The same seed and the same acts always give the same history.
 
-Orrow is a work in progress. So far there are five valleys, and villages that can get from the Stone Age to Bronze, Iron, the Renaissance and Steampunk.
+Orrow is a work in progress. So far there are five valleys, and villages that can get from the Stone Age to Bronze, Iron, the Renaissance and Steampunk. After that, some of them find out that you're alive.
 
 ![The whole planet from far away, with the number of people living in each valley](docs/planet.jpg)
 
@@ -40,6 +40,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `forts.js` paints horses, forts and the ground armies have fought on, for both `globe.js` and `paint.js`.
 - `homes.js` paints the houses each age builds after the first huts.
 - `wonders.js` paints your quieter acts: dreams, forests, fog, sickness and signs.
+- `nerves.js` paints your silver lighting up, and what the Listeners and the Drillers build, for both `globe.js` and `paint.js`.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food, and says what people are asking you for. `famine.py` and `faith.py` decide when.
@@ -97,6 +98,28 @@ Wars change with the ages. From the Bronze Age on, villages learn to ride, and r
 Battles tear up the ground. After a bad one, nothing much grows there for years, and people who have to look at it are quicker to make peace. Rain and floods help it heal, but you can always see where it was. `arms.py` has the rules, `war.py` has the wars inside a valley, and `marches.py` has the ones between valleys.
 
 ![Riders on the plains, a stone fort with cannons, a river bank full of craters, and an airship catching an army at sea](docs/war.jpg)
+
+## The Awakening
+
+The silver in the ground is your nerves. `awakening.py` has what happens when they find that out.
+
+A Steampunk village that drills for heat might hit a thick vein, and run a current through it. Every vein on the planet lights up. Then they wait to see what you do.
+
+- If you **shake**, they learn that you're alive, and that you can be hurt.
+- If you **send rain**, they learn that you're alive, and that you're kind.
+- If you do **nothing**, their scholars decide that it's only a strange kind of metal. Some villages never find out.
+
+Then everyone has to pick a side. Listeners only take what you offer, and they build curved spires. Drillers go and get it, and they build straight pink towers. What you did when the current ran through you matters most, but so does how you've treated them, and whether they're hungry or at war. Families split up over it, and some people move away to live with their own side.
+
+There are three things you can only do to a village that knows you're there:
+
+- **Offer silver.** It helps with their harvests and makes more of them Listeners, but the Drillers might go looking for more.
+- **Go numb** under one village for twenty years. Their digging can't hurt you, but the Listeners there will think you've gone.
+- **Answer** a question they asked you through the silver. Say yes or no, or don't say anything. It doesn't have to be true.
+
+In a link they look like `offer:Low Tansy`, `numb:Low Tansy` and `answer:Low Tansy/yes`.
+
+![Four pictures of one valley: every vein lights up, a village with spires and a tower asks a question, silver comes up out of the ground, and a village goes dark](docs/awakening.jpg)
 
 ## Faith
 
