@@ -20,7 +20,7 @@ it's forgiven. Both sides remember being wronged, and both are right.
 
 You can't command an army, but you can stop one. If you shake, flood, storm or raise a mountain where it's
 going while it's on its way, most armies turn around when they see it. Rain or a storm keeps their airship on the ground. Shaking the ground at home can
-frighten the ones who sent it into peace.
+frighten the ones who sent it into peace. In fog, or in a forest that you grew, it might never find the village at all (whispers.py).
 """
 from dataclasses import dataclass, field
 from math import ceil
@@ -31,6 +31,7 @@ import journeys
 import planet
 import roads
 import war
+import whispers
 from journeys import one_in
 
 MARCH = 5          # an army won't walk further than this many valleys
@@ -103,6 +104,8 @@ def take_offense(here, name, caused_by, reason):
 
 
 def can_march(here, name):
+    if here.fog is not None and here.village.age == ages.STEAMPUNK:
+        return False  # the airship can't take off
     return (len(fighters(here)) >= ENOUGH and not here.village.wars and planet.distance(here.name, name) <= MARCH
             and not any(army.state in ("marching", "going home") and not army.noticed for army in my_armies(here)))
 
@@ -181,6 +184,9 @@ def watch_the_hills(here, act):
             continue
         if here.village.believes.get(army.home) != "war" and army.home not in here.village.foes:
             continue  # nobody has told them to look
+        if here.fog is not None:
+            here.note(f"couldn't fly out to look for the army from {army.home}", here.fog.id, too_wet=True)
+            return
         if act is not None and (act.what == "sent rain" or act.what == "sent a storm" and here.name in act.details["targets"]):
             here.note(f"couldn't fly out to look for the army from {army.home}", act.id, too_wet=True)
             return
@@ -222,6 +228,12 @@ def army_comes(here, event):
     done = [seen for seen in here.log if seen.who == "the planet" and seen.year > army.left and seen.what in VIOLENT and here.name in seen.details.get("targets", [here.name])]
     if done and here.rng.next() < TURNS_BACK:
         came = journeys.arrival(here, event, f"saw the army from {sender} stop in the hills, and turn around", spared=done[-1].id)
+        return go_home(here, army, came.id)
+    hidden = whispers.loses_its_way(here, army)
+    if hidden is not None:
+        hidden_by, since = hidden
+        came = journeys.arrival(here, event, f"heard the army from {sender} go past in the {hidden_by}, and turn around", hidden=hidden_by, hidden_since=since)
+        whispers.thank_you(here, hidden_by, since)
         return go_home(here, army, came.id)
 
     surprised = here.village.believes.get(sender) != "war"

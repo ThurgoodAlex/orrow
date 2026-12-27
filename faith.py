@@ -82,6 +82,7 @@ FILL_COOLS = 2
 BRICKS_CHANCE = 3   # with twice as many Stokers, one in this many costs the temple
 
 GENTLE = ("sent rain", "lifted the stone")
+QUIET = ("sent a dream", "grew a forest", "sent a sickness", "left a sign")  # nobody in the other villages knows about these
 
 
 def one_in(rng, n):
@@ -176,13 +177,15 @@ def ask(here):
 
 
 def sees(act, village):
-    """Did this village notice what you did this year? Only the people beside the stone ever see it move."""
+    """Did this village notice what you did this year? Only the people beside the stone ever see it move, and quiet things only reach one village."""
+    if act is not None and act.what in QUIET and village.name not in act.details["targets"]:
+        return False
     return act is not None and act.what != "stayed silent" and (act.what != "lifted the stone" or village.name == customs.STONE_VILLAGE)
 
 
 def hurts(act, village):
     """Did this act of yours do any harm in this village?"""
-    if act.what in ("sent a storm", "raised a mountain"):
+    if act.what in ("sent a storm", "raised a mountain", "sent a sickness"):
         return village.name in act.details["targets"]
     return act.what == "shook the ground" or act.what == "melted the river" and village.name != planet.VALLEY_OF[village.name].plains
 

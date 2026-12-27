@@ -189,7 +189,7 @@ export class Globe {
   }
 
   // The lights, the letters, and what you're doing to them.
-  overlay(g, { towns, letters, trips, friends, acts, news = [], roads, lanes, routes, clashes = [] }, t, u, here, still) {
+  overlay(g, { towns, letters, trips, friends, acts, news = [], roads, lanes, routes, clashes = [], fogs = [] }, t, u, here, still) {
     const fade = g.globalAlpha, R = this.R, S = clamp(R / 230, .8, 1.5), at = this.valleys.map(v => this.place(v.at));
     const home = name => this.valleys.findIndex(v => v.towns.includes(name));
     // A path over the ground, a little above it. w is how far along: 0 at one valley, 1 at the other.
@@ -215,6 +215,7 @@ export class Globe {
       const scar = Math.max(0, ...live.map(town => town.scar)); if (scar > 1) farScar(g, x + 2 * S, y + 21 * S, S * open, scar); // where armies fought, on the near side so that you can see it
       for (const town of live) {
         const tx = x + ([-10, 11, -3][town.i] * (live.length > 1 ? 1 : 0)) * S * open, ty = y + ([2, 0, -12][town.i] * (live.length > 1 ? 1 : 0)) * S;
+        if (town.grove) for (let i = 0; i < 15; i++) { const a = i * 2.4 + town.i, r = (13 + hash(i, 6) * 8) * S, px = tx + Math.cos(a) * r * open, py = ty + Math.sin(a) * r * .6 + 4 * S; dab(g, px, py, px, py - 5 * S, 4.6 * S, i % 3 ? "#3F9A72" : "#8FD6A0"); } // the forest you grew
         if (town.alive) lamp(g, tx, ty, (1.7 + Math.sqrt(town.alive) * .42) * S * (still ? 1 : 1 + .06 * Math.sin(t * 2.4 + n * 2 + town.i)), 1);
         if (town.alive && town.faith) holyPlace(g, tx + (town.i === 1 ? 1 : -1) * (["Renaissance", "Steampunk"].includes(town.age) ? 40 : 21) * S * open, ty + 7 * S, { shrine: .62, statue: .5, temple: .38 }[town.holy] * S, { holy: town.holy, faith: town.faith }, n);
         if (town.alive && town.market) farMarket(g, tx + (town.i === 1 ? 6 : -6) * S * open, ty + 15 * S, S);
@@ -228,6 +229,7 @@ export class Globe {
         }
         if (!town.alive) { disc(g, tx, ty, 3.6 * S, "rgba(34,20,44,.85)"); disc(g, tx, ty, 1.7 * S, "#7A6C82"); } // nobody left to light a lamp
       }
+      if (fogs.includes(n)) for (let i = 0; i < 18; i++) oval(g, x + (hash(i, 11) - .5) * 92 * S * open + (still ? 0 : Math.sin(t * .4 + i) * 6 * S), y + (hash(i, 12) - .5) * 48 * S, (16 + hash(i, 13) * 12) * S, 6 * S, "rgba(232,234,244,.26)");
       if (news.includes(n)) { // something happened here, and you haven't looked
         const nx = x + 14 * S * open, ny = y - 20 * S, beat = still ? .5 : .5 + .5 * Math.sin(t * 3.2);
         disc(g, nx, ny, (8 + 4 * beat) * S, "rgba(255,210,122,.3)"); disc(g, nx, ny, 4.6 * S, "#FFD27A"); disc(g, nx - S, ny - S, 1.6 * S, "#FFF6DC");
@@ -308,6 +310,9 @@ export class Globe {
     const swell = still ? .8 : Math.sin(Math.PI * clamp(u, 0, 1));
     if (/^(shook|raised)/.test(what)) for (let i = 0; i < 3; i++) { const v = still ? (i + 1) / 3 : clamp(u * 1.5 - i * .2, 0, 1); g.strokeStyle = `rgba(240,138,160,${(still ? .7 : 1 - v) * .95})`; g.lineWidth = (4 - i) * S; g.beginPath(); g.ellipse(x, y, (12 + v * 62) * S, (10 + v * 50) * S, 0, 0, 7); g.stroke(); }
     if (/^melted/.test(what)) for (let i = 0; i < 9; i++) dab(g, x - (26 - i * 2) * S, y - (12 - i * 4) * S, x + (22 - i) * S, y - (15 - i * 4) * S, 4 * S, `rgba(90,186,204,${.75 * swell})`);
-    if (/^sent/.test(what)) { const dark = /storm/.test(what); for (let i = 0; i < 26; i++) oval(g, x + (hash(i, 1) - .5) * 88 * S + (still ? 0 : Math.sin(t + i) * 3), y - 6 * S + (hash(i, 2) - .5) * 46 * S, 17 * S, 9 * S, dark ? `rgba(48,46,78,${.6 * swell})` : `rgba(196,214,230,${.42 * swell})`); }
+    if (/^grew/.test(what)) for (let i = 0; i < 24; i++) { const a = i * 2.4, r = (24 + hash(i, 3) * 20) * S; dab(g, x + Math.cos(a) * r, y + Math.sin(a) * r * .7 + 3 * S, x + Math.cos(a) * r, y + Math.sin(a) * r * .7 - (3 + 7 * swell) * S, 5 * S, `rgba(116,214,146,${.85 * swell})`); }
+    if (/^(left|sent a dream)/.test(what)) { const soft = /dream/.test(what) ? "185,178,255" : "255,210,122"; for (let i = 3; i > 0; i--) disc(g, x, y - 26 * S, i * 9 * S * (.6 + .4 * swell), `rgba(${soft},${.26 * swell})`); disc(g, x, y - 26 * S, 4 * S, `rgba(255,250,232,${swell})`); }
+    if (/^sent a sickness/.test(what)) for (let i = 0; i < 18; i++) oval(g, x + (hash(i, 1) - .5) * 70 * S, y + (hash(i, 2) - .5) * 30 * S, 15 * S, 6 * S, `rgba(176,194,92,${.3 * swell})`);
+    if (/^sent (rain|a storm)/.test(what)) { const dark = /storm/.test(what); for (let i = 0; i < 26; i++) oval(g, x + (hash(i, 1) - .5) * 88 * S + (still ? 0 : Math.sin(t + i) * 3), y - 6 * S + (hash(i, 2) - .5) * 46 * S, 17 * S, 9 * S, dark ? `rgba(48,46,78,${.6 * swell})` : `rgba(196,214,230,${.42 * swell})`); }
   }
 }

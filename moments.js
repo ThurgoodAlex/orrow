@@ -15,7 +15,13 @@
 //   lasts:  leave it out if it's over sooner than this many years later
 //   far:    true if it's happening between valleys, so pressing it stays out on the planet
 const HOT = 8; // out of 10. At 10, their boilers burst
+const short = name => name.replace(/ of year \d+$/, "");
 export const KINDS = {
+  hidden: { is: e => e.details.hidden !== undefined, weight: 8, mood: "good", say: e => `${e.who} ${e.what}.` },
+  carried: { is: e => e.details.carried !== undefined, weight: 8, mood: "bad", quiet: 10, say: e => `Travelers from ${e.details.carried} brought the sickness to ${e.place}.` },
+  split: { is: e => /^couldn't agree about/.test(e.what), weight: 7, mood: "bad", say: e => `${e.who} ${e.what}.` },
+  prophet: { is: e => e.details.prophet === true, weight: 5, mood: "odd", quiet: 10, say: e => `${short(e.who)} had a dream, and people in ${e.place} believe it.` },
+  meaning: { is: e => typeof e.details.reading === "string", weight: 5, mood: "odd", say: e => `${e.who} ${e.what}.` },
   war: { is: e => /^went to war with /.test(e.what), weight: 9, mood: "bad", with: e => e.what.slice(17), say: e => `${e.who} ${e.what}.` },
   peace: { is: e => e.details.peace_with !== undefined, weight: 6, mood: "good", with: e => e.details.peace_with, say: e => `${e.who} and ${e.details.peace_with} aren't at war anymore.` },
   hunger: { is: e => e.details.begging === true, weight: 7, mood: "bad", quiet: 20, lasts: 2, say: e => /^begged/.test(e.what) ? `${e.who} is begging you for food.` : `${e.who} is running out of food.`,

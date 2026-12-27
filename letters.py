@@ -26,6 +26,7 @@ with this very village, marches.py has the rest.
 import beliefs
 import customs
 import planet
+import whispers
 
 LOOK = 40       # one in this many years, a village sends someone to look for other people
 EXPLORERS = 6   # it needs this many grown-ups to spare one
@@ -37,6 +38,8 @@ REACH = {
     "sent word that the planet sent rain": 4,
     "sent word that the planet sent a storm": 5,
     "sent word that the planet melted the river": 5,
+    "sent word that the planet grew a forest": 4,
+    "sent word that the planet left a sign": 5,
     "learned to make": 4,
     "began to study": 7,
     "drilled into": 7,
@@ -46,7 +49,7 @@ LOST = 10         # for each year it's on the way, one in this many of those let
 LOST_ON_THE_WAY = "the hills on the way to "  # and this is where it ends up
 
 FRIGHTENING = ["shook the ground", "sent a storm", "melted the river", "raised a mountain"]
-WONDERFUL = ["sent rain", "lifted the stone"]
+WONDERFUL = ["sent rain", "lifted the stone", "grew a forest", "left a sign"]
 UNDENIABLE = ["raised a mountain", "lifted the stone"]  # even someone who thinks you're a rock has to wonder
 
 
@@ -97,9 +100,11 @@ def tell_everyone(world, event, year, knows, rng):
             news.send(world.mail, event, year, LOST_ON_THE_WAY + name, lost)  # nobody lives there, so nobody reads it
 
 
-def live_through(village, alive, act, year, rng, log, world, add):
+def live_through(village, alive, act, year, rng, log, world, add, fog=None):
     """The end of one village's year: read the letters that came, and write the new ones. act is what you did here this year, or None."""
     import news
+    if fog is not None:
+        whispers.hold_letters(world.mail, village, year)
     for letter in news.deliver(world.mail, year, village.name):
         read(village, alive, letter.event, year, rng, log, world, add)
     if not grown(alive):
@@ -126,10 +131,14 @@ def act_on_old_news(village, alive, year, rng, log, add):
 # ---- writing ----
 
 def look_around(village, alive, year, rng, log, world, add):
-    """Someone walks out of the valley to see what's there. Of two places they could end up, it's usually the nearer one."""
+    """Now and then, someone walks out of the valley to see what's there."""
+    if one_in(rng, LOOK) and len(grown(alive)) >= EXPLORERS:
+        go_and_see(village, None, year, rng, log, world, add)
+
+
+def go_and_see(village, caused_by, year, rng, log, world, add):
+    """Send someone out of the valley. Of two places they could end up, it's usually the nearer one. Returns None if there's nowhere left to find."""
     import roads
-    if not one_in(rng, LOOK) or len(grown(alive)) < EXPLORERS:
-        return
     unknown = [name for name in planet.FAR_VILLAGES if name not in village.knows and planet.distance(village.name, name) > 0]
     if planet.VALLEY_OF[village.name] is not planet.HOME:
         unknown += [name for name in planet.HOME.first_villages if name not in village.knows]
@@ -137,11 +146,12 @@ def look_around(village, alive, year, rng, log, world, add):
     waiting = {event.details["to_village"] for event in log if event.place == village.name and "to_village" in event.details and year - event.year <= 2 * planet.distance(village.name, event.details["to_village"])}
     unknown = [name for name in unknown if name not in waiting]
     if not unknown:
-        return
+        return None
     there = min(rng.choice(unknown), rng.choice(unknown), key=lambda name: planet.distance(village.name, name))
     by = roads.fastest(world.ways, village.name, there, year)
-    trip = add(year, village.name, village.name, "sent someone to see what's past the hills", None, {"to_village": there} | ({"by": by} if by != roads.FOOT else {}))
+    trip = add(year, village.name, village.name, "sent someone to see what's past the hills", caused_by, {"to_village": there} | ({"by": by} if by != roads.FOOT else {}))
     post(world, trip, year, there, by)
+    return trip
 
 
 def big_news(village, act, year, log, world, add):

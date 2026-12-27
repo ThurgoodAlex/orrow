@@ -39,6 +39,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `ways.js` paints roads, market towns, ships and carts, for both `globe.js` and `paint.js`.
 - `forts.js` paints horses, forts and the ground armies have fought on, for both `globe.js` and `paint.js`.
 - `homes.js` paints the houses each age builds after the first huts.
+- `wonders.js` paints your quieter acts: dreams, forests, fog, sickness and signs.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food, and says what people are asking you for. `famine.py` and `faith.py` decide when.
@@ -68,6 +69,20 @@ People cross between valleys too, and the planet shows each of them where they r
 ## Turns and strength
 
 `powers.py` has what each act costs, how much strength comes back each turn, and how a turn is written. In a link, `;` goes between the acts of one turn and `,` goes between turns: `world.html?seed=1604&acts=rain;storm:Low Tansy,silence`.
+
+## Dreams, forests, fog, sickness and signs
+
+These acts don't knock anything down, so people have to work out for themselves what happened, and they often get it wrong. `whispers.py` has the rules.
+
+- **Send a dream** to one person. You pick what it's about. The village might laugh at them, or they might become a prophet, end a war, or send someone over the hills. Anyone who already thinks you're cruel takes it as a warning.
+- **Grow a forest** around a village. It takes five years. After that it brings wood back, gives a little more food in bad years, and can hide the village from an army on foot.
+- **Send fog** into a valley. For three years nobody can fight there, most armies can't find their way in, letters wait, and war airships stay on the ground.
+- **Send a sickness** to a village. Travelers can carry it to other valleys. Rain washes it away.
+- **Leave a sign**, like a stone that's always warm. It does nothing, and they'll argue about it for generations.
+
+In a link they look like `dream:Low Tansy/hills`, `forest:Low Tansy`, `fog:Candle Pass`, `sickness:Low Tansy` and `sign:Low Tansy`. A dream can be about `planet`, `neighbors` or `hills`.
+
+![Six pictures of one valley: a dream of something breathing under the floor, a dream of lamps past the hills, fog, a forest, a sickness, and a silver tree with stakes around it](docs/whispers.jpg)
 
 ## Ages
 

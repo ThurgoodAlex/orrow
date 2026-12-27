@@ -20,10 +20,12 @@ import silver
 import surprises
 import trade
 import war
+import whispers
 
 # what each act looks like in the log
 ACTS = {"rain": "sent rain", "shake": "shook the ground", "silence": "stayed silent", "lift": "lifted the stone",
-        "storm": "sent a storm", "river": "melted the river", "mountain": "raised a mountain"}
+        "storm": "sent a storm", "river": "melted the river", "mountain": "raised a mountain",
+        "dream": "sent a dream", "sign": "left a sign", "forest": "grew a forest", "fog": "sent a fog", "sickness": "sent a sickness"}
 
 # losing food to one of your acts
 PLANET_LOSSES = ["lost food due to earthquake", "lost food in the storm"]
@@ -81,6 +83,7 @@ class Person:
     sick: int | None = None  # the event where they fell sick
     had_sickness: bool = False  # nobody catches it twice
     hears: int | None = None  # the event where they began to hear the planet
+    prophet: int | None = None  # the event where people believed their dream about the planet
     customs: dict = field(default_factory=dict)  # what each custom is about, and the event where they took it up
 
 # what one village feels about another one it has met
@@ -136,6 +139,9 @@ class Village:
     fort_lost: int | None = None
     scar: int = 0  # how torn up the ground is where they last fought
     scar_since: int | None = None
+    grove: int | None = None  # the forest you grew here, until it's old enough to be like any other
+    sign: int | None = None  # the last strange thing you left here
+    reading: str | None = None  # what most of them think it means, as the belief that goes with it: "kind", "cruel" or "a rock"
     nights: dict = field(default_factory=dict)  # each night they keep because of something shameful, and the last event that changed it
 
 @dataclass
@@ -232,6 +238,8 @@ def rebuild(log, until=None):
                 people[event.who].had_sickness = True
             if event.what == "began to hear the planet":
                 people[event.who].hears = event.id
+            if "prophet" in event.details:
+                people[event.who].prophet = event.id if event.details["prophet"] else None
         if event.what in DEATHS or event.what == DIED_AWAY and event.who in people:
             people[event.who].status = "dead"
         if event.who == "the weather":
@@ -263,6 +271,7 @@ def rebuild_villages(log, until=None):
             village.supply = None
             village.ideas = {}
             village.market = None
+            village.reading = None
             faith.forget(village)
             nights.forget(village)
         if "foe" in event.details:
@@ -321,8 +330,13 @@ def rebuild_villages(log, until=None):
             village.fort = event.id if event.details["fort"] else None
             if village.fort is None:
                 village.fort_lost = event.id
+        if "grove" in event.details:
+            village.grove = event.id if event.details["grove"] else None
+        if "sign" in event.details:
+            village.sign = event.id
+        village.reading = event.details.get("reading", village.reading)
         if "scar" in event.details:
-            if event.details["scar"] > village.scar:
+            if event.what.startswith("had its ground torn up"):
                 village.scar_since = event.id
             village.scar = event.details["scar"]
         faith.remember(village, event)
@@ -621,6 +635,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     nights_rng = Random(seed + 7000000)
     ways_rng = Random(seed + 8000000)
     arms_rng = Random(seed + 9000000)
+    whispers_rng = Random(seed + 500000)
 
     def living_in(place):
         return [person for person in living(people) if person.village == place]
@@ -661,14 +676,16 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         move(one, other.name, year, wedding.id)
 
     # some households leave for an empty village, or start a new one
-    def leave(village, year):
+    def leave(village, year, why="had more people than its fields could feed", caused_by=None):
         place = settling.somewhere_to_go(villages, people, valley.plains)
         if place is None or place in village.cut_off:
             return
         leavers = settling.pick_leavers(living_in(village.name))
-        births = [event for event in customs.events_in(log, year) if event.what == "was born" and event.place == village.name]
-        # the baby who made it one too many, or just the last one to come
-        crowd = record(log, year, village.name, village.name, "had more people than its fields could feed", births[-1].id if births else None)
+        if caused_by is None:
+            # the baby who made it one too many, or just the last one to come
+            births = [event.id for event in customs.events_in(log, year) if event.what == "was born" and event.place == village.name]
+            caused_by = births[-1] if births else None
+        crowd = record(log, year, village.name, village.name, why, caused_by)
         if place in houses:
             new = next(other for other in villages if other.name == place)
             start = settle_again(new, village.name, crowd.id, year)
@@ -705,6 +722,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         village.supply = None
         village.ideas = {}
         village.market = None
+        village.reading = None
         world.visits.pop(village.name, None)
         faith.forget(village)
         nights.forget(village)
@@ -737,7 +755,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             person.status = "alive"
 
         return journeys.Here(village, lambda: living_in(village.name), year, road_rng, log, world, add, think, settle, come_home,
-                             lambda origin, caused_by: settle_again(village, origin, caused_by, year))
+                             lambda origin, caused_by: settle_again(village, origin, caused_by, year), fog)
 
     # the same as feel, for the other files to use
     def change(village, other, what, caused_by, trust=0, fear=0):
@@ -745,6 +763,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
 
     prayers = []  # what the villages at war asked you for
     act_event = None  # the last thing you did that this valley felt
+    fog = None  # the event where it rolled in, until it lifts
     yield  # everyone has settled, so that was year 0
     for year in range(1, len(acts) * 10 + 1):
         # what you do here this year. If you do several things in one valley, they come one year after another
@@ -774,6 +793,10 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             act_event = Event(id = len(log), year = year, place = "Orrow", who = "the planet", what = ACTS[act], details = {"strength": world.turn.strength})
             if act != "silence":
                 act_event.details["valley"] = valley.name
+            if act == "dream":
+                # "dream:Low Tansy/hills" goes to one village, and the rest is what it's about
+                targets, about = targets[:1], targets[1:]
+                act_event.details["dream"] = about[0] if about and about[0] in whispers.DREAMS else whispers.PLANET
             if act != "silence" and targets != [valley.name]:
                 act_event.details["targets"] = targets
             if not able:
@@ -797,6 +820,10 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             silver.heal(villages, act_event, year, add)
         if acting and act == "river":
             powers.flood(villages, act_event, year, add)
+        if fog is not None and year - log[fog.caused_by].year >= whispers.FOG_YEARS and not (acting and act == "fog"):
+            fog = whispers.lift(fog, year, add)
+        if acting and act == "fog":
+            fog = whispers.roll_in(act_event, year, add)
         sides = []  # the two villages a new mountain stands between
         if acting and act == "mountain":
             sides = powers.raise_mountain(villages, targets, act_event, year, add)
@@ -884,6 +911,8 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             worst_harvest = beliefs.worst_harvest(village)
             best_harvest += powers.richer(village, year, log)
             worst_harvest += powers.richer(village, year, log)
+            best_harvest += whispers.more_food(village, year, log)
+            worst_harvest += whispers.more_food(village, year, log)
             best_harvest = max(best_harvest, worst_harvest)
             if powers.is_flooded(village, year, log):
                 worst_harvest = 0
@@ -1049,7 +1078,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         # the wars
         def take_food(village, here, there, attack):
             loot(log, year, village, here, there, attack)
-        treaties = war.go_on(villages, alive_in, act_event if acting else None, year, rng, log, add, change, take_food)
+        treaties = war.go_on(villages, alive_in, act_event if acting else None, year, rng, log, add, change, take_food, fog)
 
         for village in villages:
             alive = living(alive_in[village.name])
@@ -1087,6 +1116,10 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
 
         # sickness
         homes = {village.name: living_in(village.name) for village in villages}
+        if acting and act == "sickness":
+            for village in villages:
+                if village.name in targets:
+                    whispers.make_sick(village, homes[village.name], act_event, year, whispers_rng, add)
         surprises.carry_sickness(villages, homes, year, rng, log, add)
         for village in villages:
             rain = act_event if acting and act == "rain" else None
@@ -1139,6 +1172,13 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             if settling.wants_to_leave(living_in(village.name), rng):
                 leave(village, year)
 
+        # the dreams, forests, fog and signs that you send, and whatever people are still making of the old ones
+        homes = {village.name: living_in(village.name) for village in villages}
+        for village in list(villages):
+            def go_and_see(caused_by):
+                return letters.go_and_see(village, caused_by, year, whispers_rng, log, world, add)
+            whispers.live_through(here_in(village, year), villages, homes, act_event if acting and act != "nothing" else None, year, whispers_rng, log, leave, go_and_see)
+
         # what they've learned to make, and what they take from you to make it
         homes = {village.name: living_in(village.name) for village in villages}
         for village in villages:
@@ -1172,7 +1212,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         # the letters that reached this valley, and the ones they write
         for village in villages:
             felt = act_event if acting and act != "nothing" else None
-            letters.live_through(village, living_in(village.name), felt, year, letter_rng, log, world, add)
+            letters.live_through(village, living_in(village.name), felt, year, letter_rng, log, world, add, fog)
 
         # what they do about it, and who sets out for another valley
         for village in villages:
