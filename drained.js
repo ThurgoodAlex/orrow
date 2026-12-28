@@ -50,6 +50,6 @@ export function silverLine(e, drilling = {}) {
 export function lifeLine({ left, low, drilling }) {
   const many = sum(drilling), lose = Math.min(left, Math.floor(many / 5));
   if (left === 100 && low === 100 && !many) return "";
-  const why = lose ? `losing ${lose} a year to ${AND.format(Object.keys(drilling))}` : many ? `${many} Driller${many === 1 ? "" : "s"} in ${AND.format(Object.keys(drilling))}, too few to take any` : left < 100 ? "growing back" : "";
+  const why = many >= 5 && !left ? `nothing left for ${AND.format(Object.keys(drilling))} to take` : lose ? `losing ${lose} a year to ${AND.format(Object.keys(drilling))}` : many ? `${many} Driller${many === 1 ? "" : "s"} in ${AND.format(Object.keys(drilling))}, too few to take any` : left < 100 ? "growing back" : "";
   return `Life ${left} of 100${why ? `, ${why}` : ""}`;
 }
