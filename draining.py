@@ -15,6 +15,15 @@ NEEDS = {"shake": 75, "storm": 50, "rain": 25, "dream": 0, "sign": 0}
 def can_do(act, life):
     return life >= NEEDS[act] # True if you have at least as much life as this act needs
 
+
 print(can_do("shake", 60))
 print(can_do("rain", 60))
 print(can_do("dream", 0))
+
+
+def shut_down(listeners, drillers):
+    return listeners >= (drillers * 2)
+
+print(shut_down(20, 15))
+print(shut_down(30, 15))
+print(shut_down(40, 15))
