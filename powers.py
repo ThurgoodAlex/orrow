@@ -22,10 +22,12 @@ ten years go by. A turn is only silent if you do nothing at all, anywhere.
 
 Gentle acts are cheap, and violent ones take a lot out of you. Each act after the first in a turn costs 1 more
 than the one before it would have, so being everywhere at once wears you out. Some strength comes back every
-turn, and more if you were silent. If you're too tired for an act, nothing happens.
+turn, and more if you were silent. If you're too tired for an act, nothing happens. The same goes for an act that
+needs more life than you have left, once people drill into you (draining.py and life.py).
 """
 from dataclasses import dataclass, field
 
+import draining
 import planet
 
 COST = {"silence": 0, "rain": 1, "lift": 1, "storm": 3, "shake": 4, "river": 4, "mountain": 6,
@@ -73,6 +75,7 @@ class Act:
     kind: str
     targets: list
     able: bool  # did you have the strength for it?
+    lost: bool = False  # have they taken too much of you for it?
 
 
 @dataclass
@@ -82,21 +85,22 @@ class Turn:
     acts: dict = field(default_factory=dict)  # each valley's name, and the acts it will feel, one for each year
 
 
-def plan_turn(turn, strength):
+def plan_turn(turn, strength, life):
     """Work out which acts you have the strength for, and which valley feels each one in which year."""
     plan = Turn(is_silent(turn), strength, {valley.name: [] for valley in planet.VALLEYS})
     done = 0
     for word in split_turn(turn):
         kind, targets = split_act(word)
         cost = 0 if plan.silent else COST[kind] + EXTRA * done
-        able = cost <= plan.strength
+        lost = not draining.can_do(kind, life)
+        able = cost <= plan.strength and not lost
         if able:
             plan.strength -= cost
             done += 1
         where = planet.where_act(kind, targets)
         for valley in planet.VALLEYS if where is None else [where]:
             if len(plan.acts[valley.name]) < MOST_IN_ONE_VALLEY:
-                plan.acts[valley.name].append(Act(kind, targets, able))
+                plan.acts[valley.name].append(Act(kind, targets, able, lost))
     if plan.silent or done == 0:
         plan.strength = min(MOST_STRENGTH, plan.strength + SILENT_REST)
     return plan

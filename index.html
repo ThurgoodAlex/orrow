@@ -122,16 +122,19 @@ const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 const GLUE = `
 import json
 from dataclasses import asdict
+import draining
 import famine
 import planet
 import powers
 import villager
 
 log = []
+lives = []
 
 def start(seed, acts):
-    global log
-    log, _, _ = villager.run(seed, json.loads(acts))
+    global log, lives
+    lives = []
+    log, _, _ = villager.run(seed, json.loads(acts), lives=lives)
     return json.dumps([asdict(event) for event in log])
 
 def village_in(year, valley):
@@ -143,6 +146,8 @@ def village_in(year, valley):
         "villages": [asdict(village) for village in villages],
         "warnings": famine.warnings(people, villages),
         "strength": powers.strength_in(log, year),
+        "life": lives[year][0],
+        "drilling": lives[year][1],
         "anyone": any(person.status == "alive" for person in villager.rebuild(log, year)),
     })
 `;
@@ -157,7 +162,7 @@ const $ = id => document.getElementById(id);
 const ACT_NAMES = { rain: "rain", shake: "shaking", silence: "silence", lift: "moving the stone", storm: "a storm", river: "melting the river", mountain: "raising a mountain", dream: "a dream", sign: "a sign", forest: "a forest", fog: "fog", sickness: "a sickness", offer: "silver", numb: "going numb", answer: "an answer" };
 const DREAMS = { planet: "you, breathing under the floor", neighbors: "the people next door", hills: "lamps past the hills" };
 let DEATHS = [], COST = {}; // filled in from villager.py and powers.py
-let EXTRA = 0;
+let EXTRA = 0, NEEDS = {}; // NEEDS is from draining.py: how much life each act needs
 let before = null; // the people, villages and strength just before the turn being chosen
 let turn = [], turnOf = null; // the acts picked for that turn so far, and which turn they're for
 let python, log = [], diedIn = {}, timer = null;
@@ -417,10 +422,10 @@ function drawActs() {
     : `It's about to be year ${year}. What do you do in ${valley.name}? Pick as much as you have the strength for, in any valley, then end your turn and let ten years go by.`;
   $("famine").textContent = famineLine(before.warnings);
   $("famine").hidden = !before.warnings.length;
-  $("strength").textContent = `Strength: ${left} of 10. ${Object.entries(COST).filter(([kind, cost]) => cost && !(kind in KNOWN && !whoKnows(kind).length)).map(([kind]) => `${costOf(kind)} for ${ACT_NAMES[kind]}`).join(", ")}. Some comes back every turn, and more if you stay silent.${tookStrength(choosing * 10)}`;
+  $("strength").textContent = `Strength: ${left} of 10. ${Object.entries(COST).filter(([kind, cost]) => cost && !(kind in KNOWN && !whoKnows(kind).length)).map(([kind]) => `${costOf(kind)} for ${ACT_NAMES[kind]}`).join(", ")}. Some comes back every turn, and more if you stay silent.${tookStrength(choosing * 10)}${lifeNow()}`;
   for (const button of document.querySelectorAll("[data-act]")) {
     const kind = button.dataset.act;
-    button.disabled = here === 0 || costOf(kind) > left || (kind === "mountain" && here < 2) || (kind in KNOWN && !whoKnows(kind).length);
+    button.disabled = here === 0 || costOf(kind) > left || before.life < NEEDS[kind] || (kind === "mountain" && here < 2) || (kind in KNOWN && !whoKnows(kind).length);
     button.hidden = kind === "lift" && valley !== valleys[0] || kind in KNOWN && !whoKnows(kind).length; // the stone is in the first valley
   }
   $("end").textContent = turn.length ? "End turn" : "Stay silent";
@@ -443,6 +448,13 @@ function drawActs() {
     button.onclick = () => choose(i, i * 10);
     return button;
   }));
+}
+
+// How much of you is left, once people drill into your silver.
+function lifeNow() {
+  const { life, drilling } = before, places = Object.entries(drilling), lost = Object.keys(COST).filter(kind => life < NEEDS[kind]);
+  if (life === 100 && !places.length) return "";
+  return ` Life: ${life} of 100.${places.length ? ` Drilling now: ${names.format(places.map(([name, count]) => `${count} in ${name}`))}.` : ""}${lost.length ? ` You've lost too much for ${names.format(lost.map(kind => ACT_NAMES[kind]))}.` : ""}`;
 }
 
 // People digging for copper and tin take some of your strength, once every twenty years.
@@ -559,7 +571,7 @@ $("seedForm").onsubmit = event => {
 
 try {
   if (location.protocol === "file:") throw new Error("Open this page through the local server. README.md has the command.");
-  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "powers.py", "arms.py", "war.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "awakening.py", "marches.py"];
+  const files = ["villager.py", "customs.py", "beliefs.py", "settling.py", "silver.py", "surprises.py", "draining.py", "life.py", "powers.py", "arms.py", "war.py", "ages.py", "faith.py", "digs.py", "nights.py", "famine.py", "planet.py", "roads.py", "letters.py", "news.py", "journeys.py", "trade.py", "whispers.py", "awakening.py", "marches.py"];
   const sources = await Promise.all(files.map(async file => {
     const response = await fetch(file, { cache: "no-store" });
     if (!response.ok) throw new Error(`${file} wasn't found (${response.status}).`);
@@ -575,6 +587,7 @@ try {
   $("valley").replaceChildren(...valleys.map((v, i) => { const option = el("option", v.name); option.value = i; return option; }));
   DEATHS = JSON.parse(python.runPython("json.dumps(villager.DEATHS)"));
   EXTRA = python.runPython("powers.EXTRA");
+  NEEDS = JSON.parse(python.runPython("json.dumps(draining.NEEDS)"));
   COST = JSON.parse(python.runPython("json.dumps(powers.COST)"));
   // the painted page links here with ?seed=1604&acts=shake,rain
   const asked = new URLSearchParams(location.search);

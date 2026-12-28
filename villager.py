@@ -12,6 +12,7 @@ import faith
 import famine
 import journeys
 import letters
+import life
 import marches
 import planet
 import powers
@@ -565,6 +566,8 @@ class World:
     currents: list = field(default_factory=list)  # each time somebody ran a current through your silver
     newest_house: int = 0
     last_act: Event | None = None  # wherever it happened
+    logs: list = field(default_factory=list)  # each valley's part of the log
+    you: life.Life = field(default_factory=life.Life)  # how much of you is left
     turn: powers.Turn = field(default_factory=powers.Turn)  # what you're doing in these ten years
 
 
@@ -572,20 +575,30 @@ class World:
 # powers.py explains how to write a turn with several acts in it, and an act that needs a target
 # print_all also prints every villager every year and the whole log, which is slow in the browser
 # mail, trips and ways are only for a page that wants to see what's on its way: hand it empty lists, and they get filled
-def run(seed, acts=("silence",) * 10, print_all=False, mail=None, trips=None, ways=None):
+# lives is the same, with how much of you was left after each year, and who was drilling (life.py)
+def run(seed, acts=("silence",) * 10, print_all=False, mail=None, trips=None, ways=None, lives=None):
     world = World(mail=[] if mail is None else mail, trips=[] if trips is None else trips, ways=[] if ways is None else ways)
+    if lives is not None:
+        world.you.years = lives
     log = world.log
 
     # Each valley lives by itself, and they take turns: every valley finishes a year before any starts the next.
     # live_in stops at each yield, and next() lets it carry on until the one after.
     people = []
     villages = []
-    lives = [live_in(valley, world, people, villages, seed, acts, print_all) for valley in planet.VALLEYS]
+    valley_lives = [live_in(valley, world, people, villages, seed, acts, print_all) for valley in planet.VALLEYS]
+    # something about your silver, which every valley is a part of
+    def everywhere(year, what, caused_by, details):
+        event = record(log, year, "Orrow", "the silver", what, caused_by, details)
+        for valley_log in world.logs:
+            valley_log.here.append(event)
+
     for year in range(len(acts) * 10 + 1):  # the first turn is year 0, when everyone settles
         if year % 10 == 1:
-            world.turn = powers.plan_turn(acts[(year - 1) // 10], strength_in(log, year))
-        for life in lives:
-            next(life)
+            world.turn = powers.plan_turn(acts[(year - 1) // 10], strength_in(log, year), world.you.left)
+        for valley_life in valley_lives:
+            next(valley_life)
+        life.one_year(world.you, [village for valley in villages for village in valley], [person for valley in people for person in valley], year, log, everywhere)
 
     # in the same order as rebuild and rebuild_villages, which read the log from the start
     arrived = {}
@@ -642,6 +655,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
     world.newest_house += len(people) // 4
 
     log = planet.ValleyLog(world.log)
+    world.logs.append(log)
     for person in people:
         log.append(Event(id = len(log), year = 0, place = person.village, who = person.name, what = "settled", details = {"age": person.age, "food": person.food, "kind": person.kind, "house": person.house}))
 
@@ -804,10 +818,10 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
         # what you do here this year. If you do several things in one valley, they come one year after another
         coming = world.turn.acts[valley.name]
         acting = (year - 1) % 10 < len(coming)
-        act, targets, able = None, [], True
+        act, targets, able, lost = None, [], True, False
         if acting:
             now = coming[(year - 1) % 10]
-            act, targets, able = now.kind, now.targets, now.able
+            act, targets, able, lost = now.kind, now.targets, now.able, now.lost
 
         # customs: weddings, names, burials, feasts and songs
         held = {}
@@ -838,7 +852,7 @@ def live_in(valley, world, everyone, every_village, seed, acts, print_all):
             if act != "silence" and targets != [valley.name]:
                 act_event.details["targets"] = targets
             if not able:
-                act_event.what = f"was too tired to {powers.TRIED[act]}"
+                act_event.what = f"{'had lost too much silver' if lost else 'was too tired'} to {powers.TRIED[act]}"
                 act = "nothing"
             if act == "lift":
                 # moving the stone answers the song, if anyone sang this year

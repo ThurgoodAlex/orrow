@@ -14,10 +14,12 @@ import arms
 import awakening
 import beliefs
 import digs
+import draining
 import faith
 import famine
 import journeys
 import letters
+import life
 import marches
 import news
 import nights
@@ -29,9 +31,9 @@ import villager
 import whispers
 
 
-def quiet_run(seed, acts, mail=None, trips=None, ways=None):
+def quiet_run(seed, acts, mail=None, trips=None, ways=None, lives=None):
     with contextlib.redirect_stdout(io.StringIO()):
-        return villager.run(seed, acts, mail=mail, trips=trips, ways=ways)
+        return villager.run(seed, acts, mail=mail, trips=trips, ways=ways, lives=lives)
 
 
 def is_gone(event):
@@ -75,7 +77,7 @@ def pick_acts(seed):
     return turns
 
 
-def check_acts(log, acts):
+def check_acts(log, acts, lives):
     """Every act is logged once, in the right year, and the right things follow from it."""
     problems = []
     logged = [(event.year, event.what, event.details.get("valley"), event.details["strength"]) for event in log if event.who == "the planet"]
@@ -90,9 +92,11 @@ def check_acts(log, acts):
             place = target.split("/")[0]
             valley = planet.VALLEY_OF[place].name if place in planet.VALLEY_OF else place or planet.HOME.name
             tired = powers.COST[kind] + done * powers.EXTRA > strength
+            lost = lives[i * 10][0] < draining.NEEDS[kind]  # by the end of the turn before
+            failed = "had lost too much silver" if lost else "was too tired" if tired else None
             busy[valley] = busy.get(valley, 0) + 1
-            this_turn.append((i * 10 + busy[valley], f"was too tired to {powers.TRIED[kind]}" if tired else villager.ACTS[kind], valley))
-            if not tired:
+            this_turn.append((i * 10 + busy[valley], f"{failed} to {powers.TRIED[kind]}" if failed else villager.ACTS[kind], valley))
+            if not failed:
                 strength -= powers.COST[kind] + done * powers.EXTRA
                 done += 1
         if done == 0:
@@ -117,6 +121,56 @@ def check_acts(log, acts):
                 problems.append(f"Year {event.year}: {event.who} changed belief without an act")
         if event.caused_by is not None and log[event.caused_by].what == "sent rain" and event.who == "the weather" and event.what != "was good":
             problems.append(f"Year {event.year}: it rained but the harvest was bad")
+    return problems
+
+
+def check_life(log, lives):
+    """What's left of you goes down when there are Drillers with an open mine, comes back when there are none, and decides what you can do."""
+    problems = []
+    if set(draining.NEEDS) != set(powers.COST):
+        problems.append("draining.py and powers.py don't have the same acts")
+    home, side, mines, numb, awake = {}, {}, set(), set(), set()
+    left, news = life.FULL, {}
+    for event in log:
+        if event.who == "the silver":
+            news.setdefault(event.year, []).append(event.details)
+    by_year = {}
+    for event in log:
+        by_year.setdefault(event.year, []).append(event)
+    for year, (after, drilling) in enumerate(lives):
+        for event in by_year.get(year, []):
+            details = event.details
+            if moves_in(event):
+                home[event.who] = event.place
+            if is_gone(event) or event.what.startswith(journeys.AWAY):
+                home.pop(event.who, None)
+            if "side" in details and "question" not in details:
+                side[event.who] = details["side"]
+            if event.what.startswith("was settled again by"):
+                awake.discard(event.place)
+            if "awake" in details:
+                awake.add(event.place)
+            if "mine" in details:
+                (mines.add if details["mine"] else mines.discard)(event.place)
+            if "numb" in details:
+                (numb.add if details["numb"] else numb.discard)(event.place)
+            if "outnumbered" in details and not draining.shut_down(*details["outnumbered"]):
+                problems.append(f"Year {year}: {event.place} shut its drills down with too few Listeners")
+        count = {}
+        for name, place in home.items():
+            if side.get(name) == awakening.DRILLER and place in (mines & awake) - numb:
+                count[place] = count.get(place, 0) + 1
+        before, left = left, draining.drain(left, sum(count.values()))
+        if (after, drilling) != (left, count):
+            problems.append(f"Year {year}: you have {after} left with {drilling} drilling, but it should be {left} with {count}")
+            break
+        told = news.get(year, [])
+        lost = [act for details in told for act in details.get("cannot", [])]
+        back = [act for details in told for act in details.get("can", [])]
+        if lost != [act for act in draining.NEEDS if before >= draining.NEEDS[act] > left] or back != [act for act in draining.NEEDS if left >= draining.NEEDS[act] > before]:
+            problems.append(f"Year {year}: the log has the wrong acts lost or back")
+        if any(details["life"] != left for details in told):
+            problems.append(f"Year {year}: the log has the wrong life")
     return problems
 
 
@@ -1303,8 +1357,9 @@ def check_seed(seed):
     mail = []
     trips = []
     ways = []
-    log, people, villages = quiet_run(seed, acts, mail, trips, ways)
-    problems = villager.check_rules(log) + check_acts(log, acts) + check_letters(log, mail, trips, ways) + check_roads(log, trips, ways) + check_ways(log, ways)
+    lives = []
+    log, people, villages = quiet_run(seed, acts, mail, trips, ways, lives)
+    problems = villager.check_rules(log) + check_acts(log, acts, lives) + check_life(log, lives) + check_letters(log, mail, trips, ways) + check_roads(log, trips, ways) + check_ways(log, ways)
     for name, valley_log in planet.logs_by_valley(log).items():
         problems += check_valley(valley_log, people, name)
     if villager.rebuild(log) != people or villager.rebuild_villages(log) != villages:

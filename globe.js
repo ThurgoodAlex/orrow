@@ -5,6 +5,7 @@
 // around one valley, and the valley itself, which paint.js made. As you pull out, each one shrinks into
 // its place on the next and melts away at the edges.
 import { LANDS, clamp, mix, smooth, hash, mixC, rgb, dab, disc, oval, lamp } from "./paint.js";
+import { WHOLE, wearOf, wornColor } from "./drained.js";
 import { boat, flies, pack, party, shipOf, traveler } from "./travelers.js";
 import { airship, engine, observatory, running } from "./works.js";
 import { holyPlace } from "./temples.js";
@@ -15,6 +16,7 @@ import { airRoute, cart, farMarket, farRoad, seaLane, ship } from "./ways.js";
 const RAD = Math.PI / 180;
 const REGION = 4.2; // how much closer the middle painting is than the whole planet
 const POINTS = 13000; // strokes on the whole planet
+const SPREAD = 12;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 const spot = (north, east) => [Math.cos(north * RAD) * Math.sin(east * RAD), Math.sin(north * RAD), Math.cos(north * RAD) * Math.cos(east * RAD)];
@@ -26,12 +28,15 @@ function noise3(x, y, z) {
   return mix(face(0), face(1), w);
 }
 
+const even = patch => 1 / (1 + Math.exp((.5 - patch) * SPREAD)); // so that about as many strokes come off with each bit of life
+
 export class Globe {
   constructor(painter, map) {
     this.p = painter;
     this.valleys = map.valleys.map((v, n) => ({ ...v, n, at: spot(v.north, v.east) }));
     this.north = 8; this.east = 0; // the spot on the planet that faces you
     this.worn = 0; // 0 is rested, 1 has nothing left
+    this.life = WHOLE; // how much paint is left on you
     this.regions = []; // the middle painting of each valley, once it's been needed
     this.whole = this.points(POINTS, 0, POINTS);
   }
@@ -68,7 +73,8 @@ export class Globe {
     c = mixC(c, [240, 242, 250], cold).map(q => q + (a - .5) * 30);
     // which way the stroke runs: some of the way east, some of the way north
     const e = r > .001 ? [z / r, 0, -x / r] : [1, 0, 0], n = [-y * x / (r || 1), r, -y * z / (r || 1)], u = Math.cos(turn), v = Math.sin(turn);
-    return { at, c, len: .7 + hash(i, 3) * .7, w: (.8 + a * .5) * (1 + .7 * cold), along: [e[0] * u + n[0] * v, e[1] * u + n[1] * v, e[2] * u + n[2] * v] };
+    const patch = noise3(x * 3.1 + 50, y * 3.1, z * 3.1 + 11) * .66 + noise3(x * 13, y * 13 + 8, z * 13) * .22 + hash(i, 5) * .12;
+    return { rank: h < 0 ? .35 + even(patch) * .65 : even(patch), a, at, c, len: .7 + hash(i, 3) * .7, w: (.8 + a * .5) * (1 + .7 * cold), along: [e[0] * u + n[0] * v, e[1] * u + n[1] * v, e[2] * u + n[2] * v] };
   }
 
   // --- from a place on the planet to a place on the screen ---
@@ -90,14 +96,16 @@ export class Globe {
       const sx = cx + x * R, sy = cy - y * R, edge = size * R * 2;
       if (sx < -edge || sy < -edge || sx > W + edge || sy > H + edge) continue;
       const [dx, dy] = this.turned(s.along), l = size * R * s.len, light = .74 + .34 * clamp(z * .75 + (y - x) * .32, 0, 1);
-      const grey = (s.c[0] + s.c[1] + s.c[2]) / 3;
-      dab(g, sx - dx * l, sy + dy * l, sx + dx * l, sy - dy * l, size * R * s.w * (.45 + .55 * Math.max(0, z)) * (1 - worn * .3) * 1.5, rgb(s.c.map(q => mix(q, grey + 14, worn) * light)));
+      const c = wornColor(s.c, wearOf(s.rank, this.life), s.a), grey = (c[0] + c[1] + c[2]) / 3;
+      dab(g, sx - dx * l, sy + dy * l, sx + dx * l, sy - dy * l, size * R * s.w * (.45 + .55 * Math.max(0, z)) * (1 - worn * .3) * 1.5, rgb(c.map(q => mix(q, grey + 14, worn) * light)));
     }
   }
+  // Your paint comes off as you're drained. The closer paintings are made again too, but only when it shows.
+  wear(life) { const step = v => Math.round(v / 4); if (step(life.left) !== step(this.life.left) || step(life.low) !== step(this.life.low)) this.regions = []; this.life = life; }
   sheet() { const c = document.createElement("canvas"); c.width = this.p.canvas.width; c.height = this.p.canvas.height; return c; }
   // The whole planet, painted again only when it has turned or changed.
   still() {
-    const key = [this.north.toFixed(2), this.east.toFixed(2), this.worn.toFixed(2), this.p.canvas.width, this.p.canvas.height].join();
+    const key = [this.north.toFixed(2), this.east.toFixed(2), this.worn.toFixed(2), this.life.left, this.life.low, this.p.canvas.width, this.p.canvas.height].join();
     if (this.key === key) return this.sheet1;
     if (!this.sheet1 || this.sheet1.width !== this.p.canvas.width || this.sheet1.height !== this.p.canvas.height) { this.sheet1 = this.sheet(); this.regions = []; this.space = null; }
     this.key = key;

@@ -14,9 +14,17 @@
 //   once:   only the first one in each valley
 //   lasts:  leave it out if it's over sooner than this many years later
 //   far:    true if it's happening between valleys, so pressing it stays out on the planet
+import { silverLine } from "./drained.js";
+
 const HOT = 8; // out of 10. At 10, their boilers burst
 const short = name => name.replace(/ of year \d+$/, "");
 export const KINDS = {
+  draining: { is: e => e.details.draining === true, weight: 10, mood: "bad", say: e => silverLine(e),
+    until: (e, after) => after.find(x => x.details.whole)?.year ?? Infinity },
+  lostAct: { is: e => e.details.cannot !== undefined, weight: 9, mood: "bad", say: e => silverLine(e) },
+  gotBack: { is: e => e.details.can !== undefined, weight: 7, mood: "good", say: e => silverLine(e) },
+  whole: { is: e => e.details.whole === true, weight: 8, mood: "good", say: e => silverLine(e) },
+  shutDown: { is: e => e.details.outnumbered !== undefined, weight: 8, mood: "good", say: e => `The Listeners in ${e.who} shut the drills down.` },
   hidden: { is: e => e.details.hidden !== undefined, weight: 8, mood: "good", say: e => `${e.who} ${e.what}.` },
   carried: { is: e => e.details.carried !== undefined, weight: 8, mood: "bad", quiet: 10, say: e => `Travelers from ${e.details.carried} brought the sickness to ${e.place}.` },
   split: { is: e => /^couldn't agree about/.test(e.what), weight: 7, mood: "bad", say: e => `${e.who} ${e.what}.` },
@@ -98,7 +106,7 @@ export function findMoments(atlas) {
       if (before !== undefined && (k.once || before === e.year || e.year - before < (k.quiet ?? 0))) continue;
       if (until - e.year < (k.lasts ?? 0)) continue;
       last.set(key, e.year);
-      add(kind, e.place, e.year, k.say(e), { mood: k.mood, weight: k.weight, until, far: k.far ?? false });
+      add(kind, e.details.where ?? e.place, e.year, k.say(e), { mood: k.mood, weight: k.weight, until, far: k.far ?? false });
     }
   });
   const ended = new Set();

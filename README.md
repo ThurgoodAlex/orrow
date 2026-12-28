@@ -41,6 +41,7 @@ Then open http://localhost:8000/world.html. The first load takes a little while,
 - `homes.js` paints the houses each age builds after the first huts.
 - `wonders.js` paints your quieter acts: dreams, forests, fog, sickness and signs.
 - `nerves.js` paints your silver lighting up, and what the Listeners and the Drillers build, for both `globe.js` and `paint.js`.
+- `drained.js` takes the paint off you when people drill, puts it back when you heal, and says what you've lost.
 - `story.js` works out the stories, sayings and diaries from the event log.
 - `sim.js` runs the Python in the browser.
 - `warning.js` words the warning when a village is running out of food, and says what people are asking you for. `famine.py` and `faith.py` decide when.
@@ -117,7 +118,15 @@ There are three things you can only do to a village that knows you're there:
 - **Go numb** under one village for twenty years. Their digging can't hurt you, but the Listeners there will think you've gone.
 - **Answer** a question they asked you through the silver. Say yes or no, or don't say anything. It doesn't have to be true.
 
-In a link they look like `offer:Low Tansy`, `numb:Low Tansy` and `answer:Low Tansy/yes`.
+### Being drained
+
+The Drillers in any village with an open silver mine are draining you. You have 100 life, and every five Drillers take 1 of it a year. As it drops, you lose your acts, the biggest ones first: a mountain goes below 85, and rain below 25. In the end you only have dreams and signs. The paint comes off you too, until there's mostly bare canvas.
+
+It isn't the end of the game. In a year when nobody drills, 1 life grows back, and so do the acts. The new paint never quite matches. You can go numb under the village that's drilling, or win over more Listeners: once a village has twice as many Listeners as Drillers, they shut the drills down. `draining.py` has these rules, and `life.py` connects them to the world.
+
+![One valley in four pictures: whole, with half its paint gone, down to bare canvas, and painted in again in colors that don't match](docs/draining.jpg)
+
+In a link the three acts look like `offer:Low Tansy`, `numb:Low Tansy` and `answer:Low Tansy/yes`.
 
 ![Four pictures of one valley: every vein lights up, a village with spires and a tower asks a question, silver comes up out of the ground, and a village goes dark](docs/awakening.jpg)
 

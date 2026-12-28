@@ -49,7 +49,7 @@ function draw(p, g, houses, light) {
 export function restingNerves(p, g, scene) {
   if (!scene.towns.some(t => t.awake && t.alive)) return;
   const small = p.wide ? 1 : .62;
-  draw(p, g, [], (x, y, n, far) => { const t = scene.towns[n]; if (!t.awake || !t.alive || t.numb !== null) return null; return [.9 * (1 - smooth(far / ((n === 2 ? 130 : 235) * small))), color(t.listeners)]; });
+  draw(p, g, [], (x, y, n, far) => { const t = scene.towns[n]; if (!t.awake || !t.alive || t.numb !== null) return null; return [(.3 + .6 * (scene.life?.left ?? 100) / 100) * (1 - smooth(far / ((n === 2 ? 130 : 235) * small))), color(t.listeners)]; });
 }
 // A village that you've stopped feeling. The color goes out of the ground, and the silver under it is dead.
 export function numbGround(p, g, n, a) {
@@ -87,7 +87,8 @@ export function pulses(p, g, scene, t) {
   if (!scene.towns.some(town => town.awake && town.alive && town.numb === null)) return;
   glow(g);
   const small = p.wide ? 1 : .62;
-  draw(p, g, scene.houses, (x, y, n, far) => { const town = scene.towns[n]; if (!town.awake || !town.alive || town.numb !== null) return null; const wave = Math.max(0, Math.sin(far * .035 - t * 1.6 + n)) ** 8; return [.8 * wave * (1 - smooth(far / ((n === 2 ? 130 : 235) * small))), color(town.listeners)]; });
+  draw(p, g, scene.houses, (x, y, n, far) => { const town = scene.towns[n]; if (!town.awake || !town.alive || town.numb !== null) return null; const wave = Math.max(0, Math.sin(far * .035 + (town.drilling ? 2.6 : -1.6) * t + n)) ** 8; // toward the village, if they're drilling
+    return [.8 * wave * (1 - smooth(far / ((n === 2 ? 130 : 235) * small))), color(town.listeners)]; });
   g.restore();
 }
 
