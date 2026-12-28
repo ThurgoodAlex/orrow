@@ -19,6 +19,8 @@ Two sides     Every grown-up in a village that knows picks a side:
               They can change their minds later. Two sides in one house don't always stay in one house, and
               when a village belongs to the other side, some people move to one that belongs to theirs.
               A village where most people agree lives by it. Listeners close the mine and shut down the engines, and Drillers dig.
+              While they have a mine open, the Drillers there drain you (life.py). They have to stop as soon as there are enough
+              Listeners in their village (shut_down in draining.py).
 
 There are three things you can only do to somebody who knows you're there:
 
@@ -34,6 +36,7 @@ It has its own random numbers, so a world where nobody finds out goes on just as
 import ages
 import beliefs
 import customs
+import draining
 import faith
 import planet
 import silver
@@ -301,6 +304,12 @@ def lean(here, villages, homes):
 def live_by_it(here, villages, homes, rng):
     """Listeners stop taking. What Drillers do is in silver.py, because digging is what mines are for."""
     village = here.village
+    sides = [person.side for person in here.people()]
+    drillers = sides.count(DRILLER)
+    if village.mine and drillers and draining.shut_down(sides.count(LISTENER), drillers):
+        why = max(person.side_since for person in here.people() if person.side == LISTENER)
+        shut = silver.close(village, "shut its drills down", village.name, why, here.year, here.add)
+        shut.details["outnumbered"] = [sides.count(LISTENER), drillers]
     if village.leans != LISTENER:
         return
     if village.mine and one_in(rng, STOPS):

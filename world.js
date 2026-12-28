@@ -5,6 +5,7 @@ import { History, SIGNS, TOWNS, lookAt, short } from "./story.js";
 import { Atlas } from "./atlas.js";
 import { Globe } from "./globe.js";
 import { asksLine, famineLine, waitingLine } from "./warning.js";
+import { WHOLE, lifeLine } from "./drained.js";
 import { findMoments } from "./moments.js";
 import { Painter, east, clamp, mix, smooth, hash } from "./paint.js";
 
@@ -105,7 +106,9 @@ function buildScene(at, extra = {}) {
   [0, 1].forEach(t => { if (towns[t].shadow) dry[t] = Math.min(1, dry[t] + .35); }); // no rain gets past the mountain
   const people = living.map(p => { const mates = rooms.get(p.house), me = hist.people.get(p.name); return { name: p.name, age: p.age, hungry: p.food < 1, sick: Boolean(p.sick), hears: Boolean(p.hears), side: p.side, prophet: p.prophet != null, seed: me.seed, kind: me.seed, cloth: paint.clothes(me.seed), house: byNumber.get(p.house), spot: mates.indexOf(p) }; });
   for (const h of houses) { const sided = (rooms.get(h.n) || []).filter(p => p.side), l = sided.filter(p => p.side === "Listener").length; h.side = sided.length ? l * 2 >= sided.length ? "Listener" : "Driller" : null; }
-  const made = { year: at, state, houses, dry, towns, people, graves: kept, spots, now, stoneUp: now.act === "lifted the stone",
+  const life = opening || !atlas ? WHOLE : atlas.life(at);
+  towns.forEach((t, n) => { t.drilling = life.drilling[TOWNS[n]] ?? 0; });
+  const made = { year: at, life, state, houses, dry, towns, people, graves: kept, spots, now, stoneUp: now.act === "lifted the stone",
     scars: houses.filter(h => h.fallen !== null && hist.broughtBy(h.fell) === "shake" && h.fallen < 45).map(h => ({ x: h.x, y: h.y, fresh: 1 - h.fallen / 45 })),
     marks: spots.filter(s => s.story.mark).map(s => ({ x: s.x, y: s.y, kind: s.story.mark })),
     fog: hist.fogIn(at),
@@ -263,7 +266,7 @@ function showYear(alive) {
 }
 // The same year, seen from far away. The valley isn't painted until you go back down.
 function showFar() {
-  far.scene = atlas.scene(year); globe.worn = 1 - sim.strength(year) / 10;
+  far.scene = atlas.scene(year); globe.worn = 1 - sim.strength(year) / 10; globe.wear(far.scene.life);
   yearStart = clock; showYear(atlas.anyone(year)); say(atlas.caption(year)); warn(); notice();
 }
 const caption = () => isFar() ? atlas.caption(year) : hist.caption(year);
@@ -289,7 +292,7 @@ function enter(n) {
   const { name } = valley();
   lookAt(valley());
   if (!histories[n]) { const cache = new Map(); histories[n] = new History(sim.valleyLog(name), sim.DEATHS, y => { if (!cache.has(y)) cache.set(y, sim.worldIn(y, name)); return cache.get(y); }); }
-  hist = histories[n]; chosen = hover = null;
+  hist = histories[n]; hist.drilling = y => atlas.life(y).drilling; chosen = hover = null;
   farButton(); drawTimeline();
 }
 function drawTimeline() {
@@ -329,7 +332,7 @@ function choose(index) {
   else if (!atlas.aliveIn(here, year)) say(hist.caption(year), "There are still people in your other valleys. Pull out to see all of Orrow, or act here anyway.");
   else say(hist.caption(year), known || turn.length ? `${stirs()}${how}` : `${how} You can also swipe down for rain, or press and hold to shake.`);
   $("play").textContent = "Play";
-  meter(left(), sim.took(index * 10));
+  meter(left(), sim.took(index * 10), lifeLine(life()));
   // the stone is by Low Tansy, and the silver ones need a village that knows you're there
   const groups = Object.entries(GROUPS).map(([name, all]) => [name, all.filter(act => (act !== "lift" || here === 0) && (!(act in KNOWN) || whoKnows(act).length))]).filter(([, all]) => all.length);
   const open = groups.find(([name]) => name === group), tabs = el("div", null, { id: "groups" }), end = el("div", null, { id: "end" });
@@ -355,8 +358,9 @@ function actCards(name, known) {
   cards.append(...known.map(act => {
     const b = button(act === "answer" && whoKnows(act).length === 1 ? `Answer ${whoKnows(act)[0]}` : ACTS[act][0], () => pickTarget(act)), cost = costOf(act);
     b.style.setProperty("--act", ACT_COLOR[act]);
-    b.append(el("b", String(cost), { ariaHidden: "true" }), el("small", tired(act) ? `Needs ${cost} strength` : DOES[act]));
-    if (tired(act)) b.disabled = true; else b.setAttribute("aria-label", `${b.firstChild.data}, takes ${cost} strength. ${DOES[act]}`);
+    b.append(el("b", String(cost), { ariaHidden: "true" }), el("small", gone(act) ? `You've lost too much. Needs ${sim.needs[act]} life` : tired(act) ? `Needs ${cost} strength` : DOES[act]));
+    b.classList.toggle("gone", gone(act));
+    if (gone(act) || tired(act)) b.disabled = true; else b.setAttribute("aria-label", `${b.firstChild.data}, takes ${cost} strength. ${DOES[act]}`);
     return b;
   }));
   return cards;
@@ -369,6 +373,8 @@ const whoKnows = act => hist.stateAt(choosing * 10).villages.filter(v => KNOWN[a
 const costOf = (act, before = turn.length) => sim.costs[named(act)] + sim.extra * before;
 const left = () => turn.reduce((strength, act, i) => strength - costOf(act, i), sim.strength(choosing * 10));
 const tired = act => left() < costOf(act);
+// How much of you is left as this turn begins. Without enough of it, you can't do some acts at all, however strong you are.
+const life = () => atlas.life(choosing * 10), gone = act => life().left < sim.needs[named(act)];
 // "storm:Low Tansy" turns into "sent a storm to Low Tansy", or "Send a storm to Low Tansy" if it hasn't happened yet
 function did(act, tense = 1) {
   const kind = named(act), on = targets(act), where = on[0] || sim.map.valleys[0].name, verb = ACTS[kind][tense];
@@ -384,15 +390,16 @@ function picked() {
   list.append(el("span", "This turn:"), ...turn.map((act, i) => { const todo = did(act, 0), b = button(`${todo} ×`, () => { turn.splice(i, 1); choose(choosing); }); b.setAttribute("aria-label", `Take back: ${todo}`); b.style.borderColor = ACT_COLOR[named(act)]; return b; }));
   return list;
 }
-function meter(strength, taken = 0) {
+function meter(strength, taken = 0, life = "") {
   $("strength").hidden = false;
   $("strength").replaceChildren(`Strength ${strength} of 10${taken ? `, digging took ${taken}` : ""}`, el("span"));
   $("strength").lastChild.append(...Array.from({ length: 10 }, (_, i) => el("i", null, { className: i < strength ? "full" : "" })));
+  if (life) $("strength").append(el("em", life));
 }
 
 // Some acts need somewhere to go, and a dream needs to be about something.
 function pickTarget(act) {
-  if (tired(act)) return;
+  if (gone(act) || tired(act)) return;
   const alive = TOWNS.filter(town => town && atlas.alive[town][choosing * 10]), back = button("Never mind", () => choose(choosing), "plain");
   const dry = pair => { say("Which side goes dry?", "The rain won't get past the mountain. The other side keeps it."); choices(...pair.map((name, i) => button(name, () => doAct(`mountain:${name}/${pair[1 - i]}`))), back); };
   if (act === "answer") {
@@ -427,6 +434,7 @@ function over() {
 // Add an act to this turn. Nothing happens until you end it.
 function doAct(act) {
   if (choosing === null) return;
+  if (gone(act)) return say("You've lost too much of your silver for that.", `It takes ${sim.needs[named(act)]} life, and you have ${life().left}.`);
   if (tired(act)) return say("You're too tired for that.", turn.length ? "Take something back, or end your turn." : "Do something smaller, or stay silent and rest.");
   turn.push(act); group = null; closeBook();
   choose(choosing);
@@ -617,10 +625,11 @@ function whisperLines(town) { // what your quieter acts have left here
 }
 
 function nerveLine(town) { // whether they know you're alive, and what they want to do about it
-  const { awake, lesson, leans, listeners, sided, numb, given, waiting } = scene.towns[TOWNS.indexOf(town)], said = [], l = Math.round(listeners * sided), d = sided - l;
+  const { awake, lesson, leans, listeners, sided, numb, given, waiting, drilling } = scene.towns[TOWNS.indexOf(town)], said = [], l = Math.round(listeners * sided), d = sided - l;
   if (waiting) said.push("They ran a current through you, and they're waiting to see what you do.");
   if (awake) said.push(`They know you're alive, and that ${lesson === "kind" ? "you're kind" : "you can be hurt"}.`);
   if (sided) said.push(leans ? `It's a village of ${leans}s, who ${leans === "Listener" ? "only take what you offer" : "go and get what they need"}.` : "They can't agree what to do about it.", `${l} ${l === 1 ? "is a Listener" : "are Listeners"} and ${d} ${d === 1 ? "is a Driller" : "are Drillers"}.`);
+  if (drilling) said.push(`${drilling === 1 ? "The Driller is" : "The Drillers are"} taking silver out of the mine${drilling < 5 ? "" : ", and it's draining you"}.`);
   if (given !== null && given < 10) said.push("They're still using the silver you gave them.");
   if (numb !== null) said.push(`You can't feel anything there. It'll come back in ${20 - numb} year${numb === 19 ? "" : "s"}.`);
   return said.length ? [el("p", said.join(" "), { className: "soft" })] : [];
@@ -825,7 +834,7 @@ function beginWorld(newSeed, newActs, where = 0) {
 function farButton() { $("farButton").textContent = isFar() ? `Go down to ${valley().name}` : "See all of Orrow"; $("storiesButton").textContent = isFar() ? "Valleys" : "Stories"; }
 function leaveFar() { news.trip = null; far.k = far.to = far.wheel = 0; far.turning = false; if (sim?.map) farButton(); }
 // Get ready to move: remember what the valley looks like, and turn the planet so it's in the middle.
-function prepare() { globe.face(here); globe.keep(); globe.region(here); far.scene = atlas.scene(year); }
+function prepare() { far.scene = atlas.scene(year); globe.wear(far.scene.life); globe.face(here); globe.keep(); globe.region(here); }
 function pullOut() {
   if (opening || looking || camMove || far.to === 1) return;
   news.trip = null; closeBook(); hover = null; canvas.title = "";

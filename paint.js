@@ -7,6 +7,7 @@ import { home } from "./homes.js";
 import { bucket, holyPlace, torch } from "./temples.js";
 import { market, road as paintRoad, ship } from "./ways.js";
 import { dream, fallingLight, fog, mist, remember, sign, signGlow, sprouting, staff, yourTree } from "./wonders.js";
+import { WHOLE, flowingOut, pencil, wearOf, wornColor } from "./drained.js";
 import { answering, asking, badge, gift, goingNumb, houseSign, lightUp, numbGround, pulses, recall, restingNerves, risingSilver, spire, spireLight, tower, towerLight } from "./nerves.js";
 import { SADDLE, TORN, battleground, clash, fallenFort, fort, horse, paddock, torn } from "./forts.js";
 import { bread, openDoor, pit, sack, shovel } from "./ruins.js";
@@ -253,9 +254,11 @@ export class Painter {
       const a = hash(i, j), b = hash(i + .5, j), x = i * sx + (a - .5) * 9 * k, y = j * sy + (b - .5) * 6 * k;
       const h = this.height(x, y), slope = (h - this.height(x - 9, y)) * 5;
       const far = this.towns.map(p => Math.hypot(x - p[0], (y - p[1]) * 1.5)), town = Math.min(far[0], far[1]);
-      list.push({ x, y, h, slope, town, camp: far[2], side: x < this.river(y) ? 0 : 1, bank: Math.abs(x - this.river(y)), a, k: hash(i, j + 9),
+      const patch = noise(x * .013 + 70, y * .021 + 20) * .68 + noise(x * .05 + 9, y * .08) * .2 + hash(i, j + 90) * .12;
+      list.push({ patch, x, y, h, slope, town, camp: far[2], side: x < this.river(y) ? 0 : 1, bank: Math.abs(x - this.river(y)), a, k: hash(i, j + 9),
         light: (hash(i, j + .5) - .5) * 30, w: (9 + a * 5) * k * 1.08, len: (7 + b * 8) * k, turn: (noise(x * .02, y * .03) - .5) * 1.4, wood: noise(x * .018 + 30 + this.land.shift, y * .025) });
     }
+    [...list].sort((a, b) => a.patch - b.patch).forEach((k, i, all) => { k.rank = i / all.length; }); // the order they come off in, if you're drained
     return this.grids[key] = list;
   }
 
@@ -370,6 +373,7 @@ export class Painter {
       dab(g, x - Math.cos(a) * len, y - Math.sin(a) * len, x + Math.cos(a) * len, y + Math.sin(a) * len, 14, rgb(c));
     }
 
+    const lines = []; // from before you were painted
     for (const k of this.cells(cam.z > 1.4)) {
       const y = TOP + k.y - k.h * 56;
       if (!seen(k.x, y)) continue;
@@ -402,10 +406,14 @@ export class Painter {
       if (!water && k.h < .8) for (const field of scene.torn || []) { const deep = torn(field, k.x, k.y, this.wide ? 1 : .72); if (deep > 0) [r, G, b] = mixC([r, G, b], TORN, deep * (.55 + .4 * noise(k.x * .05, k.y * .08 + 40))); } // where armies fought
       [r, G, b] = mixC([r, G, b], [r * .42 + 22, G * .42 + 16, b * .55 + 44], dusk * .8);
       const a = water ? 1.62 : k.turn - clamp(k.slope * .8, -.9, .9), dx = Math.cos(a) * k.len, dy = Math.sin(a) * k.len * .7;
-      const color = rgb([r + k.light, G + k.light, b + k.light * .8]);
+      const wear = wearOf(water ? .35 + k.rank * .65 : k.rank, scene.life ?? WHOLE);
+      if (wear) { [r, G, b] = wornColor([r, G, b], wear, k.a); if (wear === "bare") w *= 1.05; }
+      const color = rgb([r + k.light * (wear === "bare" ? .25 : 1), G + k.light * (wear === "bare" ? .25 : 1), b + k.light * (wear === "bare" ? .25 : .8)]);
       if (k.h > .55) dab(g, k.x - dx * .8, y + k.h * 9, k.x + dx * .8, y + k.h * 9 + 3, w * 1.25, rgb([r * .9, G * .88, b * .93])); // steep ground needs filling in
       dab(g, k.x - dx, y - dy, k.x + dx, y + dy, w, color);
+      if (wear === "bare" && k.k > .93) lines.push([k.x, y, k.a, k.turn]);
     }
+    for (const line of lines) pencil(g, ...line);
 
     // the silver, high on the mountain
     for (let i = 0; i < 16; i++) {
@@ -868,6 +876,7 @@ export class Painter {
     }
     const dusk = scene.dusk || 0, slow = fx.still ? 1 : t;
     pulses(this, g, scene, slow);
+    flowingOut(this, g, scene, slow);
     for (const house of scene.houses) {
       if (!house.people || house.fallen !== null) continue;
       const z = this.ground(house.x, house.y), s = this.size(house.y);

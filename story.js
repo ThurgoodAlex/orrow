@@ -5,6 +5,8 @@
 // record what each villager was told afterward. told() decides that from their age, house, village
 // and belief. Customs are different: the log holds each person's own reason, so told() uses it.
 
+import { silverLine } from "./drained.js";
+
 export const ROUTINE = ["gathered food", "ate", "lost food to rot"];
 // "buried Isolde and Joss and Kester and Lorna and Edric" is a mouthful, so long lists get cut short
 // "Nell of year 41" is just "Nell", unless the same sentence has another Nell in it.
@@ -66,6 +68,7 @@ export function letterLine(e, log) {
 export class History {
   // events is one valley's part of the log, and whatever elsewhere caused any of it.
   constructor(events, deaths, stateAt) {
+    this.drilling = () => ({}); // how many people are drilling in each village, for one year. world.js fills this in
     this.log = []; // every one of them, by id. It has gaps, so only look things up in it
     for (const e of events) this.log[e.id] = e;
     const log = this.here = events.filter(e => TOWNS.includes(e.place) || (e.place === "Orrow" && [undefined, VALLEY].includes(e.details.valley)));
@@ -143,6 +146,7 @@ export class History {
     if (e.details.sender && e.details.words) return `a letter from ${e.details.sender} reached ${e.who}`;
     if (e.details.words) return `${e.who} sent word that ${retell(e.who, e.details.words)}`;
     if (e.who === "the planet") return { "sent rain": "you sent rain", "shook the ground": "you shook", "stayed silent": "you stayed silent", "lifted the stone": "you lifted the stone", "sent a fog": "you sent fog" }[e.what] || `you ${e.what.replace(/^was /, "were ")}`;
+    if (e.who === "the silver") return `your silver ${e.what}`;
     if (e.who === "the river") return `the river ${e.what}`;
     if (e.who === "the weather") return `the harvest in ${e.place} ${e.what}`;
     if (e.what === "lost food due to earthquake") return `the shaking cost ${short(e.who)} food`;
@@ -1037,7 +1041,7 @@ export class History {
   // Storms, floods and new mountains, and what they left behind.
   powerCaption(year, act, dead, fell) {
     const on = act?.details.targets || [], has = test => this.inYear(year).filter(e => test.test(e.what));
-    if (act && /^was too tired/.test(act.what)) return `You were too tired${act.what.slice(13)}. Nothing happened, and nobody noticed.`;
+    if (act && /^(was too tired|had lost too much silver)/.test(act.what)) return `You ${act.what.replace(/^was/, "were")}. Nothing happened, and nobody noticed.`;
     if (!act) {
       const over = has(/^found a way over the mountain/)[0], again = has(/^could reach .* again/)[0];
       const down = this.inYear(year).some(e => e.who === "the river" && e.what === "went back down");
@@ -1058,6 +1062,7 @@ export class History {
   // The year's news about what they know and what they can't agree about. Null if there isn't any.
   awakeCaption(year) {
     const all = this.inYear(year).filter(e => TOWNS.includes(e.place)), lines = [], say = (weight, text) => lines.push({ weight, text, big: weight >= 7 });
+    for (const e of this.inYear(year)) if (e.who === "the silver") say(e.details.can ? 7 : 9.5, silverLine(e, this.drilling(year)));
     for (const e of all) {
       const d = e.details, town = e.place, knows = () => d.awake === "kind" ? "you're kind" : "you can be hurt";
       if (d.current) say(10, `${town} drilled into a thick vein of your silver, and ran a current through it. Every vein you have lit up. Now they're waiting to see what you do.`);
@@ -1066,6 +1071,7 @@ export class History {
       if (d.current === false) say(8, `You didn't do anything there, so ${town} gave up on the silver. Their scholars say it's only a strange kind of metal.`);
       if (d.question) say(7, `${town} is asking you something, through the silver: “${this.asked(e.id)}”`);
       if (d.heard === "nothing") say(5, `${town} waited ten years for you to answer, and you didn't.`);
+      if (d.outnumbered) say(8, `There are twice as many Listeners as Drillers in ${town} now, and they shut the drills down.`);
       if (d.leans) say(6, `Most of ${town} ${d.leans === "Listener" ? "wants to take only what you offer. It's a village of Listeners now" : "wants to go and get your silver. It's a village of Drillers now"}.`);
       if (d.leans === null) say(4, `${town} can't agree about you anymore.`);
       if (d.sided) say(6, `${town} ${e.what}.`);

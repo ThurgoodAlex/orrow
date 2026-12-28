@@ -1,17 +1,20 @@
 // What you see and what the captions say when you're looking at the whole planet. Like story.js, it
 // only reads the log, but it knows a little about every valley where story.js knows everything about one.
 import { letterLine, short, toYou as told } from "./story.js";
+import { WHOLE, silverLine } from "./drained.js";
 import { flies, visitors } from "./travelers.js";
 
 const NAMES = new Intl.ListFormat("en");
 const DID = { "shook the ground": v => `You shook ${v}.`, "sent rain": v => `You sent rain to ${v}.`, "lifted the stone": () => "You lifted the stone by Low Tansy.", "sent a storm": (v, on) => `You sent a storm to ${on[0]}.`, "melted the river": v => `You melted the river in ${v}.`, "raised a mountain": (v, on) => `You raised a mountain between ${on[0]} and ${on[1]}.`, "sent a fog": v => `You sent fog to ${v}.`, "sent a dream": (v, on) => `You sent a dream to ${on[0]}.`, "left a sign": (v, on) => `You left something strange in ${on[0]}.`, "grew a forest": (v, on) => `You grew a forest around ${on[0]}.`, "sent a sickness": (v, on) => `You sent a sickness to ${on[0]}.`, "offered silver": (v, on) => `You gave silver to ${on[0]}.`, "went numb": (v, on) => `You went numb under ${on[0]}.`, "answered": (v, on, e) => `You said ${e.details.answer} to ${on[0]}.`, "stayed silent": () => "You said nothing, and it was quiet everywhere." };
 
 const toYou = text => text.replace("study the planet", "study you").replace("the planet's heat", "your heat").replace("cool the planet", "cool you").replace("when the ground shook", "when you shook");
+export const FAILED = /^(was too tired|had lost too much silver)/; // you tried to do something, and nothing happened
 const cap = text => text[0].toUpperCase() + text.slice(1);
 
 export class Atlas {
-  constructor(map, { alive, news, letters, trips, ways, deaths, sides }) {
+  constructor(map, { alive, news, letters, trips, ways, deaths, sides, lives }) {
     Object.assign(this, { map, alive, news, letters, trips, ways, deaths, sides });
+    let low = 100; this.lives = lives.map(([left, drilling]) => ({ left, low: low = Math.min(low, left), drilling }));
     this.byId = {}; // looks like a log to letterLine
     this.years = new Map();
     for (const e of news) { this.byId[e.id] = e; if (!this.years.has(e.year)) this.years.set(e.year, []); this.years.get(e.year).push(e); }
@@ -20,6 +23,8 @@ export class Atlas {
   valleyOf(town) { return this.map.valleys.findIndex(v => v.towns.includes(town)); }
   aliveIn(n, year) { return this.towns(n).reduce((sum, town) => sum + this.alive[town][year], 0); }
   anyone(year) { return this.map.valleys.reduce((sum, _, n) => sum + this.aliveIn(n, year), 0); }
+  // How much of you is left, the least there has ever been, and how many people are drilling in each village.
+  life(year) { return this.lives[year] ?? WHOLE; }
   settled(town, year) { return this.alive[town].findIndex(n => n > 0) >= 0 && this.alive[town].findIndex(n => n > 0) <= year; }
   distance(a, b) { return this.map.distance[this.towns(a)[0]][this.towns(b)[0]]; }
 
@@ -40,12 +45,12 @@ export class Atlas {
     const trips = this.trips.filter(t => t.sent < year && (t.until ?? t.arrives) >= year).map(t => ({ ...t, gone: year - t.sent, takes: t.arrives - t.sent, says: this.tripLine(t) }));
     const pairs = new Map();
     for (const e of this.news) if (e.details.knows && e.year <= year) { const pair = [this.valleyOf(e.place), this.valleyOf(e.details.knows)].sort(); pairs.set(String(pair), pair); }
-    const acts = this.actsIn(year).filter(e => !/^was too tired/.test(e.what)).map(e => ({ what: e.what, valley: e.details.valley ? this.map.valleys.findIndex(v => v.name === e.details.valley) : null }));
+    const acts = this.actsIn(year).filter(e => !FAILED.test(e.what)).map(e => ({ what: e.what, valley: e.details.valley ? this.map.valleys.findIndex(v => v.name === e.details.valley) : null }));
     const fogs = this.map.valleys.map((v, n) => n).filter(n => this.news.findLast(e => e.who === "the fog" && e.year <= year && e.details.valley === this.map.valleys[n].name)?.details.fog);
     const currents = [...new Set((this.years.get(year) || []).filter(e => e.details.current).map(e => this.valleyOf(e.place)))];
     // for each valley, how many of the people who know you're there are Listeners, from 0 to 1. A village you've gone numb under doesn't count
     const awake = this.map.valleys.map((v, n) => { const found = this.towns(n).filter(town => !towns[town].numb && this.sides[town][year]).map(town => this.sides[town][year]), l = found.reduce((sum, [one]) => sum + one, 0), all = found.reduce((sum, [one, two]) => sum + one + two, 0); return all ? l / all : null; });
-    return { nerves: { currents, awake }, fogs, towns, letters, trips, clashes: this.clashes(year), friends: [...pairs.values()], acts, ...this.waysIn(year, pairs) };
+    return { life: this.life(year), nerves: { currents, awake }, fogs, towns, letters, trips, clashes: this.clashes(year), friends: [...pairs.values()], acts, ...this.waysIn(year, pairs) };
   }
   // Where an airship caught an army on the way, and how far the army had come.
   clashes(year) {
@@ -100,7 +105,7 @@ export class Atlas {
   told(acts) {
     const wide = /^(shook the ground|sent rain|sent a fog|melted the river)$/, lines = [];
     for (const e of acts) {
-      if (/^was too tired/.test(e.what)) lines.push(`You were too tired${e.what.slice(13)}.`);
+      if (FAILED.test(e.what)) lines.push(`You ${e.what.replace(/^was/, "were")}.`);
       else if (!wide.test(e.what)) lines.push(DID[e.what](e.details.valley, e.details.targets || [], e));
       else if (acts.find(other => other.what === e.what) === e) lines.push(DID[e.what](NAMES.format(acts.filter(other => other.what === e.what).map(other => other.details.valley)))); // "You sent rain to Tansy Vale and Candle Pass."
     }
@@ -123,6 +128,7 @@ export class Atlas {
       if (told.length) lines.push(`The news will reach ${told[0].to} in year ${told[0].arrives}.`);
     }
     for (const town of Object.keys(this.alive)) if (this.alive[town][year] === 0 && this.alive[town][year - 1] > 0) lines.push(`The last light in ${town} went out.`);
+    for (const e of all) if (e.who === "the silver") lines.push(silverLine(e, this.life(year).drilling));
     for (const e of has(/^was attacked by the army/)) lines.push(`${letterLine(e, this.byId)}${this.tooLate(e) ? ` ${this.tooLate(e)}` : ""}`);
     for (const e of all) if (e.details.current) lines.push(`${e.who} ran a current through your silver, and every vein in you lit up. They're waiting to see what you do.`);
     for (const e of all) if (e.details.awake || e.details.current === false) lines.push(`${e.who} ${told(e.what)}.`);
